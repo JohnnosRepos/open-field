@@ -645,6 +645,31 @@ static void account(Engine* e, u32 began, u32 took) {
     }
 }
 
+// Base 75: each pack's cycles on the sound's thread, a running total by its card's slot, the measuring unit's to read
+// (module/build_b75_usage.cpp): one add a call.
+#ifndef OP1F_HOST
+extern "C" volatile u32 op1f_usage_cycles[] OP1F_NAMED("op1f_usage_cycles");
+#define USAGE_ADD(slot, took) ((void)(op1f_usage_cycles[slot] += (took)))
+#else
+#define USAGE_ADD(slot, took) ((void)0)
+#endif
+
+// Base 75: how many of a slot's engines are registered, and the bytes of their voices' memory held now (the extras'
+// too), for the measuring unit (module/build_b75_usage.cpp). The display thread.
+extern "C" u32 op1f_engines_usage(u32 slot, u32* bytes) OP1F_NAMED("op1f_engines_usage");
+extern "C" u32 op1f_engines_usage(u32 slot, u32* bytes) {
+    u32 parts = 0, n = op1f_engines_registered;
+    for (u32 k = 0; k < n && k < (u32)ENGINES; ++k) {
+        const Engine* e = &engines[k];
+        if (e->slot != slot) continue;
+        ++parts;
+        if (e->memory == (u32)READY) *bytes += (u32)VOICES * e->stride;
+        for (u32 w = 0; w < (u32)OP1F_EXTRAS; ++w)
+            if (e->memory_x[w] == (u32)READY) *bytes += (u32)VOICES * e->stride;
+    }
+    return parts;
+}
+
 static void silence(int* out, u32 words) {
     for (u32 k = 0; k < words; ++k) out[k] = 0;
 }
@@ -741,6 +766,7 @@ static u32 voice_render(Voice* self, int* out, const u32* words) {
     u32 began = cycles_now();
     e->table->render(&block);
     u32 took = cycles_now() - began;
+    USAGE_ADD(e->slot, took);                                                       // base 75: an extra's render too, to the engine's pack
     if (x == 0) account(e, began, took);
     else if (took > CYCLES_OFF) {                                                   // Base 59: the extra's renders are not counted; one
         e->budget.off_overs = 0;                                                    // render past the hard limit still switches off

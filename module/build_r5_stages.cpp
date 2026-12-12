@@ -224,6 +224,15 @@ extern "C" volatile u32 op1f_extra_now OP1F_NAMED("op1f_extra_now");
 extern "C" void op1f_tape_capture_place(u32 place, int* left, int* right) OP1F_NAMED("op1f_tape_capture_place");
 extern "C" void op1f_tape_capture_frame(void) OP1F_NAMED("op1f_tape_capture_frame");
 
+// Base 75: each pack's cycles on the sound's thread, a running total by its card's slot, the measuring unit's to read
+// (module/build_b75_usage.cpp): one add a call, after the count above.
+#ifndef OP1F_HOST
+extern "C" volatile u32 op1f_usage_cycles[] OP1F_NAMED("op1f_usage_cycles");
+#define USAGE_ADD(slot, took) ((void)(op1f_usage_cycles[slot] += (took)))
+#else
+#define USAGE_ADD(slot, took) ((void)0)
+#endif
+
 // From the stubs: the stages of one place, once a block.
 extern "C" void op1f_stages_run(u32 place) OP1F_NAMED("op1f_stages_run");
 extern "C" void op1f_stages_run(u32 place) {
@@ -272,9 +281,20 @@ extern "C" void op1f_stages_run(u32 place) {
         *calls = block.block + 1u;
         u32 began = cycles_now();
         s->process(&block);
-        account(s, began, cycles_now() - began);
+        u32 took = cycles_now() - began;
+        account(s, began, took);
+        USAGE_ADD(s->slot, took);                                                   // base 75
     }
     op1f_tape_capture_place(place, left, right);                                    // Base 71: after every stage
+}
+
+// Base 75: how many of a slot's stages run, for the measuring unit (module/build_b75_usage.cpp). The display thread.
+extern "C" u32 op1f_stages_usage(u32 slot) OP1F_NAMED("op1f_stages_usage");
+extern "C" u32 op1f_stages_usage(u32 slot) {
+    u32 parts = 0, count = unit.count;
+    for (u32 i = 0; i < count && i < (u32)MOST; ++i)
+        if (stages[i].slot == slot && stages[i].state == (u32)RUNNING) ++parts;
+    return parts;
 }
 
 // ---------------------------------------------------------------- the helper, from any thread

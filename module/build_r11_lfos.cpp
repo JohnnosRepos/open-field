@@ -599,6 +599,25 @@ static __attribute__((noinline)) void budget_rearm(Budget* b) {
 
 // A call timed and counted, as the effects unit's account: off at once over CYCLES_OFF; off after OVER_CALLS calls in
 // one second over twice the cost and over the cost and SPARE.
+// Base 75: each pack's cycles on the sound's thread, a running total by its card's slot, the measuring unit's to read
+// (module/build_b75_usage.cpp): one add a call.
+#ifndef OP1F_HOST
+extern "C" volatile u32 op1f_usage_cycles[] OP1F_NAMED("op1f_usage_cycles");
+#define USAGE_ADD(slot, took) ((void)(op1f_usage_cycles[slot] += (took)))
+#else
+#define USAGE_ADD(slot, took) ((void)0)
+#endif
+
+// Base 75: how many of a slot's layers have a wave, for the measuring unit (module/build_b75_usage.cpp). The display
+// thread.
+extern "C" u32 op1f_lfos_usage(u32 slot) OP1F_NAMED("op1f_lfos_usage");
+extern "C" u32 op1f_lfos_usage(u32 slot) {
+    u32 parts = 0, n = layer_count;
+    for (u32 i = 0; i < n && i < (u32)LAYERS; ++i)
+        if (layers[i].slot == slot && layers[i].wave != 0) ++parts;
+    return parts;
+}
+
 static void account(Layer* l, u32 began, u32 took) {
     Budget* b = &l->budget;
     u32 sum = l->sum + took;
@@ -677,7 +696,9 @@ extern "C" int op1f_lfos_wave_run(Op1fWaveBlock* b) {
     now.engine_more_high = more_high[OP1F_MORE_ENGINE];
     u32 began = cycles_now();
     l->wave(&now.wave);
-    account(l, began, cycles_now() - began);
+    u32 took = cycles_now() - began;
+    account(l, began, took);
+    USAGE_ADD(l->slot, took);                                                       // base 75
     u32 effects = b->effect_count > (u32)WAVE_EFFECT_VALUES ? (u32)WAVE_EFFECT_VALUES : b->effect_count;
     for (u32 i = 0; i < effects; ++i) b->effect_values[i] = held(now.wave.effect_values[i], b->effect_low[i], b->effect_high[i]);
     u32 values = b->engine_count > (u32)WAVE_ENGINE_VALUES ? (u32)WAVE_ENGINE_VALUES : b->engine_count;

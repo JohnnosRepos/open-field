@@ -89,6 +89,7 @@ static struct {
     const char* name[SLOTS];
     u32 cycles[SLOTS];
     u32 bytes[SLOTS];
+    u32 first[SLOTS];                                  // base 75: the first reason a slot's pack lost its place, 0 for none
 } held;
 
 // The box.
@@ -132,6 +133,7 @@ static void end_box() {
 
 extern "C" void op1f_lost_add(unsigned slot, const char* pack, unsigned why) {
     if (slot >= (u32)SLOTS || why == 0 || why >= (u32)REASONS) return;
+    if (held.first[slot] == 0) held.first[slot] = why;                             // base 75: the first holds
     if (pack == 0) pack = "?";
     if (box.showing && (int)(op1f_ms() - box.until) >= 0) end_box();              // its time is up: a box of its own
     u32 fresh = op1f_slot_test(&box.named, slot) ? 0u : 1u;
@@ -155,6 +157,13 @@ static u32 added(u32 a, u32 b) {
     u32 sum = a + b;
     return sum < a ? 0xffffffffu : sum;                                             // held at the top, never wrapped
 }
+
+// Base 75: for the measuring unit (module/build_b75_usage.cpp), on the display thread: the first reason a slot's pack
+// lost its place (0 for none), and the bytes of working memory given to its asks at the start.
+extern "C" unsigned op1f_lost_first(unsigned slot) OP1F_NAMED("op1f_lost_first");
+extern "C" unsigned op1f_lost_first(unsigned slot) { return slot < (u32)SLOTS ? held.first[slot] : 0u; }
+extern "C" unsigned op1f_lost_bytes(unsigned slot) OP1F_NAMED("op1f_lost_bytes");
+extern "C" unsigned op1f_lost_bytes(unsigned slot) { return slot < (u32)SLOTS ? held.bytes[slot] : 0u; }
 
 extern "C" void op1f_lost_hold(unsigned slot, const char* pack, unsigned cycles, unsigned bytes) {
     if (slot >= (u32)SLOTS || pack == 0) return;

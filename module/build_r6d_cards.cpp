@@ -1301,7 +1301,21 @@ unsigned op1f_cards_stand_in_shown;
 enum { RECORDS_MOST = 8 };
 static struct {
     volatile u32 kind, who, sp, thread;
+    u32 began;                                                                      // base 75: the cycles at the call's start
 } records[RECORDS_MOST];
+
+// Base 75: running totals by card slot for the measuring unit (module/build_b75_usage.cpp): the cycles of the calls
+// through op1f_cards_call_in and _out (every kind but a `shown`), added in call_out's masked instant, and the
+// microseconds of each card's frame, late and under functions, added once a frame on the display thread.
+#ifndef OP1F_HOST
+extern "C" volatile u32 op1f_usage_calls[] OP1F_NAMED("op1f_usage_calls");
+extern "C" u32 op1f_usage_screen[] OP1F_NAMED("op1f_usage_screen");
+#define USAGE_CALLS_ADD(slot, took) ((void)(op1f_usage_calls[slot] += (took)))
+#define USAGE_SCREEN_ADD(slot, took) ((void)(op1f_usage_screen[slot] += (took)))
+#else
+#define USAGE_CALLS_ADD(slot, took) ((void)0)
+#define USAGE_SCREEN_ADD(slot, took) ((void)0)
+#endif
 static volatile u32 records_missed;
 
 // M3: a count made with interrupts masked for its instant, so that two threads that count at once lose nothing.
@@ -1849,6 +1863,7 @@ extern "C" OP1F_APART void op1f_cards_call_in(unsigned kind, unsigned slot, Op1f
         records[i].sp = sp;
         records[i].thread = 0;                                                      // R17: the dispatch writes an input call's
         records[i].who = slot + 1u;
+        records[i].began = stamp();                                                 // base 75
         place = i + 1u;
         break;
     }
@@ -1862,6 +1877,9 @@ extern "C" OP1F_APART void op1f_cards_call_out(unsigned kind, const Op1fCallKept
     (void)kind;
     if (place == 0 || place > (u32)RECORDS_MOST) return;
     MASK_OFF(mask);
+    u32 who = records[place - 1u].who;                                              // base 75: the call's cycles to its pack
+    if (who - 1u < (u32)OP1F_SLOTS_MOST && records[place - 1u].kind != (u32)OP1F_CALL_SHOWN)
+        USAGE_CALLS_ADD(who - 1u, stamp() - records[place - 1u].began);
     records[place - 1u].thread = 0;                                                 // R17: the input call's mark cleared with it
     records[place - 1u].who = 0;                                                    // exactly the place this call took
     MASK_ON(mask);
@@ -4354,6 +4372,7 @@ extern "C" void op1f_cards_frame() {
         if (!op1f_slot_test(&state.framed, i)) continue;
         Measure* m = &state.measure[i];
         u32 took = frame_took[i];
+        USAGE_SCREEN_ADD(i, took);                                                  // base 75
         ++m->calls;
         m->sum += took;
         if (took < m->least) m->least = took;

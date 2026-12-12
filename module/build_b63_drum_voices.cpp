@@ -211,6 +211,29 @@ static Engine* engine_of_slot(u32 slot, int* number) {
 
 // ---------------------------------------------------------------- the voice objects, on the firmware's threads
 
+// Base 75: each pack's cycles on the sound's thread, a running total by its card's slot, the measuring unit's to read
+// (module/build_b75_usage.cpp): one add a call.
+#ifndef OP1F_HOST
+extern "C" volatile u32 op1f_usage_cycles[] OP1F_NAMED("op1f_usage_cycles");
+#define USAGE_ADD(slot, took) ((void)(op1f_usage_cycles[slot] += (took)))
+#else
+#define USAGE_ADD(slot, took) ((void)0)
+#endif
+
+// Base 75: how many of a slot's drum engines sound, and the bytes of their voices' memory held now, for the measuring
+// unit (module/build_b75_usage.cpp). The display thread.
+extern "C" u32 op1f_drums_usage(u32 slot, u32* bytes) OP1F_NAMED("op1f_drums_usage");
+extern "C" u32 op1f_drums_usage(u32 slot, u32* bytes) {
+    u32 parts = 0;
+    for (u32 k = 0; k < (u32)DRUMS; ++k) {
+        const Engine* e = &engines[k];
+        if (e->table == 0 || e->card != slot) continue;
+        ++parts;
+        if (e->memory == (u32)READY) *bytes += (u32)VOICES * e->stride;
+    }
+    return parts;
+}
+
 static void account(Engine* e, u32 began, u32 took) {
     Budget* b = &e->budget;
     u32 sum = e->sum + took;
@@ -291,7 +314,9 @@ static u32 voice_render(Voice* self, int* out, const u32* words) {
     block.key = key < (u32)KEYS ? key : (u32)KEYS - 1u;
     u32 began = cycles_now();
     u32 answer = e->table->render(&block);
-    account(e, began, cycles_now() - began);
+    u32 took = cycles_now() - began;
+    account(e, began, took);
+    USAGE_ADD(e->card, took);                                                       // base 75
     if ((e->table->head.flags & (u32)OP1F_ENGINE_STEREO) == 0)                      // one channel: put on both sides, from the end
         for (u32 k = (u32)FRAMES; k-- > 0;) {
             int v = out[k];

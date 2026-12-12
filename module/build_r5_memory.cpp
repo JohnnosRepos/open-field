@@ -311,6 +311,14 @@ static u32 spare_left() {
     return left >> 10;
 }
 
+// Base 75: what stays of the spare memory, both stretches, in bytes, for the measuring unit (module/build_b75_usage.cpp).
+extern "C" unsigned op1f_memory_spare_bytes() OP1F_NAMED("op1f_memory_spare_bytes");
+extern "C" unsigned op1f_memory_spare_bytes() {
+    u32 left = 0;
+    for (u32 k = 0; k < (u32)STRETCHES; ++k) left += SPARE_TO[k] - SPARE_FROM[k] - unit.used[k];
+    return left;
+}
+
 // The heap asked for `bytes` on `align`, inside the limits: the block on its alignment, or 0 with `why` set.
 static u32* take_from_heap(u32 bytes, u32 align, const char** why, u32* free_after) {
     void* got = 0;

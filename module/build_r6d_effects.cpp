@@ -705,6 +705,29 @@ static void account(Budget* b, Effect* e, u32 began, u32 took) {
     }
 }
 
+// Base 75: each pack's cycles on the sound's thread, a running total by its card's slot, the measuring unit's to read
+// (module/build_b75_usage.cpp): one add a call.
+#ifndef OP1F_HOST
+extern "C" volatile u32 op1f_usage_cycles[] OP1F_NAMED("op1f_usage_cycles");
+#define USAGE_ADD(slot, took) ((void)(op1f_usage_cycles[slot] += (took)))
+#else
+#define USAGE_ADD(slot, took) ((void)0)
+#endif
+
+// Base 75: how many of a slot's effects are registered, and the bytes of the working memory its effects hold now, for
+// the measuring unit (module/build_b75_usage.cpp). The display thread.
+extern "C" u32 op1f_effects_usage(u32 slot, u32* bytes) OP1F_NAMED("op1f_effects_usage");
+extern "C" u32 op1f_effects_usage(u32 slot, u32* bytes) {
+    u32 parts = 0, n = op1f_effects_registered;
+    for (u32 k = 0; k < n && k < (u32)EFFECTS; ++k) {
+        if (effects[k].slot != slot) continue;
+        ++parts;
+        for (u32 p = 0; p < 2u; ++p)
+            if (instances[k][p].handle > 0 && instances[k][p].status != (u32)REFUSED) *bytes += effects[k].state_bytes;
+    }
+    return parts;
+}
+
 // R6d, level 10: the values a place's effect is called with kept as heard (the audio thread; a function of its own, so
 // that the two calls' own code is base 29's as it was).
 static EFFECTS_APART void heard_keep(u32 place, const Effect* e, const int* values) {
@@ -767,7 +790,9 @@ static void run(Effect* e, u32 place, int* left, int* right, const int* values, 
     }
     u32 began = cycles_now();
     e->table->process(&block.block);
-    account(b, e, began, cycles_now() - began);
+    u32 took = cycles_now() - began;
+    account(b, e, began, took);
+    USAGE_ADD(e->slot, took);                                                        // base 75
     more_nest = nest;
     if (mono)
         for (u32 k = 0; k < (u32)FRAMES; ++k) right[k] = left[k];
