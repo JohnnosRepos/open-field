@@ -76,8 +76,7 @@ static char* rank_text(char* at, u32 rank, u32 of, u32 sort) {
     at = put_s(at, " IN ");
     return put_s(at, SORT_NAME[sort < (u32)SORTS ? sort : 0u]);
 }
-// A card's name for the unit's own font, at most 15 letters: in small letters, which that font draws as capitals (its
-// capitals are signs); an underscore a space.
+// A card's name for the unit's own font, at most 15 letters: written in small letters; an underscore a space.
 static char* name_text(char* at, const char* name) {
     for (u32 i = 0; i < 15u && name[i]; ++i) { char c = name[i]; *at++ = c >= 'A' && c <= 'Z' ? (char)(c + 32) : c == '_' ? ' ' : c; }
     *at = 0;
@@ -134,6 +133,37 @@ static u32 share(u32 a, u32 whole, u32 wide) {
     return q;
 }
 
+// The keys while the page is up (the key thread): counts only. A knob's click is counted once, by its own key (54 to
+// 57, at its release): the press that comes before it (61 to 64) is not counted.
+enum { KNOB_BLUE = 0, KNOB_OCHRE = 1, KNOB_GREY = 2, KNOB_RED = 3, KEY_T1 = 6, CLICK0 = 54, STEP_SHIFT = 12 };
+struct Counts { volatile u32 blue, ochre, grey, blue_click, ochre_click, red_click, t1; };
+static void count_key(Counts* k, u32 what, u32 key, int turn) {
+    if (what == (u32)OP1F_TURN) {
+        if (key == (u32)KNOB_BLUE) k->blue = k->blue + (u32)turn;
+        else if (key == (u32)KNOB_OCHRE) k->ochre = k->ochre + (u32)turn;
+        else if (key == (u32)KNOB_GREY) k->grey = k->grey + (u32)turn;
+    } else if (what == (u32)OP1F_DOWN || what == (u32)OP1F_DOWN_SHIFT) {
+        if (key == (u32)KEY_T1) k->t1 = k->t1 + 1u;
+        else if (key == (u32)(CLICK0 + KNOB_BLUE)) k->blue_click = k->blue_click + 1u;
+        else if (key == (u32)(CLICK0 + KNOB_OCHRE)) k->ochre_click = k->ochre_click + 1u;
+        else if (key == (u32)(CLICK0 + KNOB_RED)) k->red_click = k->red_click + 1u;
+    }
+}
+// Whole steps of a knob's count since the last call, 4096 a step (four clicks, as the unit's own lists), rounded toward
+// zero either way: the rest waits for the next turn, so one click each way comes back to where it was.
+static int steps(int* raw, u32 counted, u32* taken) {
+    *raw += (int)(counted - *taken);
+    *taken = counted;
+    int st = *raw >= 0 ? *raw >> STEP_SHIFT : -((-*raw) >> STEP_SHIFT);
+    *raw -= st * (1 << STEP_SHIFT);
+    return st;
+}
+// The row the page opens on: the first pack that runs (packs that are off lead the list), else the first.
+static u32 first_running(const Op1fUsage* const* rec, const u8* order, u32 m) {
+    for (u32 i = 0; i < m; ++i) if (!rec[order[i]]->off) return i;
+    return 0;
+}
+
 #ifndef OP1F_HOST
 // ---------------------------------------------------------------- the unit
 
@@ -141,7 +171,12 @@ extern "C" int op1f_paint_text_base(void* canvas, int x, int y, const char* text
 extern "C" void* op1f_base_picture(const char* name) OP1F_NAMED("op1f_base_picture");
 extern "C" int op1f_text_base_set(void* document, const char* part, const char* text, int width, unsigned align) OP1F_NAMED("op1f_text_base_set");
 extern "C" void op1f_top_open(void* document, int (*keys)(const Op1fInput* e)) OP1F_NAMED("op1f_top_open");
-extern "C" void op1f_top_close() OP1F_NAMED("op1f_top_close");
+// The cards unit's (module/build_r6d_cards.cpp, base 75): whether the base's top page is this document (0: another's or
+// none; 1: asked for or up; 2: up, and drawn in this frame's picture and the one before, with no power popup), and its
+// close only while it is this document.
+extern "C" unsigned op1f_top_is(void* document) OP1F_NAMED("op1f_top_is");
+extern "C" void op1f_top_close_of(void* document) OP1F_NAMED("op1f_top_close_of");
+extern "C" int op1f_cards_in_use(unsigned slot) OP1F_NAMED("op1f_cards_in_use");
 
 typedef void* (*NewFn)(u32 bytes);
 typedef void (*ScreenMakeFn)(void* screen, const char* name);
@@ -158,14 +193,14 @@ typedef void (*LineFn)(void* screen, u32 line, const char* text);
 #define WR32(a, v) (*(volatile u32*)(a) = (u32)(v))
 #define BARRIER() asm volatile("" : : : "memory")
 static const char LOG_FILE[] = "perfs";
-enum { SCREEN_LINE = 0x08, SCREEN_COUNT = 0x0c, SCREEN_BYTES = 0x2c, KNOB_BLUE = 0, KNOB_OCHRE = 1, KNOB_GREY = 2, KNOB_RED = 3,
-       NAME_WIDE = 104, TITLE_WIDE = 300, KEY_T1 = 6, PRESS0 = 61, CLICK0 = 54, WIDE = 480, TALL = 224, LAST_X = WIDE - 1, ROW_TOP = 57, ROW_STEP = 19, STEP_SHIFT = 12 };
+enum { SCREEN_LINE = 0x08, SCREEN_COUNT = 0x0c, SCREEN_BYTES = 0x2c, NAME_WIDE = 104, TITLE_WIDE = 300, WIDE = 480, TALL = 224,
+       LAST_X = WIDE - 1, ROW_TOP = 57, ROW_STEP = 19 };
 
 #define C(r, g, b) ((u16)OP1F_COLOUR(r, g, b))
 static const u16 BLUE = C(0x3c, 0x60, 0x87), BLUE_L = C(0x4c, 0x7d, 0xa8), BLUE_D = C(0x2b, 0x42, 0x61);
 static const u16 OCHRE = C(0x8a, 0x65, 0x3c), OCHRE_L = C(0xad, 0x89, 0x59), OCHRE_D = C(0x5e, 0x55, 0x4b);
 static const u16 GREY = C(0xa2, 0xa4, 0xa6), GREY_L = C(0xcd, 0xd0, 0xc2), GREY_D = C(0x5b, 0x66, 0x70);
-static const u16 RED = C(0xe5, 0x28, 0x17), WHITE = C(0xff, 0xff, 0xff), BAND = C(0x26, 0x2c, 0x31), BLACK = 0;
+static const u16 RED = C(0xe5, 0x28, 0x17), RED_L = C(0xff, 0x37, 0x10), WHITE = C(0xff, 0xff, 0xff), BAND = C(0x26, 0x2c, 0x31), BLACK = 0;
 
 enum { P_SL = 0, P_ML = 1, P_SV = 2, P_MV = 3, P_ROW = 4, P_T = 36, P_PSL = 37, P_PSN = 38, P_PSP = 39, P_PCL = 40, P_PCN = 41,
        P_PCP = 42, P_PML = 43, P_PMV = 44, PLACES = 45 };
@@ -178,7 +213,8 @@ static const char* const PLACE[PLACES] = {
     "pp_t", "pp_sl", "pp_sn", "pp_sp", "pp_cl", "pp_cn", "pp_cp", "pp_ml", "pp_mv" };
 
 static struct {
-    volatile u32 open_asked, blue, ochre, grey, blue_click, ochre_click, red_click, t1;   // the key thread's counts
+    volatile u32 open_asked;
+    Counts k;                                            // the key thread's counts
     u32 blue_t, ochre_t, grey_t, blue_click_t, ochre_click_t, red_click_t, t1_t;          // taken
     int blue_raw, ochre_raw, grey_raw;
     u32 open, view, sort, peak, chosen, first, unfolded;
@@ -222,6 +258,7 @@ static void recolour(u16* fb, int x, int y, int w, int h, u16 colour, u16 ground
         u16* at = fb + (((u32)(LAST_X - cx)) << 8) + (u32)y;
         for (int j = 0; j < h; ++j) {
             int c = (at[j] >> 5) & 63;
+            c += c >> 5;                                 // 0 to 64: a whole cover is the colour itself
             int r = gr + (((cr - gr) * c) >> 6), g = gg + (((cg - gg) * c) >> 6), b = gb + (((cb - gb) * c) >> 6);
             at[j] = (u16)((r << 11) | (g << 5) | b);
         }
@@ -258,32 +295,18 @@ static u32 records() {
     const Op1fUsageAll* all = op1f_usage_all();
     u32 n = all ? all->count : 0u;
     if (n > (u32)MOST) n = (u32)MOST;
-    for (u32 i = 0; i < n; ++i) rec[i] = op1f_usage_of(i);
+    for (u32 i = 0; i < n; ++i) {                       // a slot no pack uses is left out, unless its pack is off
+        const Op1fUsage* u = op1f_usage_of(i);
+        rec[i] = u && (u->off || op1f_cards_in_use(i)) ? u : 0;
+    }
     return n;
 }
 
 // ---------------------------------------------------------------- the keys (the key thread: counts only)
 
 static int keys(const Op1fInput* e) {
-    if (e->what == (u32)OP1F_TURN) {
-        if (e->key == (u32)KNOB_BLUE) s.blue = s.blue + (u32)e->turn;
-        else if (e->key == (u32)KNOB_OCHRE) s.ochre = s.ochre + (u32)e->turn;
-        else if (e->key == (u32)KNOB_GREY) s.grey = s.grey + (u32)e->turn;
-    } else if (e->what == (u32)OP1F_DOWN) {
-        if (e->key == (u32)KEY_T1) s.t1 = s.t1 + 1u;
-        else if (e->key == (u32)(PRESS0 + KNOB_BLUE) || e->key == (u32)(CLICK0 + KNOB_BLUE)) s.blue_click = s.blue_click + 1u;
-        else if (e->key == (u32)(PRESS0 + KNOB_OCHRE) || e->key == (u32)(CLICK0 + KNOB_OCHRE)) s.ochre_click = s.ochre_click + 1u;
-        else if (e->key == (u32)(PRESS0 + KNOB_RED) || e->key == (u32)(CLICK0 + KNOB_RED)) s.red_click = s.red_click + 1u;
-    }
+    count_key(&s.k, e->what, e->key, e->turn);
     return 1;
-}
-// Whole steps of a knob's count: 4096 a step, four of the knob's clicks, as the unit's own lists move a row.
-static int steps(int* raw, u32 counted, u32* taken) {
-    *raw += (int)(counted - *taken);
-    *taken = counted;
-    int st = *raw >> STEP_SHIFT;
-    *raw -= st << STEP_SHIFT;
-    return st;
 }
 
 static void open_page(u32 n) {
@@ -291,14 +314,14 @@ static void open_page(u32 n) {
     if (!s.document) { op1f_log(1, LOG_FILE, 1, "perfs: the picture perfs.svg was not made"); return; }
     for (u32 i = 0; i < (u32)PLACES; ++i) { s.said[i][0] = (char)1; s.said[i][1] = 0; }   // every place set again
     s.view = 0;
-    s.chosen = 0;
     s.first = 0;
     s.unfolded = 0;
     u32 off = 0;
     for (u32 i = 0; i < n; ++i) if (rec[i] && rec[i]->off) off = 1;
     if (off) { s.peak = 1; s.sort = SORT_SOUND; }
-    s.blue_t = s.blue; s.ochre_t = s.ochre; s.grey_t = s.grey;
-    s.blue_click_t = s.blue_click; s.ochre_click_t = s.ochre_click; s.red_click_t = s.red_click; s.t1_t = s.t1;
+    s.chosen = first_running(rec, order, sort_rows(rec, n, s.sort, s.peak, order));   // the off rows above it, as they lead
+    s.blue_t = s.k.blue; s.ochre_t = s.k.ochre; s.grey_t = s.k.grey;
+    s.blue_click_t = s.k.blue_click; s.ochre_click_t = s.k.ochre_click; s.red_click_t = s.k.red_click; s.t1_t = s.k.t1;
     s.blue_raw = s.ochre_raw = s.grey_raw = 0;
     s.open = 1;
     op1f_top_open(s.document, keys);
@@ -328,7 +351,27 @@ static u32 full_of(const Lines& l, u32 screen) {
     return most;
 }
 
-// The main page. First the picture's text recoloured, a whole row at a time (its band the ground), then the paint over it.
+// A row's band from `yb`: its first `places` text places (name, sound, screen, memory) recoloured on `ground`, the rest
+// of the band filled with it. Only the places are recoloured: about 4,000 pixels a row.
+static const int TX[4] = { 4, 196, 308, 400 }, TW[4] = { 110, 48, 48, 76 };
+enum { TEXT_TOP = 1, TEXT_TALL = 14 };
+static void row_band(u16* fb, int yb, u16 ground, const u16* colour, u32 places) {
+    if (ground != BLACK) {
+        fill(fb, 0, yb, WIDE, TEXT_TOP, ground);
+        fill(fb, 0, yb + TEXT_TOP + TEXT_TALL, WIDE, ROW_STEP - TEXT_TOP - TEXT_TALL, ground);
+        int x = 0;
+        for (u32 i = 0; i < 4u; ++i) {
+            fill(fb, x, yb + TEXT_TOP, TX[i] - x, TEXT_TALL, ground);
+            if (i >= places) fill(fb, TX[i], yb + TEXT_TOP, TW[i], TEXT_TALL, ground);
+            x = TX[i] + TW[i];
+        }
+        fill(fb, x, yb + TEXT_TOP, WIDE - x, TEXT_TALL, ground);
+    }
+    for (u32 i = 0; i < places; ++i) recolour(fb, TX[i], yb + TEXT_TOP, TW[i], TEXT_TALL, colour[i], ground);
+}
+
+// The main page: the texts of the picture's places (drawn in the next frame's picture); then, on a frame to paint, those
+// places recoloured and the rest painted over the picture. `fb` 0: the texts only.
 static void paint_main(u16* fb, u32 n, const Op1fUsageAll* all) {
     char t[WORD];
     Lines l = lines_of(n);
@@ -364,30 +407,31 @@ static void paint_main(u16* fb, u32 n, const Op1fUsageAll* all) {
         percent_text(t, s.peak ? u->screen_peak : u->screen_now); say(p + 2, t);
         bytes_text(t, u->itself + u->working); say(p + 3, t);
     }
-    // the picture's text in its colours
-    recolour(fb, 0, 0, 78, 38, GREY_L, BLACK);
-    recolour(fb, 300, 0, 100, 38, WHITE, BLACK);
+    if (!fb) return;                                    // not a frame to paint: the texts only
+    // the picture's text in its colours: its places recoloured on their row's ground, the rest of a band filled
+    recolour(fb, 4, 2, 74, 15, GREY_L, BLACK);
+    recolour(fb, 4, 20, 74, 15, GREY_L, BLACK);
+    recolour(fb, 304, 2, 90, 15, WHITE, BLACK);
+    recolour(fb, 304, 20, 90, 15, WHITE, BLACK);
     for (u32 r = 0; r < (u32)ROWS && s.first + r < l.lines; ++r) {
         u32 line = s.first + r, chosen = line == s.chosen;
-        int y = ROW_TOP + (int)r * ROW_STEP - 3;
+        int yb = ROW_TOP + (int)r * ROW_STEP - 1;
         u16 g = chosen ? BAND : BLACK;
         if (line >= l.shown) {
-            recolour(fb, 0, y, 114, ROW_STEP, chosen ? WHITE : GREY_D, g);
-            recolour(fb, 114, y, 136, ROW_STEP, chosen ? WHITE : BLUE_D, g);
-            recolour(fb, 250, y, 110, ROW_STEP, chosen ? WHITE : OCHRE_D, g);
-            recolour(fb, 360, y, 120, ROW_STEP, chosen ? WHITE : GREY_D, g);
+            const u16 c[4] = { chosen ? WHITE : GREY_D, chosen ? WHITE : BLUE_D, chosen ? WHITE : OCHRE_D, chosen ? WHITE : GREY_D };
+            row_band(fb, yb, g, c, 4);
             continue;
         }
         const Op1fUsage* u = rec[order[line]];
-        if (u->off) {
-            g = s.peak ? RED : g;
-            recolour(fb, 0, y, WIDE, ROW_STEP, s.peak || chosen ? WHITE : RED, g);
+        if (u->off) {                                     // under PEAK a red band; the chosen one paler, marked at its left
+            g = s.peak ? (chosen ? RED_L : RED) : g;
+            const u16 c[1] = { s.peak || chosen ? WHITE : RED };
+            row_band(fb, yb, g, c, 1);
+            if (chosen) fill(fb, 0, yb, 3, ROW_STEP, WHITE);
             continue;
         }
-        recolour(fb, 0, y, 114, ROW_STEP, chosen ? WHITE : GREY_L, g);
-        recolour(fb, 114, y, 136, ROW_STEP, chosen ? WHITE : BLUE_L, g);
-        recolour(fb, 250, y, 110, ROW_STEP, chosen ? WHITE : OCHRE_L, g);
-        recolour(fb, 360, y, 120, ROW_STEP, chosen ? WHITE : GREY_L, g);
+        const u16 c[4] = { chosen ? WHITE : GREY_L, chosen ? WHITE : BLUE_L, chosen ? WHITE : OCHRE_L, chosen ? WHITE : GREY_L };
+        row_band(fb, yb, g, c, 4);
     }
     // the totals' bars and words
     fill(fb, 78, 4, 222, 12, GREY_D);
@@ -453,6 +497,7 @@ static void paint_pack(u16* fb, u32 n) {
     percent_text(t, u->screen_now); say(P_PCN, t);
     percent_text(t, u->screen_peak); say(P_PCP, t);
     bytes_text(t, u->itself + u->working); say(P_PMV, t);
+    if (!fb) return;                                    // not a frame to paint: the texts only
     recolour(fb, 0, 0, 210, 30, WHITE, BLACK);
     recolour(fb, 0, 34, 104, 18, BLUE, BLACK);
     recolour(fb, 0, 52, 104, 22, WHITE, BLACK);
@@ -500,28 +545,40 @@ extern "C" void op1f_perfs_frame(u16* fb) {
     u32 n = records();
     if (!s.open) { s.open_asked = 0; open_page(n); return; }
     s.open_asked = 0;
-    if (s.t1 != s.t1_t) {
-        s.t1_t = s.t1;
-        if (s.view) s.view = 0;
-        else { s.open = 0; op1f_top_close(); return; }
+    u32 top = op1f_top_is(s.document);
+    if (top == 0) {                                     // the top page is another's (the door's) or was taken off: ours is closed
+        s.open = 0;
+        for (u32 i = 0; i < (u32)PLACES; ++i) say(i, "");
+        op1f_log(3, LOG_FILE, 3, "perfs: the page is closed: the base's top page is no longer it");
+        return;
     }
-    if (s.ochre_click != s.ochre_click_t) { s.ochre_click_t = s.ochre_click; s.view = 0; }
-    if (s.red_click != s.red_click_t) { s.red_click_t = s.red_click; op1f_usage_new_peaks(); }
-    int b = steps(&s.blue_raw, s.blue, &s.blue_t);
+    if (s.k.t1 != s.t1_t) {
+        s.t1_t = s.k.t1;
+        if (s.view) s.view = 0;
+        else {                                          // back to the settings: the places emptied, so that no frame shows them unpainted
+            s.open = 0;
+            for (u32 i = 0; i < (u32)PLACES; ++i) say(i, "");
+            op1f_top_close_of(s.document);
+            return;
+        }
+    }
+    if (s.k.ochre_click != s.ochre_click_t) { s.ochre_click_t = s.k.ochre_click; s.view = 0; }
+    if (s.k.red_click != s.red_click_t) { s.red_click_t = s.k.red_click; op1f_usage_new_peaks(); }
+    int b = steps(&s.blue_raw, s.k.blue, &s.blue_t);
     if (b < 0 && (u32)(-b) > s.chosen) s.chosen = 0; else s.chosen = (u32)((int)s.chosen + b);
-    int o = steps(&s.ochre_raw, s.ochre, &s.ochre_t);
+    int o = steps(&s.ochre_raw, s.k.ochre, &s.ochre_t);
     if (o && !s.view) { int v = (int)s.sort + (o > 0 ? 1 : -1); if (v < 0) v = 0; if (v >= SORTS) v = SORTS - 1; s.sort = (u32)v; }
-    int g = steps(&s.grey_raw, s.grey, &s.grey_t);
+    int g = steps(&s.grey_raw, s.k.grey, &s.grey_t);
     if (g > 0) s.peak = 1; else if (g < 0) s.peak = 0;
-    if (s.blue_click != s.blue_click_t) {
-        s.blue_click_t = s.blue_click;
+    if (s.k.blue_click != s.blue_click_t) {
+        s.blue_click_t = s.k.blue_click;
         Lines l = lines_of(n);
         if (!s.view && s.chosen >= l.shown && l.shown < l.m) s.unfolded = 1;
         else if (!s.view && l.m) s.view = 1;
     }
-    if (!fb) return;
-    if (s.view) paint_pack(fb, n);
-    else paint_main(fb, n, op1f_usage_all());
+    u16* paint = top == 2u ? fb : 0;                    // only a frame drawn from our page, twice in a row, with no popup
+    if (s.view) paint_pack(paint, n);
+    else paint_main(paint, n, op1f_usage_all());
 }
 
 // ---------------------------------------------------------------- the row in the settings
@@ -538,7 +595,7 @@ static void row_draw(void* screen, void* context) {
     u32 count;
     char v[WORD];
     if (!all || !all->periods) {
-        STOCK_LINE_NAME(screen, 0, "nothing measured");
+        STOCK_LINE_NAME(screen, 0, "not measured");
         STOCK_LINE_VALUE(screen, 0, "yet");
         count = 1;
     } else {

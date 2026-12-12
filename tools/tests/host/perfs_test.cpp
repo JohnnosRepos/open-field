@@ -93,6 +93,53 @@ int main() {
     equal("fold bytes", f.bytes, 1 + 2 + 3 + 4 + 5);
     put_s(put_u(t, f.count), " more"); same("fold words", t, "5 more");
 
+    // The row the page opens on: the first that runs, under the packs that are off (as mock 2c); all off: the first.
+    m = sort_rows(rec, 12, SORT_SOUND, 1, order);
+    equal("opens on the first running row", first_running(rec, order, m), 2);
+    equal("that row is a running pack", rec[order[first_running(rec, order, m)]]->off, 0);
+    const Op1fUsage* all_off[2] = { &u[2], &u[5] };
+    m = sort_rows(all_off, 2, SORT_SOUND, 1, order);
+    equal("all off: the first row", first_running(all_off, order, m), 0);
+
+    // A knob's click counted once: the press (61 to 64) not, the click (54 to 57) once; T1 and turns counted.
+    Counts k;
+    memset((void*)&k, 0, sizeof k);
+    count_key(&k, OP1F_DOWN, 61, 0);
+    equal("a blue press is not counted", k.blue_click, 0);
+    count_key(&k, OP1F_DOWN, 54, 0);
+    equal("a blue click is counted once", k.blue_click, 1);
+    count_key(&k, OP1F_DOWN, 62, 0);
+    count_key(&k, OP1F_DOWN, 55, 0);
+    equal("an ochre press and click: once", k.ochre_click, 1);
+    count_key(&k, OP1F_DOWN, 64, 0);
+    count_key(&k, OP1F_DOWN, 57, 0);
+    equal("a red press and click: once", k.red_click, 1);
+    count_key(&k, OP1F_UP, 54, 0);
+    equal("an up is not a click", k.blue_click, 1);
+    count_key(&k, OP1F_DOWN, 6, 0);
+    equal("T1", k.t1, 1);
+    count_key(&k, OP1F_TURN, 0, -1024);
+    equal("a blue turn counted", k.blue, (unsigned)-1024);
+
+    // Steps: 4096 a step, rounded toward zero both ways; one click each way comes back.
+    int raw = 0;
+    unsigned taken = 0, counted = 0;
+    counted -= 1024u;
+    equal("one click back: no step", (unsigned)steps(&raw, counted, &taken), 0);
+    counted += 1024u;
+    equal("and forward again: no step", (unsigned)steps(&raw, counted, &taken), 0);
+    equal("nothing left over", (unsigned)raw, 0);
+    counted += 3u * 1024u;
+    equal("three clicks: no step", (unsigned)steps(&raw, counted, &taken), 0);
+    counted += 1024u;
+    equal("the fourth: a step", (unsigned)steps(&raw, counted, &taken), 1);
+    counted -= 4u * 1024u;
+    equal("four back: a step back", (unsigned)steps(&raw, counted, &taken), (unsigned)-1);
+    counted -= 3u * 1024u;
+    equal("three back: no step", (unsigned)steps(&raw, counted, &taken), 0);
+    counted -= 9u * 1024u;
+    equal("nine more back: three steps back", (unsigned)steps(&raw, counted, &taken), (unsigned)-3);
+
     if (failed) { printf("perfs host test: %d FAILED\n", failed); return 1; }
     printf("perfs host test: ok\n");
     return 0;

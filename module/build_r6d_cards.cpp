@@ -2067,6 +2067,7 @@ static struct {
     void* kept;                                         // the document that stood under 77 before
     u32 kept_mode;                                      // op1f_page_screen_mode before
     u32 opened, closed;
+    u32 steady;                                         // base 75: frames in a row whose work ended with this document up
 } top;
 
 extern "C" void op1f_top_open(void* document, int (*keys)(const Op1fInput* e)) OP1F_NAMED("op1f_top_open");
@@ -2083,6 +2084,21 @@ extern "C" void op1f_top_close() {
     top.wanted = 0;
 }
 
+// Base 75: for a unit of the base that shares the top page with the door (the PERFS page, module/build_b75_perfs.cpp).
+// Whether the top page is `document`: 0 when it is another's or none (the door took it, or it was taken off); 1 while
+// it is asked for or up; 2 when it is up and was up at the end of this frame's work and the one before, so that this
+// frame's picture is drawn from it, and no power popup is on the screen: a frame the unit may paint. The display thread.
+extern "C" unsigned op1f_top_is(void* document) OP1F_NAMED("op1f_top_is");
+extern "C" unsigned op1f_top_is(void* document) {
+    if (document == 0 || top.document != document || !top.wanted) return 0;
+    return top.shown && top.steady >= 2u && RD8(POWER_POPUP_SHOWN) == 0 ? 2u : 1u;
+}
+// Base 75: the top page taken off only while it is `document`, so that a unit never takes down another's.
+extern "C" void op1f_top_close_of(void* document) OP1F_NAMED("op1f_top_close_of");
+extern "C" void op1f_top_close_of(void* document) {
+    if (document != 0 && top.document == document) top.wanted = 0;
+}
+
 // Once a frame on the display thread, before page_frame and before the cards' frame functions.
 static OP1F_APART void top_frame(u32 frame, u32 mode) {
     if (top.wanted) {
@@ -2094,6 +2110,7 @@ static OP1F_APART void top_frame(u32 frame, u32 mode) {
             top.kept_mode = op1f_page_screen_mode;
             screen[SCREEN_DOCUMENT] = (u32)top.document;
             top.shown = 1;
+            top.steady = 0;                                                         // base 75: up from this frame's work
             ++top.opened;
             BARRIER();                                                              // the document is in place before our call answers 77
             op1f_page_screen_mode = mode + 1u;
@@ -2102,13 +2119,17 @@ static OP1F_APART void top_frame(u32 frame, u32 mode) {
                       mode, (u32)top.document, (u32)PAGE_SCREEN, state.own_made ? "the base's own" : "another unit's", top.opened);
             return;
         }
-        if ((void*)top.screen[SCREEN_DOCUMENT] != top.document) top.screen[SCREEN_DOCUMENT] = (u32)top.document;
+        u32 still = 1;                                                              // base 75: the same document, the same mode
+        if ((void*)top.screen[SCREEN_DOCUMENT] != top.document) { top.screen[SCREEN_DOCUMENT] = (u32)top.document; still = 0; }
         if (op1f_page_screen_mode != mode + 1u) {                                   // the mode changed under it: the page stays
             op1f_page_screen_mode = mode + 1u;
             request_screen();
+            still = 0;
         }
+        top.steady = still ? (top.steady < 255u ? top.steady + 1u : top.steady) : 0u;
         return;
     }
+    top.steady = 0;                                                                 // base 75
     if (!top.shown) return;
     op1f_page_screen_mode = top.kept_mode;                                          // our call answers what it answered before
     BARRIER();
