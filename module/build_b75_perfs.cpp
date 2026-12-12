@@ -47,17 +47,18 @@ static char* put_u(char* at, u32 v) {
 }
 // Per mille as a whole percent, rounded: 214 -> "21%".
 static char* percent_text(char* at, u32 per_mille) { at = put_u(at, tenth_any(per_mille + 5u)); *at++ = '%'; *at = 0; return at; }
-// Bytes: below a megabyte (as KB rounds it) in KB ("412 KB"); else MB with one decimal ("2.3 MB"), from 100 MB whole.
+// Bytes, in small letters for the unit's own font: below a megabyte (as KB rounds it) in KB ("412 kb"); else MB with one
+// decimal ("2.3 mb"), from 100 MB whole.
 static char* bytes_text(char* at, u32 bytes) {
     u32 kb = (bytes + 512u) >> 10;
-    if (kb < 1000u) { at = put_u(at, kb); return put_s(at, " KB"); }
+    if (kb < 1000u) { at = put_u(at, kb); return put_s(at, " kb"); }
     u32 tenths = (((bytes >> 10) * 10u) + 512u) >> 10;
-    if (tenths >= 1000u) { at = put_u(at, tenth_any(tenths + 5u)); return put_s(at, " MB"); }
+    if (tenths >= 1000u) { at = put_u(at, tenth_any(tenths + 5u)); return put_s(at, " mb"); }
     u32 whole = tenth_of(tenths);
     at = put_u(at, whole);
     *at++ = '.';
     *at++ = (char)('0' + (tenths - whole * 10u));
-    return put_s(at, " MB");
+    return put_s(at, " mb");
 }
 // Base 70's words for each reason (module/build_b70_lost.cpp).
 static const char* const REASON[OP1F_LOST_ITS_MEMORY + 1] = { "", "SOUND BUDGET FULL", "TOO MANY SOUND PACKS", "NO MEMORY LEFT",
@@ -75,12 +76,15 @@ static char* rank_text(char* at, u32 rank, u32 of, u32 sort) {
     at = put_s(at, " IN ");
     return put_s(at, SORT_NAME[sort < (u32)SORTS ? sort : 0u]);
 }
-// A card's name in capitals, at most 15 letters.
+// A card's name for the unit's own font, at most 15 letters: in small letters, which that font draws as capitals (its
+// capitals are signs); an underscore a space.
 static char* name_text(char* at, const char* name) {
-    for (u32 i = 0; i < 15u && name[i]; ++i) { char c = name[i]; *at++ = c >= 'a' && c <= 'z' ? (char)(c - 32) : c; }
+    for (u32 i = 0; i < 15u && name[i]; ++i) { char c = name[i]; *at++ = c >= 'A' && c <= 'Z' ? (char)(c + 32) : c == '_' ? ' ' : c; }
     *at = 0;
     return at;
 }
+// Words for the base's 5x7 font, in capitals.
+static void upper(char* t) { for (; *t; ++t) if (*t >= 'a' && *t <= 'z') *t = (char)(*t - 32); }
 // The value a row sorts by.
 static u32 key_of(const Op1fUsage* u, u32 sort, u32 peak) {
     if (sort == (u32)SORT_SCREEN) return peak ? u->screen_peak : u->screen_now;
@@ -155,7 +159,7 @@ typedef void (*LineFn)(void* screen, u32 line, const char* text);
 #define BARRIER() asm volatile("" : : : "memory")
 static const char LOG_FILE[] = "perfs";
 enum { SCREEN_LINE = 0x08, SCREEN_COUNT = 0x0c, SCREEN_BYTES = 0x2c, KNOB_BLUE = 0, KNOB_OCHRE = 1, KNOB_GREY = 2, KNOB_RED = 3,
-       KEY_T1 = 6, PRESS0 = 61, WIDE = 480, TALL = 224, LAST_X = WIDE - 1, ROW_TOP = 57, ROW_STEP = 19, STEP_SHIFT = 11 };
+       NAME_WIDE = 104, TITLE_WIDE = 300, KEY_T1 = 6, PRESS0 = 61, CLICK0 = 54, WIDE = 480, TALL = 224, LAST_X = WIDE - 1, ROW_TOP = 57, ROW_STEP = 19, STEP_SHIFT = 11 };
 
 #define C(r, g, b) ((u16)OP1F_COLOUR(r, g, b))
 static const u16 BLUE = C(0x3c, 0x60, 0x87), BLUE_L = C(0x4c, 0x7d, 0xa8), BLUE_D = C(0x2b, 0x42, 0x61);
@@ -191,8 +195,9 @@ static void say(u32 place, const char* text) {
     u32 n = 0;
     while (text[n] && n < 23u) { was[n] = text[n]; ++n; }
     was[n] = 0;
-    u32 right = place >= (u32)P_ROW && place < (u32)P_T && ((place - (u32)P_ROW) & 3u) != 0;
-    op1f_text_base_set(s.document, PLACE[place], was, 0, right ? (u32)OP1F_RIGHT : (u32)OP1F_LEFT);
+    u32 row = place >= (u32)P_ROW && place < (u32)P_T, right = row && ((place - (u32)P_ROW) & 3u) != 0;
+    int width = row && !right ? (int)NAME_WIDE : place == (u32)P_T ? (int)TITLE_WIDE : 0;   // a longer name shortened with a mark
+    op1f_text_base_set(s.document, PLACE[place], was, width, right ? (u32)OP1F_RIGHT : (u32)OP1F_LEFT);
 }
 
 // ---------------------------------------------------------------- painting (the canvas: 480 columns of 256 pixels)
@@ -266,9 +271,9 @@ static int keys(const Op1fInput* e) {
         else if (e->key == (u32)KNOB_GREY) s.grey = s.grey + (u32)e->turn;
     } else if (e->what == (u32)OP1F_DOWN) {
         if (e->key == (u32)KEY_T1) s.t1 = s.t1 + 1u;
-        else if (e->key == (u32)(PRESS0 + KNOB_BLUE)) s.blue_click = s.blue_click + 1u;
-        else if (e->key == (u32)(PRESS0 + KNOB_OCHRE)) s.ochre_click = s.ochre_click + 1u;
-        else if (e->key == (u32)(PRESS0 + KNOB_RED)) s.red_click = s.red_click + 1u;
+        else if (e->key == (u32)(PRESS0 + KNOB_BLUE) || e->key == (u32)(CLICK0 + KNOB_BLUE)) s.blue_click = s.blue_click + 1u;
+        else if (e->key == (u32)(PRESS0 + KNOB_OCHRE) || e->key == (u32)(CLICK0 + KNOB_OCHRE)) s.ochre_click = s.ochre_click + 1u;
+        else if (e->key == (u32)(PRESS0 + KNOB_RED) || e->key == (u32)(CLICK0 + KNOB_RED)) s.red_click = s.red_click + 1u;
     }
     return 1;
 }
@@ -311,6 +316,19 @@ static Lines lines_of(u32 n) {
     return l;
 }
 
+// The largest of a column's peaks (at least FULL_LEAST per mille): its bars are drawn to it.
+enum { FULL_LEAST = 10 };
+static u32 full_of(const Lines& l, u32 screen) {
+    u32 most = (u32)FULL_LEAST;
+    for (u32 i = 0; i < l.m; ++i) {
+        const Op1fUsage* u = rec[order[i]];
+        u32 v = screen ? u->screen_peak : u->sound_peak;
+        if (v > most) most = v;
+    }
+    return most;
+}
+
+// The main page. First the picture's text recoloured, a whole row at a time (its band the ground), then the paint over it.
 static void paint_main(u16* fb, u32 n, const Op1fUsageAll* all) {
     char t[WORD];
     Lines l = lines_of(n);
@@ -318,17 +336,60 @@ static void paint_main(u16* fb, u32 n, const Op1fUsageAll* all) {
     if (s.chosen < s.first) s.first = s.chosen;
     if (s.chosen >= s.first + (u32)ROWS) s.first = s.chosen + 1u - (u32)ROWS;
     if (s.first + (u32)ROWS > l.lines) s.first = l.lines > (u32)ROWS ? l.lines - (u32)ROWS : 0u;
-    fill(fb, 0, 0, WIDE, TALL, BLACK);
     for (u32 i = (u32)P_T; i < (u32)PLACES; ++i) say(i, "");
-    // the totals
-    say(P_SL, "SOUND");
-    say(P_ML, "MEMORY");
+    // the texts, for the next frame's picture
+    say(P_SL, "sound");
+    say(P_ML, "memory");
     u32 measured = all && all->periods;
     u32 snow = all ? all->sound_now : 0u, speak = all ? all->sound_peak : 0u, packs = all ? all->packs_now : 0u;
     if (measured) percent_text(t, s.peak ? speak : snow); else t[0] = 0;
     say(P_SV, t);
     if (measured) bytes_text(t, all->held); else t[0] = 0;
     say(P_MV, t);
+    for (u32 r = 0; r < (u32)ROWS; ++r) {
+        u32 line = s.first + r, p = (u32)P_ROW + (r << 2);
+        if (line >= l.lines) { say(p, ""); say(p + 1, ""); say(p + 2, ""); say(p + 3, ""); continue; }
+        if (line >= l.shown) {
+            Fold f = fold_of(rec, order, l.m, l.shown, s.peak);
+            put_s(put_u(t, f.count), " more"); say(p, t);
+            percent_text(t, f.sound); say(p + 1, t);
+            percent_text(t, f.screen); say(p + 2, t);
+            bytes_text(t, f.bytes); say(p + 3, t);
+            continue;
+        }
+        const Op1fUsage* u = rec[order[line]];
+        name_text(t, u->name); say(p, t);
+        if (u->off) { say(p + 1, ""); say(p + 2, ""); say(p + 3, ""); continue; }
+        percent_text(t, s.peak ? u->sound_peak : u->sound_now); say(p + 1, t);
+        percent_text(t, s.peak ? u->screen_peak : u->screen_now); say(p + 2, t);
+        bytes_text(t, u->itself + u->working); say(p + 3, t);
+    }
+    // the picture's text in its colours
+    recolour(fb, 0, 0, 78, 38, GREY_L, BLACK);
+    recolour(fb, 300, 0, 100, 38, WHITE, BLACK);
+    for (u32 r = 0; r < (u32)ROWS && s.first + r < l.lines; ++r) {
+        u32 line = s.first + r, chosen = line == s.chosen;
+        int y = ROW_TOP + (int)r * ROW_STEP - 3;
+        u16 g = chosen ? BAND : BLACK;
+        if (line >= l.shown) {
+            recolour(fb, 0, y, 114, ROW_STEP, chosen ? WHITE : GREY_D, g);
+            recolour(fb, 114, y, 136, ROW_STEP, chosen ? WHITE : BLUE_D, g);
+            recolour(fb, 250, y, 110, ROW_STEP, chosen ? WHITE : OCHRE_D, g);
+            recolour(fb, 360, y, 120, ROW_STEP, chosen ? WHITE : GREY_D, g);
+            continue;
+        }
+        const Op1fUsage* u = rec[order[line]];
+        if (u->off) {
+            g = s.peak ? RED : g;
+            recolour(fb, 0, y, WIDE, ROW_STEP, s.peak || chosen ? WHITE : RED, g);
+            continue;
+        }
+        recolour(fb, 0, y, 114, ROW_STEP, chosen ? WHITE : GREY_L, g);
+        recolour(fb, 114, y, 136, ROW_STEP, chosen ? WHITE : BLUE_L, g);
+        recolour(fb, 250, y, 110, ROW_STEP, chosen ? WHITE : OCHRE_L, g);
+        recolour(fb, 360, y, 120, ROW_STEP, chosen ? WHITE : GREY_L, g);
+    }
+    // the totals' bars and words
     fill(fb, 78, 4, 222, 12, GREY_D);
     fill(fb, 79, 5, 220, 10, BLACK);
     u32 wu = share(snow > packs ? snow - packs : 0u, 1000u, 220u), wp = share(packs, 1000u, 220u);
@@ -337,18 +398,17 @@ static void paint_main(u16* fb, u32 n, const Op1fUsageAll* all) {
     fill(fb, 79 + (int)wu, 5, (int)wp, 10, BLUE);
     u32 wk = share(speak, 1000u, 220u);
     if (wk > 218u) wk = 218u;
-    if (measured) fill(fb, 79 + (int)wk, 2, 2, 16, RED);
     text(fb, 82, 7, "OP-1", WHITE);
     if (wp > 34u) text(fb, 84 + (int)wu, 7, "PACKS", WHITE);
+    if (measured) fill(fb, 79 + (int)wk, 2, 2, 16, RED);
     if (measured) { char* a = put_s(t, "PEAK "); percent_text(a, speak); text_right(fb, 472, 6, t, RED); }
     else text_right(fb, 472, 6, "NOTHING MEASURED YET", GREY);
     u32 held = all ? all->held : 0u, room = held + (all ? all->free : 0u);
     fill(fb, 78, 22, 222, 12, GREY_D);
     fill(fb, 79, 23, 220, 10, BLACK);
-    u32 wh = share(held, room, 220u);
-    fill(fb, 79, 23, (int)wh, 10, GREY_D);
+    fill(fb, 79, 23, (int)share(held, room, 220u), 10, GREY_D);
     text(fb, 82, 25, "HELD", WHITE);
-    if (measured) { char* a = bytes_text(t, all->free); put_s(a, " FREE"); text_right(fb, 472, 24, t, GREY); }
+    if (measured) { char* a = bytes_text(t, all->free); put_s(a, " FREE"); upper(t); text_right(fb, 472, 24, t, GREY); }
     fill(fb, 0, 39, WIDE, 1, GREY_D);
     // the header
     text(fb, 8, 44, "PACK", GREY_L);
@@ -358,73 +418,23 @@ static void paint_main(u16* fb, u32 n, const Op1fUsageAll* all) {
     if (s.sort == (u32)SORT_SOUND) arrow(fb, 150, 45, WHITE);
     else if (s.sort == (u32)SORT_SCREEN) arrow(fb, 308, 45, WHITE);
     else arrow(fb, 428, 45, WHITE);
-    // the rows
-    for (u32 r = 0; r < (u32)ROWS; ++r) {
-        u32 line = s.first + r, p = (u32)P_ROW + (r << 2);
-        int y = ROW_TOP + (int)r * ROW_STEP;
-        if (line >= l.lines) { say(p, ""); say(p + 1, ""); say(p + 2, ""); say(p + 3, ""); continue; }
-        u32 chosen = line == s.chosen;
-        if (line >= l.shown) {                                    // the fold
-            Fold f = fold_of(rec, order, l.m, l.shown, s.peak);
-            if (chosen) fill(fb, 0, y - 1, WIDE, ROW_STEP, BAND);
-            put_s(put_u(t, f.count), " MORE");
-            say(p, t);
-            percent_text(t, f.sound); say(p + 1, t);
-            percent_text(t, f.screen); say(p + 2, t);
-            bytes_text(t, f.bytes); say(p + 3, t);
-            text(fb, 118, y + 3, "ALL TOGETHER", chosen ? WHITE : GREY_D);
-            continue;
-        }
-        const Op1fUsage* u = rec[order[line]];
-        name_text(t, u->name);
-        say(p, t);
-        if (u->off) {
-            if (s.peak) fill(fb, 0, y - 1, WIDE, ROW_STEP, RED);
-            else if (chosen) fill(fb, 0, y - 1, WIDE, ROW_STEP, BAND);
-            char* a = s.peak ? put_s(t, "IS ") : t;
-            off_text(a, u->off);
-            text(fb, 118, y + 3, t, s.peak ? WHITE : RED);
-            say(p + 1, ""); say(p + 2, ""); say(p + 3, "");
-            continue;
-        }
-        if (chosen) fill(fb, 0, y - 1, WIDE, ROW_STEP, BAND);
-        percent_text(t, s.peak ? u->sound_peak : u->sound_now); say(p + 1, t);
-        percent_text(t, s.peak ? u->screen_peak : u->screen_now); say(p + 2, t);
-        bytes_text(t, u->itself + u->working); say(p + 3, t);
-        bar(fb, 118, y + 3, 56, 8, u->sound_now, u->sound_peak, 400u, BLUE_D, BLUE, BLUE_L);
-        bar(fb, 270, y + 3, 24, 8, u->screen_now, u->screen_peak, 100u, OCHRE_D, OCHRE, OCHRE_L);
-    }
-    legend(fb, "PRESS: OPEN", "SORT:", SORT_NAME[s.sort]);
-}
-
-static void recolour_main(u16* fb, u32 n) {
-    Lines l = lines_of(n);
-    recolour(fb, 4, 2, 72, 16, GREY_L, BLACK);
-    recolour(fb, 4, 20, 72, 16, GREY_L, BLACK);
-    recolour(fb, 304, 2, 80, 16, WHITE, BLACK);
-    recolour(fb, 304, 20, 80, 16, WHITE, BLACK);
+    // the rows' bars and small words
+    u32 full_sound = full_of(l, 0), full_screen = full_of(l, 1);
     for (u32 r = 0; r < (u32)ROWS && s.first + r < l.lines; ++r) {
         u32 line = s.first + r, chosen = line == s.chosen;
-        int y = ROW_TOP + (int)r * ROW_STEP - 1;
-        u16 g = chosen ? BAND : BLACK;
-        if (line >= l.shown) {
-            recolour(fb, 4, y, 110, ROW_STEP, chosen ? WHITE : GREY_D, g);
-            recolour(fb, 186, y, 58, ROW_STEP, chosen ? WHITE : BLUE_D, g);
-            recolour(fb, 312, y, 44, ROW_STEP, chosen ? WHITE : OCHRE_D, g);
-            recolour(fb, 380, y, 96, ROW_STEP, chosen ? WHITE : GREY_D, g);
-            continue;
-        }
+        int y = ROW_TOP + (int)r * ROW_STEP;
+        if (line >= l.shown) { text(fb, 118, y + 2, "ALL TOGETHER", chosen ? WHITE : GREY_D); continue; }
         const Op1fUsage* u = rec[order[line]];
         if (u->off) {
-            g = s.peak ? RED : g;
-            recolour(fb, 4, y, 110, ROW_STEP, s.peak || chosen ? WHITE : RED, g);
+            char* a = s.peak ? put_s(t, "IS ") : t;
+            off_text(a, u->off);
+            text(fb, 118, y + 2, t, s.peak || chosen ? WHITE : RED);
             continue;
         }
-        recolour(fb, 4, y, 110, ROW_STEP, chosen ? WHITE : GREY_L, g);
-        recolour(fb, 186, y, 58, ROW_STEP, chosen ? WHITE : BLUE_L, g);
-        recolour(fb, 312, y, 44, ROW_STEP, chosen ? WHITE : OCHRE_L, g);
-        recolour(fb, 380, y, 96, ROW_STEP, chosen ? WHITE : GREY_L, g);
+        bar(fb, 118, y + 1, 56, 8, u->sound_now, u->sound_peak, full_sound, BLUE_D, BLUE, BLUE_L);
+        bar(fb, 270, y + 1, 24, 8, u->screen_now, u->screen_peak, full_screen, OCHRE_D, OCHRE, OCHRE_L);
     }
+    legend(fb, "PRESS: OPEN", "SORT:", SORT_NAME[s.sort]);
 }
 
 // ---------------------------------------------------------------- one pack's page
@@ -434,52 +444,53 @@ static void paint_pack(u16* fb, u32 n) {
     Lines l = lines_of(n);
     if (s.chosen >= l.m) s.chosen = l.m ? l.m - 1u : 0u;
     for (u32 i = 0; i < (u32)P_T; ++i) say(i, "");
-    fill(fb, 0, 0, WIDE, TALL, BLACK);
     if (!l.m) return;
     const Op1fUsage* u = rec[order[s.chosen]];
     name_text(t, u->name); say(P_T, t);
-    say(P_PSL, "SOUND"); say(P_PCL, "SCREEN"); say(P_PML, "MEMORY");
+    say(P_PSL, "sound"); say(P_PCL, "screen"); say(P_PML, "memory");
     percent_text(t, u->sound_now); say(P_PSN, t);
     percent_text(t, u->sound_peak); say(P_PSP, t);
     percent_text(t, u->screen_now); say(P_PCN, t);
     percent_text(t, u->screen_peak); say(P_PCP, t);
     bytes_text(t, u->itself + u->working); say(P_PMV, t);
+    recolour(fb, 0, 0, 210, 30, WHITE, BLACK);
+    recolour(fb, 0, 34, 104, 18, BLUE, BLACK);
+    recolour(fb, 0, 52, 104, 22, WHITE, BLACK);
+    recolour(fb, 104, 52, 106, 22, BLUE_L, BLACK);
+    recolour(fb, 0, 82, 104, 18, OCHRE, BLACK);
+    recolour(fb, 0, 100, 104, 22, WHITE, BLACK);
+    recolour(fb, 104, 100, 106, 22, OCHRE_L, BLACK);
+    recolour(fb, 0, 130, 104, 18, GREY, BLACK);
+    recolour(fb, 0, 148, 210, 22, WHITE, BLACK);
     if (u->off) { off_text(t, u->off); text_right(fb, 472, 6, t, RED); }
     else text_right(fb, 472, 6, "RUNNING", GREY_L);
     rank_text(t, s.chosen + 1u, l.m, s.sort);
     text_right(fb, 472, 16, t, GREY);
     fill(fb, 0, 30, WIDE, 1, GREY_D);
-    text(fb, 70, 60, "NOW", GREY); text(fb, 160, 60, "PEAK", GREY);
-    text(fb, 70, 108, "NOW", GREY); text(fb, 160, 108, "PEAK", GREY);
+    text(fb, 70, 62, "NOW", GREY); text(fb, 170, 62, "PEAK", GREY);
+    text(fb, 70, 110, "NOW", GREY); text(fb, 170, 110, "PEAK", GREY);
     { char* a = put_u(t, u->parts); put_s(a, u->parts == 1u ? " PART ON THE SOUND'S THREAD" : " PARTS ON THE SOUND'S THREAD"); }
     text(fb, 8, 180, t, GREY);
-    // the last periods: sound and screen, a bar a period, the newest right
+    // the last periods: sound and screen, a bar a period, the newest right, drawn to the pack's peak
+    u32 fs = u->sound_peak > (u32)FULL_LEAST ? u->sound_peak : (u32)FULL_LEAST, fc = u->screen_peak > (u32)FULL_LEAST ? u->screen_peak : (u32)FULL_LEAST;
     text(fb, 216, 38, "LAST MINUTE", GREY);
     percent_text(t, u->sound_peak); text_right(fb, 472, 38, t, BLUE_L);
     text(fb, 216, 96, "LAST MINUTE", GREY);
     percent_text(t, u->screen_peak); text_right(fb, 472, 96, t, OCHRE_L);
     for (u32 i = 0; i < (u32)OP1F_USAGE_HISTORY; ++i) {
-        u32 h = share(u->sound_history[i], 400u, 40u), c = share(u->screen_history[i], 100u, 20u);
+        u32 h = share(u->sound_history[i], fs, 40u), c = share(u->screen_history[i], fc, 20u);
+        if (u->sound_history[i] && !h) h = 1;
+        if (u->screen_history[i] && !c) c = 1;
         fill(fb, 216 + (int)i * 16, 88 - (int)h, 12, (int)h, BLUE);
         fill(fb, 216 + (int)i * 16, 128 - (int)c, 12, (int)c, OCHRE);
     }
-    { char* a = put_s(t, "ITSELF "); bytes_text(a, u->itself); text(fb, 216, 140, t, GREY_L); }
-    { char* a = put_s(t, "WORKING ROOM "); bytes_text(a, u->working); text_right(fb, 472, 140, t, GREY_L); }
+    for (int x = 216; x < 472; x += 4) { fill(fb, x, 47, 2, 1, BLUE_D); fill(fb, x, 107, 2, 1, OCHRE_D); }   // the peak's line
+    { char* a = put_s(t, "ITSELF "); bytes_text(a, u->itself); upper(t); text(fb, 216, 140, t, GREY_L); }
+    { char* a = put_s(t, "WORKING ROOM "); bytes_text(a, u->working); upper(t); text_right(fb, 472, 140, t, GREY_L); }
     u32 wi = share(u->itself, u->itself + u->working, 256u);
     fill(fb, 216, 152, (int)wi, 16, GREY_D);
     if (wi < 255u) fill(fb, 216 + (int)wi + 1, 152, 255 - (int)wi, 16, GREY);
     legend(fb, "OTHER PACK", "PRESS: BACK", "");
-}
-static void recolour_pack(u16* fb) {
-    recolour(fb, 4, 2, 200, 24, WHITE, BLACK);
-    recolour(fb, 4, 36, 60, 16, BLUE, BLACK);
-    recolour(fb, 4, 52, 62, 20, WHITE, BLACK);
-    recolour(fb, 108, 52, 50, 20, BLUE_L, BLACK);
-    recolour(fb, 4, 84, 70, 16, OCHRE, BLACK);
-    recolour(fb, 4, 100, 62, 20, WHITE, BLACK);
-    recolour(fb, 108, 100, 50, 20, OCHRE_L, BLACK);
-    recolour(fb, 4, 132, 80, 16, GREY, BLACK);
-    recolour(fb, 4, 148, 200, 20, WHITE, BLACK);
 }
 
 // Once a frame from op1f_on_frame (module/build_r2_measure.cpp), after the cards' frame work, before the heap's notice.
@@ -509,8 +520,8 @@ extern "C" void op1f_perfs_frame(u16* fb) {
         else if (!s.view && l.m) s.view = 1;
     }
     if (!fb) return;
-    if (s.view) { paint_pack(fb, n); recolour_pack(fb); }
-    else { paint_main(fb, n, op1f_usage_all()); recolour_main(fb, n); }
+    if (s.view) paint_pack(fb, n);
+    else paint_main(fb, n, op1f_usage_all());
 }
 
 // ---------------------------------------------------------------- the row in the settings
@@ -527,17 +538,17 @@ static void row_draw(void* screen, void* context) {
     u32 count;
     char v[WORD];
     if (!all || !all->periods) {
-        STOCK_LINE_NAME(screen, 0, "NOTHING MEASURED");
-        STOCK_LINE_VALUE(screen, 0, "YET");
+        STOCK_LINE_NAME(screen, 0, "nothing measured");
+        STOCK_LINE_VALUE(screen, 0, "yet");
         count = 1;
     } else {
         u32 n = records(), off = 0;
         for (u32 i = 0; i < n; ++i) if (rec[i] && rec[i]->off) ++off;
-        percent_text(v, all->sound_now); STOCK_LINE_NAME(screen, 0, "SOUND"); STOCK_LINE_VALUE(screen, 0, v);
-        percent_text(v, all->sound_peak); STOCK_LINE_NAME(screen, 1, "PEAK"); STOCK_LINE_VALUE(screen, 1, v);
-        bytes_text(v, all->free); STOCK_LINE_NAME(screen, 2, "FREE"); STOCK_LINE_VALUE(screen, 2, v);
+        percent_text(v, all->sound_now); STOCK_LINE_NAME(screen, 0, "sound"); STOCK_LINE_VALUE(screen, 0, v);
+        percent_text(v, all->sound_peak); STOCK_LINE_NAME(screen, 1, "peak"); STOCK_LINE_VALUE(screen, 1, v);
+        bytes_text(v, all->free); STOCK_LINE_NAME(screen, 2, "free"); STOCK_LINE_VALUE(screen, 2, v);
         count = 3;
-        if (off) { put_s(put_u(v, off), off == 1u ? " PACK" : " PACKS"); STOCK_LINE_NAME(screen, 3, "OFF"); STOCK_LINE_VALUE(screen, 3, v); count = 4; }
+        if (off) { put_s(put_u(v, off), off == 1u ? " pack" : " packs"); STOCK_LINE_NAME(screen, 3, "off"); STOCK_LINE_VALUE(screen, 3, v); count = 4; }
     }
     BARRIER();
     if (chosen_screen() != (u32)screen) return;
