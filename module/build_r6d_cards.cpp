@@ -1301,7 +1301,7 @@ unsigned op1f_cards_stand_in_shown;
 enum { RECORDS_MOST = 8 };
 static struct {
     volatile u32 kind, who, sp, thread;
-    u32 began;                                                                      // base 75: the cycles at the call's start
+    u32 began, busy;                                                                // base 75: the cycles and the audio's at the call's start
 } records[RECORDS_MOST];
 
 // Base 75: running totals by card slot for the measuring unit (module/build_b75_usage.cpp): the cycles of the calls
@@ -1310,10 +1310,18 @@ static struct {
 #ifndef OP1F_HOST
 extern "C" volatile u32 op1f_usage_calls[] OP1F_NAMED("op1f_usage_calls");
 extern "C" u32 op1f_usage_screen[] OP1F_NAMED("op1f_usage_screen");
+// The audio handler's cycles so far (module/m2_measure.s, module/build_r2_measure.cpp): their growth during a call on
+// another thread is the audio's, not the pack's, and comes off it.
+struct UsageAudio { u32 busy, count, peak; };
+extern "C" volatile UsageAudio op1f_audio OP1F_NAMED("op1f_audio");
+#define AUDIO_BUSY() (op1f_audio.busy)
 #define USAGE_CALLS_ADD(slot, took) ((void)(op1f_usage_calls[slot] += (took)))
+#define USAGE_CALLS_SUB(slot, took) ((void)(op1f_usage_calls[slot] -= (took)))
 #define USAGE_SCREEN_ADD(slot, took) ((void)(op1f_usage_screen[slot] += (took)))
 #else
+#define AUDIO_BUSY() 0u
 #define USAGE_CALLS_ADD(slot, took) ((void)0)
+#define USAGE_CALLS_SUB(slot, took) ((void)0)
 #define USAGE_SCREEN_ADD(slot, took) ((void)0)
 #endif
 static volatile u32 records_missed;
@@ -1847,6 +1855,8 @@ static inline void hold_changed_by() {
     if (page != 0 && op1f_cards_calling() == page) parts.own = parts.own + 1u;
 }
 
+static inline int around(u32 at, u32 here);                                       // base 75: below
+
 // R3: the records of the calls into packs. Around each call: a free place of the table taken, then given back, each in
 // one masked instant; what is kept is the place + 1 (0: none taken) and the stack pointer written. Calls on other
 // threads may begin and end in any order between the two. Out of line: the place recorded is the one inside
@@ -1863,7 +1873,8 @@ extern "C" OP1F_APART void op1f_cards_call_in(unsigned kind, unsigned slot, Op1f
         records[i].sp = sp;
         records[i].thread = 0;                                                      // R17: the dispatch writes an input call's
         records[i].who = slot + 1u;
-        records[i].began = stamp();                                                 // base 75
+        records[i].busy = AUDIO_BUSY();                                             // base 75
+        records[i].began = stamp();
         place = i + 1u;
         break;
     }
@@ -1877,9 +1888,20 @@ extern "C" OP1F_APART void op1f_cards_call_out(unsigned kind, const Op1fCallKept
     (void)kind;
     if (place == 0 || place > (u32)RECORDS_MOST) return;
     MASK_OFF(mask);
-    u32 who = records[place - 1u].who;                                              // base 75: the call's cycles to its pack
-    if (who - 1u < (u32)OP1F_SLOTS_MOST && records[place - 1u].kind != (u32)OP1F_CALL_SHOWN)
-        USAGE_CALLS_ADD(who - 1u, stamp() - records[place - 1u].began);
+    u32 who = records[place - 1u].who;                                              // base 75: the call's cycles to its pack, less
+    if (who - 1u < (u32)OP1F_SLOTS_MOST && records[place - 1u].kind != (u32)OP1F_CALL_SHOWN) {   // the audio's meanwhile
+        u32 took = stamp() - records[place - 1u].began, audio = AUDIO_BUSY() - records[place - 1u].busy;
+        took = took > audio ? took - audio : 0u;
+        USAGE_CALLS_ADD(who - 1u, took);
+        u32 sp = records[place - 1u].sp, nearest = 0xffffffffu, outer = 0;         // a call inside another (a note heard inside a
+        for (u32 i = 0; i < (u32)RECORDS_MOST; ++i) {                               // tick): off the nearest one around it
+            u32 w = records[i].who, at = records[i].sp;
+            if (i == place - 1u || w == 0 || records[i].kind == (u32)OP1F_CALL_SHOWN || at < sp || !around(at, sp) || at >= nearest) continue;
+            nearest = at;
+            outer = w;
+        }
+        if (outer - 1u < (u32)OP1F_SLOTS_MOST) USAGE_CALLS_SUB(outer - 1u, took);
+    }
     records[place - 1u].thread = 0;                                                 // R17: the input call's mark cleared with it
     records[place - 1u].who = 0;                                                    // exactly the place this call took
     MASK_ON(mask);
@@ -4230,6 +4252,7 @@ static OP1F_APART void release_left_77() {
 // into its measure after them (base 73: its under functions' first, then its frame function's added). The display
 // thread's; only a slot whose frame function was called in this frame is read.
 static u32 frame_took[MOST];
+static u32 frame_audio[MOST];                           // base 75: the audio's cycles during those calls, for the measuring unit alone
 
 // Base 61: from the late paint unit (module/build_b61_late.cpp), once a frame, after every frame function and before
 // the paint helpers' canvas is taken away: a card's late function called as its frame function is (whose call it
@@ -4239,12 +4262,14 @@ static u32 frame_took[MOST];
 extern "C" void op1f_cards_late_call(unsigned slot, LateFn fn, const Op1fFrame* now) OP1F_NAMED("op1f_cards_late_call");
 extern "C" void op1f_cards_late_call(unsigned slot, LateFn fn, const Op1fFrame* now) {
     if (fn == 0 || now == 0 || slot >= state.seen || !op1f_slot_test(&state.framed, slot) || state.calling != 0) return;
+    u32 busy = AUDIO_BUSY();                            // base 75
     u32 before = stamp();
     state.calling_sp = stack_here();                    // M3: as for the frame function
     state.calling = slot + 1u;
     fn(now);
     state.calling = 0;
     frame_took[slot] += microseconds(stamp() - before);
+    frame_audio[slot] += AUDIO_BUSY() - busy;           // base 75
 }
 
 // From the measuring unit's frame function, once a frame, after our own features' frame work and before the shared
@@ -4349,7 +4374,7 @@ extern "C" void op1f_cards_frame() {
     if (shows.named && shows.up) paint_name(now.canvas, shows.placed - 1u, shows.ask, shows.how, 1u);         // base 57: and while the hosted page anywhere is
     away_paint(now.screen);                                                   // R6b: the base's page for an engine away
     for (u32 i = 0; i < state.seen; ++i) {                  // base 73: this frame's call of each card begins at 0: its under functions' time first
-        if (op1f_slot_test(&state.framed, i)) frame_took[i] = 0;
+        if (op1f_slot_test(&state.framed, i)) frame_took[i] = frame_audio[i] = 0;
     }
     // Base 73: the under functions, in the order they joined, of the cards called below, then the unit's popups the
     // loop held back on a screen other than 77 for them (the stock hold), over their paint and under the frame functions.
@@ -4358,12 +4383,14 @@ extern "C" void op1f_cards_frame() {
     for (u32 i = 0; i < state.seen; ++i) {
         if (!op1f_slot_test(&state.framed, i)) continue;
         const Op1fCard* card = op1f_cards_2.slots[i].card;
+        u32 busy = AUDIO_BUSY();                            // base 75
         u32 before = stamp();
         state.calling_sp = stack_here();                    // M3: where this thread's stack stands at the call
         state.calling = i + 1;                              // M3: whose frame function runs, for the files and the text
         card->frame(&now);
         state.calling = 0;
         frame_took[i] += microseconds(stamp() - before);
+        frame_audio[i] += AUDIO_BUSY() - busy;              // base 75
     }
     // Base 61: the late functions, in the order they joined, of the cards called above: state.framed is set once, at
     // the check, and every slot in it had its frame function called by the loop above.
@@ -4372,7 +4399,8 @@ extern "C" void op1f_cards_frame() {
         if (!op1f_slot_test(&state.framed, i)) continue;
         Measure* m = &state.measure[i];
         u32 took = frame_took[i];
-        USAGE_SCREEN_ADD(i, took);                                                  // base 75
+        u32 audio = microseconds(frame_audio[i]);                                   // base 75: the pack's own, less the audio's
+        USAGE_SCREEN_ADD(i, took > audio ? took - audio : 0u);
         ++m->calls;
         m->sum += took;
         if (took < m->least) m->least = took;

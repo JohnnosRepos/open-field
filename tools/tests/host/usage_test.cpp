@@ -12,11 +12,12 @@
 typedef unsigned int u32;
 
 enum { MOCK_SLOTS = 128 };
-u32 mock_cycles;
+u32 mock_cycles, mock_cycles_high;
+static u32 verdicts[MOCK_SLOTS];             // op1f_cards_verdict: 0 the card is used
 static u32 lost_first[MOCK_SLOTS], lost_bytes[MOCK_SLOTS], stage_parts[MOCK_SLOTS], lfo_parts[MOCK_SLOTS];
 static u32 effect_parts[MOCK_SLOTS], effect_bytes[MOCK_SLOTS], engine_parts[MOCK_SLOTS], engine_bytes[MOCK_SLOTS];
 static u32 drum_parts[MOCK_SLOTS], drum_bytes[MOCK_SLOTS];
-static u32 load, spare;
+static u32 spare;
 static char lines[16][400];
 static int line_count;
 
@@ -27,6 +28,7 @@ static int line_count;
 #include "../../../module/build_r3_base.h"
 
 Op1fCards2 op1f_cards_2;
+extern "C" int op1f_cards_verdict(unsigned slot) { return (int)verdicts[slot]; }
 extern "C" void op1f_cards_lists() {}
 extern "C" void op1f_log(int level, const char* file, int line, const char* format, ...) {
     (void)level; (void)file; (void)line;
@@ -44,9 +46,10 @@ extern "C" u32 op1f_lfos_usage(u32 slot) { return lfo_parts[slot]; }
 extern "C" u32 op1f_effects_usage(u32 slot, u32* bytes) { *bytes += effect_bytes[slot]; return effect_parts[slot]; }
 extern "C" u32 op1f_engines_usage(u32 slot, u32* bytes) { *bytes += engine_bytes[slot]; return engine_parts[slot]; }
 extern "C" u32 op1f_drums_usage(u32 slot, u32* bytes) { *bytes += drum_bytes[slot]; return drum_parts[slot]; }
-extern "C" u32 op1f_measure_load() { return load; }
 
 #include "../../../module/build_b75_usage.cpp"
+
+volatile UsageAudio op1f_audio;                         // the audio handler's cycles, the measuring unit's
 
 static int failures, cases;
 #define CHECK(c) do { if (!(c)) { ++failures; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
@@ -73,7 +76,10 @@ static void fresh_start() {
     memset(engine_bytes, 0, sizeof engine_bytes);
     memset(drum_parts, 0, sizeof drum_parts);
     memset(drum_bytes, 0, sizeof drum_bytes);
-    load = spare = 0;
+    spare = 0;
+    op1f_audio.busy = 0;
+    memset(verdicts, 0, sizeof verdicts);
+    mock_cycles_high = 7;
     line_count = 0;
     memset(cards, 0, sizeof cards);
     op1f_cards_2.count = 4;
@@ -151,7 +157,7 @@ int main() {
         u32 shares[4] = { 50, 300, 100, 20 };
         for (u32 p = 0; p < 4; ++p) {
             op1f_usage_cycles[0] += shares[p] * 1600000u;
-            load = shares[p] + 100;
+            op1f_audio.busy += (shares[p] + 100u) * 1600000u;      // the unit's load: the audio's growth over the same period
             next_period(1600000000u);
         }
         CHECK(op1f_usage_of(0)->sound_now == 20);
@@ -159,7 +165,7 @@ int main() {
         CHECK(op1f_usage_all()->sound_peak == 400);
         op1f_usage_new_peaks();
         op1f_usage_cycles[0] += 10u * 1600000u;
-        load = 110;
+        op1f_audio.busy += 110u * 1600000u;
         next_period(1600000000u);
         CHECK(op1f_usage_of(0)->sound_peak == 10);
         CHECK(op1f_usage_all()->sound_peak == 110);
@@ -226,22 +232,115 @@ int main() {
         op1f_usage_screen[1] += 30u * 4000u;
         op1f_usage_cycles[2] += 60u * 1600000u;         // lfo 60
         lost_bytes[0] = 2400000u;
-        load = 412;
+        op1f_audio.busy += 412u * 1600000u;
         next_period(1600000000u);
         int found = -1;
         for (int k = 0; k < line_count; ++k)
-            if (strncmp(lines[k], "usage: 'fx train'", 17) == 0) found = k;
+            if (strncmp(lines[k], "usage: unit ", 12) == 0) found = k;
         CHECK(found >= 0);
         if (found >= 0) {
             const char* l = lines[found];
             printf("line: %s\n", l);
-            CHECK(strstr(l, "'fx train' sound 140/140 screen 0/0 memory 2401000; 'lfo' sound 60/60") != 0);
-            CHECK(strstr(l, "; 'maestro' sound 10/10 screen 30/30 memory 2000; unit 412/412 packs 210") != 0);
+            CHECK(strncmp(l, "usage: unit 412/412 packs 210 held 2400000 free 0 off 0 of 4; 'fx train' sound 140/140 screen 0/0 memory 2401000; 'lfo' sound 60/60", 128) == 0);
+            CHECK(strstr(l, "; 'maestro' sound 10/10 screen 30/30 memory 2000") != 0);
             CHECK(strstr(l, "'zz lost a'") == 0);
             CHECK(strlen(l) < 260u);
         }
         u32 top[SHOWN];
         CHECK(costliest(4, top) == 3 && top[0] == 0 && top[1] == 2 && top[2] == 1);
+    }
+    {
+        CASE("an uneven period: the shares are of the cycles that went by, not of four seconds");
+        fresh_start();
+        op1f_usage_cycles[0] += 100000000u;             // 100 M of 2 G: 50 per mille (80 had it been of 1.25 G)
+        op1f_usage_screen[0] += 250000u;                // 0.25 s of 5 s: 50 per mille
+        op1f_audio.busy += 400000000u;                  // 200 per mille
+        next_period(2000000000u);
+        CHECK(op1f_usage_of(0)->sound_now == 50);
+        CHECK(op1f_usage_of(0)->screen_now == 50);
+        CHECK(op1f_usage_all()->sound_now == 200);
+        op1f_usage_cycles[0] += 100000000u;
+        op1f_audio.busy += 100000000u;
+        next_period(1700000000u);                       // a later frame: 1.7 G
+        CHECK(op1f_usage_of(0)->sound_now == 59);
+        CHECK(op1f_usage_all()->sound_now == 59);
+    }
+    {
+        CASE("a total that went down (a pack's subtraction before the add around it) gives 0 and keeps its start");
+        fresh_start();
+        op1f_usage_cycles[1] += 16000000u;              // maestro: 10 per mille
+        next_period(1600000000u);
+        CHECK(op1f_usage_of(1)->sound_now == 10);
+        op1f_usage_calls[1] -= 3200000u;                // a note heard inside its tick, taken off; the tick's add comes later
+        op1f_usage_cycles[0] += 3200000u;               // to the pack whose code ran
+        next_period(1600000000u);
+        CHECK(op1f_usage_of(1)->sound_now == 0);
+        CHECK(op1f_usage_of(0)->sound_now == 2);
+        op1f_usage_calls[1] += 3200000u + 8000000u;     // the tick: its own 5 per mille and the note's 2 inside it
+        next_period(1600000000u);
+        CHECK(op1f_usage_of(1)->sound_now == 5);
+        CHECK(op1f_usage_all()->packs_now == 5);
+    }
+    {
+        CASE("no frame for 2^32 cycles or more: the period is dropped, the next begins anew");
+        fresh_start();
+        op1f_usage_cycles[0] += 500000000u;
+        mock_cycles += 1700000000u;                     // 2^32 + 1.7 G cycles went by: the low word wraps, the high word
+        mock_cycles_high += 2;                          // counts two
+        line_count = 0;
+        op1f_usage_frame();
+        CHECK(all.periods == 0);
+        op1f_usage_cycles[0] += 16000000u;
+        next_period(1600000000u);
+        CHECK(all.periods == 1);
+        CHECK(op1f_usage_of(0)->sound_now == 10);
+        mock_cycles_high = 0;                           // a high word that does not count: the low word's difference stands
+        op1f_usage_frame();
+        op1f_usage_cycles[0] += 32000000u;
+        next_period(1600000000u);
+        CHECK(all.periods == 2);
+        CHECK(op1f_usage_of(0)->sound_now == 20);
+    }
+    {
+        CASE("a slot whose card the base does not use is named '?', its pointer never read");
+        fresh_start();
+        verdicts[2] = 1;
+        op1f_cards_2.slots[2].card = (const Op1fCard*)0x10;      // an address no read may touch
+        next_period(1600000000u);
+        CHECK(strcmp(op1f_usage_of(2)->name, "?") == 0);
+        CHECK(strcmp(op1f_usage_of(1)->name, "maestro") == 0);
+    }
+    {
+        CASE("off reaches the record at the next frame, not the next period (a stage switched off while playing)");
+        fresh_start();
+        next_period(1600000000u);
+        CHECK(op1f_usage_of(3)->off == 0);
+        lost_first[3] = OP1F_LOST_SLOW;
+        mock_cycles += 16000000u;                       // one frame later, mid-period
+        line_count = 0;
+        op1f_usage_frame();
+        CHECK(all.periods == 1);
+        CHECK(op1f_usage_of(3)->off == OP1F_LOST_SLOW);
+        CHECK(line_count == 1 && strcmp(lines[0], "usage: 'zz lost a' is off: too slow, until the next start (5)") == 0);
+        next_period(1600000000u);
+        for (int k = 0; k < line_count; ++k) CHECK(strstr(lines[k], "is off") == 0);
+    }
+    {
+        CASE("the gate holds no measure: shares that wobble under the same packs say no line past the first and the hold");
+        fresh_start();
+        int said = 0;
+        for (u32 p = 0; p < 12; ++p) {
+            op1f_usage_cycles[0] += (100u + (p & 1u) * 90u) * 1600000u;   // 100, 190, 100, ...: the order stays
+            op1f_usage_cycles[2] += (20u + (p & 1u) * 30u) * 1600000u;
+            next_period(1600000000u);
+            if (p >= (u32)QUIET_FIRST)
+                for (int k = 0; k < line_count; ++k)
+                    if (strncmp(lines[k], "usage: unit", 11) == 0) ++said;
+        }
+        CHECK(said == 0);
+        op1f_usage_cycles[1] += 500u * 1600000u;        // another pack among the three: a line
+        next_period(1600000000u);
+        CHECK(line_count == 1 && strncmp(lines[0], "usage: unit", 11) == 0);
     }
     {
         CASE("a line cut at 260 characters");

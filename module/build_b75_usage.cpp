@@ -1,22 +1,25 @@
 // Base 75: the measuring unit (see module/build_b75_usage.h). What each pack costs, measured while the unit runs.
 //
 // The counting is done where each pack's code is called, as running totals by the card's slot that only ever grow
-// (and wrap, which a difference survives): on the sound's thread, the cycles of each call of a stage
-// (module/build_r5_stages.cpp), an effect (build_r6d_effects.cpp), an engine's voice render, an extra sound's render
-// on that engine included (build_r6d_engines.cpp), a drum engine's render (build_b63_drum_voices.cpp) and an LFO
-// layer's wave (build_r11_lfos.cpp), in op1f_usage_cycles: one add a call, after the cycle count each unit already
-// takes; the cycles of every call through op1f_cards_call_in and _out but a `shown` (ticks, keys, runs, octaves,
-// inputs, notes heard: build_r6d_cards.cpp), in op1f_usage_calls, added in call_out's masked instant; and the
-// microseconds of each card's frame, late and under functions, once a frame on the display thread, in
-// op1f_usage_screen. Nothing of the units' own counters or lines changes: they are read and cleared as before.
+// (and wrap, which a difference survives), each cycle to the one pack whose code ran: on the sound's thread, the
+// cycles of each call of a stage (module/build_r5_stages.cpp), an effect (build_r6d_effects.cpp; a run inside a pack,
+// op1f_rack_run, comes off the pack that ran it), an engine's voice render, an extra sound's render on that engine
+// included (build_r6d_engines.cpp), a drum engine's render (build_b63_drum_voices.cpp) and an LFO layer's wave
+// (build_r11_lfos.cpp), in op1f_usage_cycles: one add a call, after the cycle count each unit already takes; the
+// cycles of every call through op1f_cards_call_in and _out but a `shown` (ticks, keys, runs, octaves, inputs, notes
+// heard: build_r6d_cards.cpp), less the audio handler's cycles meanwhile (op1f_audio.busy's growth), in
+// op1f_usage_calls, added in call_out's masked instant and taken off the nearest call around it on the same stack; and
+// the microseconds of each card's frame, late and under functions less the audio's meanwhile, once a frame on the
+// display thread, in op1f_usage_screen. The units' own counters and lines are as they were.
 //
-// Once a frame (op1f_usage_frame, from the measuring unit's frame function after the lost-place box) this unit looks
-// at the cycle counter; once PERIOD_CYCLES have gone by (four seconds) it takes each total's growth over the period:
-// SOUND is the cycles on the sound's thread and of the calls per mille of the period's cycles, SCREEN the microseconds
-// per mille of the period's. MEMORY is the pack's loaded size (its slot's end less its first) and the working memory
-// it holds: its asks at the start (base 70's count) and the effect, engine and drum voice blocks its parts hold now
-// (each unit's own answer). `off` is base 70's first reason. The totals: the unit's whole load from the measuring
-// unit's one-second window (build_r2_measure.cpp), the packs' sum, the bytes they hold, the spare memory's rest.
+// Once a frame (op1f_usage_frame, from the measuring unit's frame function after the lost-place box) this unit takes
+// base 70's reason for a pack that is off, and looks at the cycle counter; once PERIOD_CYCLES have gone by (four
+// seconds) it takes each total's growth over the period: SOUND is the cycles on the sound's thread and of the calls
+// per mille of the period's cycles, SCREEN the microseconds per mille of the period's. MEMORY is the pack's loaded
+// size (its slot's end less its first) and the working memory it holds: its asks at the start (base 70's count) and
+// the effect (runs inside packs too), engine and drum voice blocks its parts hold now (each unit's own answer). `off`
+// is base 70's first reason. The totals: the unit's whole load, the audio handler's cycles over the same period
+// (op1f_audio.busy, module/build_r2_measure.cpp), the packs' sum, the bytes they hold, the spare memory's rest.
 //
 // Lines: one when a pack is first seen off, with its reason; one a period through a quiet gate of this unit's own
 // with the three costliest packs and the totals, cut at 260 characters. Nothing is said from the sound's thread.
@@ -58,16 +61,23 @@ extern "C" u32 op1f_effects_usage(u32 slot, u32* bytes) OP1F_NAMED("op1f_effects
 extern "C" u32 op1f_engines_usage(u32 slot, u32* bytes) OP1F_NAMED("op1f_engines_usage");
 extern "C" u32 op1f_drums_usage(u32 slot, u32* bytes) OP1F_NAMED("op1f_drums_usage");
 extern "C" u32 op1f_lfos_usage(u32 slot) OP1F_NAMED("op1f_lfos_usage");
-extern "C" u32 op1f_measure_load() OP1F_NAMED("op1f_measure_load");
+// The audio handler's cycles so far (module/m2_measure.s; the measuring unit, module/build_r2_measure.cpp, keeps them).
+struct UsageAudio { u32 busy, count, peak; };
+extern "C" volatile UsageAudio op1f_audio OP1F_NAMED("op1f_audio");
 extern "C" void op1f_usage_frame() OP1F_NAMED("op1f_usage_frame");
 
+// The cycle counter's 64 bits: CYCLES, then CYCLES2, which the read of CYCLES latched.
 #ifdef OP1F_HOST
-extern u32 mock_cycles;
-static inline u32 cycles_now() { return mock_cycles; }
+extern u32 mock_cycles, mock_cycles_high;
+static inline u32 cycles_now(u32* high) {
+    *high = mock_cycles_high;
+    return mock_cycles;
+}
 #else
-static inline u32 cycles_now() {
-    u32 c;
-    asm volatile("%0 = CYCLES;" : "=d"(c) : : "memory");
+static inline u32 cycles_now(u32* high) {
+    u32 c, h;
+    asm volatile("%0 = CYCLES; %1 = CYCLES2;" : "=d"(c), "=d"(h) : : "memory");
+    *high = h;
     return c;
 }
 #endif
@@ -86,7 +96,8 @@ static Op1fUsageAll all;
 
 static struct {
     u32 started;                                       // the first frame was seen
-    u32 began;                                         // the cycles at the period's start
+    u32 began, began_high;                             // the cycles at the period's start, both words
+    u32 busy_at;                                       // the audio handler's cycles at the period's start
     u32 sound_at[SLOTS], calls_at[SLOTS], screen_at[SLOTS];   // the totals at the period's start
     u32 off_said[SLOTS / 32];                          // a bit a slot: its pack's line `off` said
     u32 fresh;                                         // op1f_usage_new_peaks was called: the next period's figures are the peaks
@@ -211,33 +222,17 @@ static void say_period(u32 count) {
     u32 off = 0;
     for (u32 i = 0; i < count; ++i)
         if (records[i].off != 0) ++off;
-    u32 signature = quiet_mix(quiet_start(), count);                                // what the line states, coarsely
-    for (u32 k = 0; k < shown; ++k) {
-        signature = quiet_mix(signature, top[k]);
-        signature = quiet_mix(signature, (records[top[k]].sound_now >> 5) | ((records[top[k]].screen_now >> 5) << 16));
+    u32 signature = quiet_mix(quiet_start(), count);                                // which packs it names, and which are off and why:
+    for (u32 i = 0; i < count; ++i) {                                               // no measure (build_q_quiet.h)
+        u32 named = 0;
+        for (u32 k = 0; k < shown; ++k)
+            if (top[k] == i) named = 1;
+        if (named || records[i].off != 0) signature = quiet_mix(signature, i | named << 8 | (u32)records[i].off << 9);
     }
-    signature = quiet_mix(signature, off);
     if (!quiet_period(&unit.gate, signature, 0)) return;
     char line[LINE];
     Writer w = { line, line + LINE - 1 };
-    put(&w, "usage: ");
-    for (u32 k = 0; k < shown; ++k) {
-        const Op1fUsage* r = &records[top[k]];
-        put(&w, "'");
-        put_name(&w, r->name);
-        put(&w, "' sound ");
-        put_u32(&w, r->sound_now);
-        put(&w, "/");
-        put_u32(&w, r->sound_peak);
-        put(&w, " screen ");
-        put_u32(&w, r->screen_now);
-        put(&w, "/");
-        put_u32(&w, r->screen_peak);
-        put(&w, " memory ");
-        put_u32(&w, added(r->itself, r->working));
-        put(&w, "; ");
-    }
-    put(&w, "unit ");
+    put(&w, "usage: unit ");                                                        // the totals first: a cut takes the last pack's end
     put_u32(&w, all.sound_now);
     put(&w, "/");
     put_u32(&w, all.sound_peak);
@@ -251,6 +246,21 @@ static void say_period(u32 count) {
     put_u32(&w, off);
     put(&w, " of ");
     put_u32(&w, count);
+    for (u32 k = 0; k < shown; ++k) {
+        const Op1fUsage* r = &records[top[k]];
+        put(&w, "; '");
+        put_name(&w, r->name);
+        put(&w, "' sound ");
+        put_u32(&w, r->sound_now);
+        put(&w, "/");
+        put_u32(&w, r->sound_peak);
+        put(&w, " screen ");
+        put_u32(&w, r->screen_now);
+        put(&w, "/");
+        put_u32(&w, r->screen_peak);
+        put(&w, " memory ");
+        put_u32(&w, added(r->itself, r->working));
+    }
     op1f_log(3, LOG_FILE, 2, "%s", line);
 }
 
@@ -274,6 +284,28 @@ static void say_off(u32 slot) {
 
 // ---------------------------------------------------------------- the period
 
+// A total's growth since the period's start, and the start moved on. A total that went down (a pack's subtraction for
+// a call inside one of its own, when the period ended between the two) or grew by more than the period's cycles gives
+// 0 and keeps its start: the next period has both halves.
+static u32 grown(u32 total, u32* at, u32 most) {
+    u32 d = total - *at;
+    if (d > most) return 0;
+    *at = total;
+    return d;
+}
+
+// The card's name, where the base uses the card of the slot (its pointer is in its pack), else "?".
+static void named(Op1fUsage* r, u32 slot) {
+    const Op1fCard* card = op1f_cards_2.slots[slot].card;
+    if (op1f_cards_verdict(slot) == 0 && card != 0) {
+        for (u32 k = 0; k < (u32)NAME; ++k) r->name[k] = card->name[k];
+    } else {
+        for (u32 k = 0; k < (u32)NAME; ++k) r->name[k] = 0;
+        r->name[0] = '?';
+    }
+    r->name[NAME - 1] = 0;
+}
+
 static void period(u32 elapsed) {
     op1f_cards_lists();
     u32 count = op1f_cards_2.count > (u32)SLOTS ? (u32)SLOTS : op1f_cards_2.count;
@@ -283,15 +315,9 @@ static void period(u32 elapsed) {
     for (u32 i = 0; i < count; ++i) {
         Op1fUsage* r = &records[i];
         const Op1fCardSlot* s = &op1f_cards_2.slots[i];
-        if (s->card != 0)
-            for (u32 k = 0; k < (u32)NAME; ++k) r->name[k] = s->card->name[k];
-        r->name[NAME - 1] = 0;
-        u32 sound = op1f_usage_cycles[i], calls = op1f_usage_calls[i], screen = op1f_usage_screen[i];
-        u32 cycles = added(sound - unit.sound_at[i], calls - unit.calls_at[i]);
-        u32 us = screen - unit.screen_at[i];
-        unit.sound_at[i] = sound;
-        unit.calls_at[i] = calls;
-        unit.screen_at[i] = screen;
+        named(r, i);
+        u32 cycles = added(grown(op1f_usage_cycles[i], &unit.sound_at[i], elapsed), grown(op1f_usage_calls[i], &unit.calls_at[i], elapsed));
+        u32 us = grown(op1f_usage_screen[i], &unit.screen_at[i], 0xffffffffu);
         taken(r, per_mille(cycles, elapsed), per_mille(as_cycles(us), elapsed), fresh);
         u32 bytes = 0;
         u32 parts = op1f_stages_usage(i) + op1f_lfos_usage(i);
@@ -305,7 +331,9 @@ static void period(u32 elapsed) {
         packs += r->sound_now;
         held = added(held, r->working);
     }
-    u32 load = op1f_measure_load();
+    u32 busy = op1f_audio.busy;                                                     // the unit's whole load over the same period
+    u32 load = per_mille(busy - unit.busy_at, elapsed);
+    unit.busy_at = busy;
     all.sound_now = load;
     if (fresh || load > all.sound_peak) all.sound_peak = load;
     all.packs_now = packs;
@@ -318,28 +346,50 @@ static void period(u32 elapsed) {
     say_period(count);
 }
 
+// A period begins at `now`: every total's start taken anew.
+static void begin(u32 now, u32 high) {
+    unit.began = now;
+    unit.began_high = high;
+    unit.busy_at = op1f_audio.busy;
+    for (u32 i = 0; i < (u32)SLOTS; ++i) {
+        unit.sound_at[i] = op1f_usage_cycles[i];
+        unit.calls_at[i] = op1f_usage_calls[i];
+        unit.screen_at[i] = op1f_usage_screen[i];
+    }
+}
+
 // ---------------------------------------------------------------- the names
 
 extern "C" const Op1fUsage* op1f_usage_of(unsigned slot) { return slot < all.count ? &records[slot] : 0; }
 extern "C" const Op1fUsageAll* op1f_usage_all() { return &all; }
 extern "C" void op1f_usage_new_peaks() { unit.fresh = 1; }
 
-// Once a frame, on the display thread: a period's figures when its time has come. At the first frame the totals so
-// far are taken as the start, so that the first period holds its own four seconds alone.
+// Once a frame, on the display thread: a pack's reason to be off as soon as base 70 has it; a period's figures when
+// its time has come. At the first frame the totals so far are taken as the start, so that the first period holds its
+// own four seconds alone. When the display thread had no frame for 2^32 cycles (10.7 s) or more, by the counter's high
+// word, the period is dropped and a new one begins: its shares would be several times too high. (A high word that does
+// not count reads as gone back, and the low word's difference stands.)
 extern "C" void op1f_usage_frame() {
-    u32 now = cycles_now();
+    u32 high;
+    u32 now = cycles_now(&high);
     if (!unit.started) {
         unit.started = 1;
-        unit.began = now;
-        for (u32 i = 0; i < (u32)SLOTS; ++i) {
-            unit.sound_at[i] = op1f_usage_cycles[i];
-            unit.calls_at[i] = op1f_usage_calls[i];
-            unit.screen_at[i] = op1f_usage_screen[i];
-        }
+        begin(now, high);
         return;
     }
+    for (u32 i = 0; i < all.count; ++i) {
+        if (records[i].off != 0) continue;
+        records[i].off = (unsigned short)op1f_lost_first(i);
+        if (records[i].off != 0) say_off(i);
+    }
     u32 elapsed = now - unit.began;
+    u32 high_gone = high - unit.began_high - (now < unit.began ? 1u : 0u);
+    if (high_gone != 0 && high_gone < 0x80000000u) {
+        begin(now, high);
+        return;
+    }
     if (elapsed < PERIOD_CYCLES) return;
     unit.began = now;
+    unit.began_high = high;
     period(elapsed);
 }

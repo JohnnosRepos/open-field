@@ -710,8 +710,10 @@ static void account(Budget* b, Effect* e, u32 began, u32 took) {
 #ifndef OP1F_HOST
 extern "C" volatile u32 op1f_usage_cycles[] OP1F_NAMED("op1f_usage_cycles");
 #define USAGE_ADD(slot, took) ((void)(op1f_usage_cycles[slot] += (took)))
+#define USAGE_SUB(slot, took) ((void)(op1f_usage_cycles[slot] -= (took)))
 #else
 #define USAGE_ADD(slot, took) ((void)0)
+#define USAGE_SUB(slot, took) ((void)0)
 #endif
 
 // Base 75: how many of a slot's effects are registered, and the bytes of the working memory its effects hold now, for
@@ -724,6 +726,10 @@ extern "C" u32 op1f_effects_usage(u32 slot, u32* bytes) {
         ++parts;
         for (u32 p = 0; p < 2u; ++p)
             if (instances[k][p].handle > 0 && instances[k][p].status != (u32)REFUSED) *bytes += effects[k].state_bytes;
+    }
+    for (u32 j = 0; j < rack_count && j < (u32)RACKS; ++j) {                        // a run inside a pack: the memory is the effect's
+        const Rack* k = &racks[j];
+        if (k->effect < n && effects[k->effect].slot == slot && k->in.handle > 0 && k->in.status == (u32)READY) *bytes += effects[k->effect].state_bytes;
     }
     return parts;
 }
@@ -753,7 +759,12 @@ static u32 more_nest;
 
 // The pack's `process` called once, on the buffers handed in, its values in its own numbers, timed and held to its cost.
 // Base 65: `more` how its more values are handed (MORE_), `tick` the instrument's count of blocks for MORE_PLACE.
-static void run(Effect* e, u32 place, int* left, int* right, const int* values, u32 on, u32 fresh, void* state, Budget* b, u32 more, u32 tick) {
+// Base 75: the slot + 1 of the effect whose `process` runs now on the audio thread, 0 for none: a run inside a pack
+// (op1f_rack_run) made from inside that pack's own effect is taken off it, a run from elsewhere (fx train's wagons, from
+// its hooks on the unit's effects, which the base does not time) is not.
+static u32 usage_running;
+// Base 75: the cycles of the call, so that a run inside a pack (op1f_rack_run) takes them off the pack that ran it.
+static u32 run(Effect* e, u32 place, int* left, int* right, const int* values, u32 on, u32 fresh, void* state, Budget* b, u32 more, u32 tick) {
     u32 mono = (e->flags & (u32)OP1F_EFFECT_MONO) != 0;
     if (mono)
         for (u32 k = 0; k < (u32)FRAMES; ++k) left[k] = (left[k] >> 1) + (right[k] >> 1);
@@ -788,14 +799,18 @@ static void run(Effect* e, u32 place, int* left, int* right, const int* values, 
             more_nest = nest + 1u;
         }
     }
+    u32 running = usage_running;                                                    // base 75
+    usage_running = e->slot + 1u;
     u32 began = cycles_now();
     e->table->process(&block.block);
     u32 took = cycles_now() - began;
+    usage_running = running;
     account(b, e, began, took);
     USAGE_ADD(e->slot, took);                                                        // base 75
     more_nest = nest;
     if (mono)
         for (u32 k = 0; k < (u32)FRAMES; ++k) right[k] = left[k];
+    return took;
 }
 
 // The effect a place rides, when it may play now on the object `w` built for `index`: its number + 1, else 0.
@@ -3059,7 +3074,8 @@ extern "C" int op1f_rack_run(const Op1fCard* card, unsigned which, const Op1fRac
     u32 fresh = r->fresh || k->fresh;
     k->fresh = 0;
     rack_ran(record - 1u, e, values);                                               // R22: the last run's values, as heard
-    run(e, at, r->left, r->right, values, r->on ? 1u : 0u, fresh, k->in.state, &k->budget, (u32)MORE_STARTS, 0u);   // R22: its place, as its `reset` had it; base 65: its more values at their starts
+    u32 took = run(e, at, r->left, r->right, values, r->on ? 1u : 0u, fresh, k->in.state, &k->budget, (u32)MORE_STARTS, 0u);   // R22: its place, as its `reset` had it; base 65: its more values at their starts
+    if (usage_running == (u32)slot + 1u) USAGE_SUB((u32)slot, took);               // base 75: the effect's pack's, not the one whose effect ran it
     return 0;
 }
 

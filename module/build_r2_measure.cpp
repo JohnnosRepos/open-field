@@ -63,8 +63,6 @@ extern "C" void __attribute__((weak)) op1f_hidden_frame() asm("op1f_hidden_frame
 // Base 75, the measuring unit (module/build_b75_usage.cpp): once a frame after the lost-place box, what each pack costs.
 // Weak, so that a base without that unit links as before.
 extern "C" void __attribute__((weak)) op1f_usage_frame() asm("op1f_usage_frame");
-// Base 75: the audio handler's share of the core clock in the last one-second window, per mille (0 before the first).
-extern "C" u32 op1f_measure_load() asm("op1f_measure_load");
 
 typedef void (*LogFn)(int level, const char* file, int line, const char* format, ...);
 typedef void (*DrawCharFn)(u16* framebuffer, int character);
@@ -221,8 +219,6 @@ static void end_of_window(u32 now, u32 elapsed) {
         if (&op1f_heap_line != 0) op1f_heap_line();                  // J5i: the heap every new of the OS comes from, how near its end it has been, its real free memory
     }
 }
-
-u32 op1f_measure_load() { return state.load_permille; }
 
 #define SHOW_MEASUREMENT_TEXT 0                       // Build E3: the three on-screen lines are not drawn any more
 

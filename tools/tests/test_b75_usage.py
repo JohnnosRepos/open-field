@@ -18,7 +18,7 @@ HOST = os.path.join(ROOT, "tools", "tests", "host")
 MODULE = os.path.join(ROOT, "module")
 HARNESS = os.path.join(HOST, "usage_test.cpp")
 VSWHERE = os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), "Microsoft Visual Studio", "Installer", "vswhere.exe")
-FEWEST_CASES = 9
+FEWEST_CASES = 15
 
 
 def vcvarsall():
@@ -80,8 +80,9 @@ class Usage(unittest.TestCase):
     def test_one_add_where_each_unit_counts(self):
         for source, add in (("build_r5_stages.cpp", "USAGE_ADD(s->slot, took);"), ("build_r6d_effects.cpp", "USAGE_ADD(e->slot, took);"),
                             ("build_r6d_engines.cpp", "USAGE_ADD(e->slot, took);"), ("build_b63_drum_voices.cpp", "USAGE_ADD(e->card, took);"),
-                            ("build_r11_lfos.cpp", "USAGE_ADD(l->slot, took);"), ("build_r6d_cards.cpp", "USAGE_SCREEN_ADD(i, took);"),
-                            ("build_r6d_cards.cpp", "USAGE_CALLS_ADD(who - 1u, stamp() - records[place - 1u].began);")):
+                            ("build_r11_lfos.cpp", "USAGE_ADD(l->slot, took);"), ("build_r6d_cards.cpp", "USAGE_SCREEN_ADD(i, took > audio ? took - audio : 0u);"),
+                            ("build_r6d_cards.cpp", "USAGE_CALLS_ADD(who - 1u, took);"), ("build_r6d_cards.cpp", "USAGE_CALLS_SUB(outer - 1u, took);"),
+                            ("build_r6d_effects.cpp", "if (usage_running == (u32)slot + 1u) USAGE_SUB((u32)slot, took);")):
             text = load("module", source)
             self.assertEqual(text.count(add), 1, (source, add))
 
