@@ -159,7 +159,7 @@ typedef void (*LineFn)(void* screen, u32 line, const char* text);
 #define BARRIER() asm volatile("" : : : "memory")
 static const char LOG_FILE[] = "perfs";
 enum { SCREEN_LINE = 0x08, SCREEN_COUNT = 0x0c, SCREEN_BYTES = 0x2c, KNOB_BLUE = 0, KNOB_OCHRE = 1, KNOB_GREY = 2, KNOB_RED = 3,
-       NAME_WIDE = 104, TITLE_WIDE = 300, KEY_T1 = 6, PRESS0 = 61, CLICK0 = 54, WIDE = 480, TALL = 224, LAST_X = WIDE - 1, ROW_TOP = 57, ROW_STEP = 19, STEP_SHIFT = 11 };
+       NAME_WIDE = 104, TITLE_WIDE = 300, KEY_T1 = 6, PRESS0 = 61, CLICK0 = 54, WIDE = 480, TALL = 224, LAST_X = WIDE - 1, ROW_TOP = 57, ROW_STEP = 19, STEP_SHIFT = 12 };
 
 #define C(r, g, b) ((u16)OP1F_COLOUR(r, g, b))
 static const u16 BLUE = C(0x3c, 0x60, 0x87), BLUE_L = C(0x4c, 0x7d, 0xa8), BLUE_D = C(0x2b, 0x42, 0x61);
@@ -277,7 +277,7 @@ static int keys(const Op1fInput* e) {
     }
     return 1;
 }
-// Whole steps of a knob's count: 2048 a step.
+// Whole steps of a knob's count: 4096 a step, four of the knob's clicks, as the unit's own lists move a row.
 static int steps(int* raw, u32 counted, u32* taken) {
     *raw += (int)(counted - *taken);
     *taken = counted;
@@ -398,7 +398,7 @@ static void paint_main(u16* fb, u32 n, const Op1fUsageAll* all) {
     fill(fb, 79 + (int)wu, 5, (int)wp, 10, BLUE);
     u32 wk = share(speak, 1000u, 220u);
     if (wk > 218u) wk = 218u;
-    text(fb, 82, 7, "OP-1", WHITE);
+    if (wu > 30u) text(fb, 82, 7, "OP-1", WHITE);                    // a word only where its part is wide enough for it
     if (wp > 34u) text(fb, 84 + (int)wu, 7, "PACKS", WHITE);
     if (measured) fill(fb, 79 + (int)wk, 2, 2, 16, RED);
     if (measured) { char* a = put_s(t, "PEAK "); percent_text(a, speak); text_right(fb, 472, 6, t, RED); }
