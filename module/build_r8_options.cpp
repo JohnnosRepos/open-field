@@ -790,6 +790,9 @@ extern "C" int op1f_options_down(unsigned key) {
 // At the start, on the main thread, before the first frame: each of the firmware's rows through the trampoline; ours
 // behind the sixth. KEYBOARD's, SYSTEM's and MIDI's rows noted by their tables, for a line op1f_option_set writes
 // again (their screens are read at that time). No line here: read_file says it.
+#ifndef OP1F_HOST
+extern "C" void* op1f_perfs_row() OP1F_NAMED("op1f_perfs_row") __attribute__((weak));   // base 75 (module/build_b75_perfs.cpp)
+#endif
 extern "C" void op1f_options_add(void* owner, void* controller) OP1F_NAMED("op1f_options_add");
 extern "C" void op1f_options_add(void* owner, void* controller) {
     STOCK_ADD(owner, controller);
@@ -805,6 +808,10 @@ extern "C" void op1f_options_add(void* owner, void* controller) {
     s.screen = screen;
     s.row_added = 1;
     STOCK_ADD(owner, &row_controller);
+#ifndef OP1F_HOST
+    void* perfs = &op1f_perfs_row != 0 ? op1f_perfs_row() : 0;      // base 75: the row "perfs" behind ours
+    if (perfs) STOCK_ADD(owner, perfs);
+#endif
 }
 
 // ---------------------------------------------------------------- KEYBOARD, SYSTEM, MIDI: the rows' table words

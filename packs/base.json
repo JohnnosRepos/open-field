@@ -239,6 +239,10 @@
     {
       "name": "away.svg",
       "file": "pictures/base/away.svg.make"
+    },
+    {
+      "name": "perfs.svg",
+      "file": "pictures/base/perfs.svg.make"
     }
   ],
   "marks": [],
