@@ -1,0 +1,31 @@
+{
+  "id": "whistle",
+  "author": "hooligan333",
+  "status": "listed",
+  "categories": [
+    "sequencing"
+  ],
+  "description": "A sequencer that listens: whistle, hum or sing a tune into the mic, mend its notes with the knobs, and hold a key to play it in a loop.",
+  "repository": "https://github.com/hooligan333/open-field-whistle",
+  "commit": "68678832d1d91a8df12961919b03645c7fc2b391",
+  "path": "whistle.pack",
+  "sha256": "93ed6e8380be16324e6c258c93c432c306664fea22caec3f1a211dfe3877760b",
+  "bytes": 67852,
+  "version": 5,
+  "firmware": "1.7.3",
+  "places": 0,
+  "needs": [],
+  "level": 6,
+  "folders": [
+    {
+      "name": "whistle",
+      "place": "whistle"
+    }
+  ],
+  "changes": {
+    "path": "changes.json"
+  },
+  "manual": {
+    "path": "manual.md"
+  }
+}
