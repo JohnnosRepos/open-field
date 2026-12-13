@@ -130,8 +130,13 @@ Sending a change: [CONTRIBUTING.md](CONTRIBUTING.md). Coding assistants: [AGENTS
   <a href="https://github.com/ha1dcre"><img src="https://github.com/ha1dcre.png?size=96" width="48" height="48" alt="ha1dcre" title="ha1dcre"></a>
   <a href="https://github.com/hasis"><img src="https://github.com/hasis.png?size=96" width="48" height="48" alt="hasis" title="hasis"></a>
   <a href="https://github.com/hooligan333"><img src="https://github.com/hooligan333.png?size=96" width="48" height="48" alt="hooligan333" title="hooligan333"></a>
+  <a href="https://github.com/iofthebehodler"><img src="https://github.com/iofthebehodler.png?size=96" width="48" height="48" alt="iofthebehodler" title="iofthebehodler"></a>
+  <a href="https://github.com/jessePfammatter"><img src="https://github.com/jessePfammatter.png?size=96" width="48" height="48" alt="jessePfammatter" title="jessePfammatter"></a>
+  <a href="https://github.com/JohnnosRepos"><img src="https://github.com/JohnnosRepos.png?size=96" width="48" height="48" alt="JohnnosRepos" title="JohnnosRepos"></a>
+  <a href="https://github.com/matmat3001"><img src="https://github.com/matmat3001.png?size=96" width="48" height="48" alt="matmat3001" title="matmat3001"></a>
   <a href="https://github.com/mdunlap"><img src="https://github.com/mdunlap.png?size=96" width="48" height="48" alt="mdunlap" title="mdunlap"></a>
   <a href="https://github.com/midnightops94"><img src="https://github.com/midnightops94.png?size=96" width="48" height="48" alt="midnightops94" title="midnightops94"></a>
+  <a href="https://github.com/misterairplane"><img src="https://github.com/misterairplane.png?size=96" width="48" height="48" alt="misterairplane" title="misterairplane"></a>
   <a href="https://github.com/mmockett"><img src="https://github.com/mmockett.png?size=96" width="48" height="48" alt="mmockett" title="mmockett"></a>
   <a href="https://github.com/neutralinsomniac"><img src="https://github.com/neutralinsomniac.png?size=96" width="48" height="48" alt="neutralinsomniac" title="neutralinsomniac"></a>
   <a href="https://github.com/Reverdy-Carrasco"><img src="https://github.com/Reverdy-Carrasco.png?size=96" width="48" height="48" alt="Reverdy-Carrasco" title="Reverdy-Carrasco"></a>
@@ -139,6 +144,7 @@ Sending a change: [CONTRIBUTING.md](CONTRIBUTING.md). Coding assistants: [AGENTS
   <a href="https://github.com/seajaysec"><img src="https://github.com/seajaysec.png?size=96" width="48" height="48" alt="seajaysec" title="seajaysec"></a>
   <a href="https://github.com/shiibe"><img src="https://github.com/shiibe.png?size=96" width="48" height="48" alt="shiibe" title="shiibe"></a>
   <a href="https://github.com/slowmagic222"><img src="https://github.com/slowmagic222.png?size=96" width="48" height="48" alt="slowmagic222" title="slowmagic222"></a>
+  <a href="https://github.com/sxvghd"><img src="https://github.com/sxvghd.png?size=96" width="48" height="48" alt="sxvghd" title="sxvghd"></a>
   <a href="https://github.com/THRPYTHRPY"><img src="https://github.com/THRPYTHRPY.png?size=96" width="48" height="48" alt="THRPYTHRPY" title="THRPYTHRPY"></a>
 </p>
 <!-- thanks:end -->
