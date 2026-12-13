@@ -1,7 +1,8 @@
 // Host test of the base's measuring unit (module/build_b75_usage.cpp, base 75): per mille from cycles and from
 // microseconds over a period, the totals' growth across a wrap, the first period's start, peaks and new peaks, the
-// history ring, the first `off` reason holding, the memory sums (itself, asks and blocks), the parts, the unit's
-// totals, the order and the cut of the period line, the off line once. The other units' answers and the cycle
+// history ring, `off` following base 70's earliest reason still standing (base 76: and back to 0, the pack on again,
+// its line once), the memory sums (itself, asks and blocks), the parts, the unit's totals, the order and the cut of the
+// period line, the off line once. The other units' answers and the cycle
 // counter are stand-ins. Built for a 32-bit target (the card header holds four-byte addresses), once for every case:
 //   em++ -std=c++17 -DOP1F_HOST -I module tools/tests/host/usage_test.cpp -o <out>.js && node <out>.js
 // or Visual Studio's compiler for x86. tools/tests/test_b75_usage.py runs it.
@@ -46,6 +47,7 @@ extern "C" u32 op1f_lfos_usage(u32 slot) { return lfo_parts[slot]; }
 extern "C" u32 op1f_effects_usage(u32 slot, u32* bytes) { *bytes += effect_bytes[slot]; return effect_parts[slot]; }
 extern "C" u32 op1f_engines_usage(u32 slot, u32* bytes) { *bytes += engine_bytes[slot]; return engine_parts[slot]; }
 extern "C" u32 op1f_drums_usage(u32 slot, u32* bytes) { *bytes += drum_bytes[slot]; return drum_parts[slot]; }
+extern "C" void op1f_guard_frame() {}                   // base 76: the guard's frame (tools/tests/test_b76_guard.py tests it)
 
 #include "../../../module/build_b75_usage.cpp"
 
@@ -218,16 +220,16 @@ int main() {
         CHECK(r->screen_history[0] == 4);
     }
     {
-        CASE("off: the first reason holds, and its line is said once");
+        CASE("off: base 70's earliest reason still standing, its line said once; a reason giving way to another says none");
         fresh_start();
         lost_first[3] = OP1F_LOST_MEMORY;
         next_period(1600000000u);
         CHECK(op1f_usage_of(3)->off == OP1F_LOST_MEMORY);
         CHECK(line_count >= 1 && strcmp(lines[0], "usage: 'zz lost a' is off: no memory left (3)") == 0);
-        lost_first[3] = OP1F_LOST_SLOW;                 // base 70 keeps its first; a record keeps it too
+        lost_first[3] = OP1F_LOST_SLOW;                 // base 76: the memory back in, the slowness still standing
         next_period(1600000000u);
-        CHECK(op1f_usage_of(3)->off == OP1F_LOST_MEMORY);
-        for (int k = 0; k < line_count; ++k) CHECK(strstr(lines[k], "is off") == 0);
+        CHECK(op1f_usage_of(3)->off == OP1F_LOST_SLOW);
+        for (int k = 0; k < line_count; ++k) CHECK(strstr(lines[k], "is off") == 0 && strstr(lines[k], "is on again") == 0);
         CHECK(op1f_usage_of(0)->off == 0);
     }
     {
@@ -354,6 +356,49 @@ int main() {
         CHECK(line_count == 1 && strcmp(lines[0], "usage: 'zz lost a' is off: too slow, until the next start (5)") == 0);
         next_period(1600000000u);
         for (int k = 0; k < line_count; ++k) CHECK(strstr(lines[k], "is off") == 0);
+    }
+    {
+        CASE("base 76: off follows a back at the next frame: the pack runs again, its line once; a later off says its own again");
+        fresh_start();
+        next_period(1600000000u);
+        lost_first[3] = OP1F_LOST_BUDGET;               // a stage left aside for the budget
+        mock_cycles += 16000000u;
+        line_count = 0;
+        op1f_usage_frame();
+        CHECK(op1f_usage_of(3)->off == OP1F_LOST_BUDGET);
+        CHECK(line_count == 1 && strcmp(lines[0], "usage: 'zz lost a' is off: the sound budget was full (1)") == 0);
+        lost_first[3] = 0;                              // it came in later: every part back in
+        mock_cycles += 16000000u;
+        line_count = 0;
+        op1f_usage_frame();
+        CHECK(all.periods == 1);
+        CHECK(op1f_usage_of(3)->off == 0);
+        CHECK(line_count == 1 && strcmp(lines[0], "usage: 'zz lost a' is on again") == 0);
+        next_period(1600000000u);                       // said once, and nothing for the packs never off
+        for (int k = 0; k < line_count; ++k) CHECK(strstr(lines[k], "is on again") == 0 && strstr(lines[k], "is off") == 0);
+        CHECK(op1f_usage_of(3)->off == 0);
+        lost_first[3] = OP1F_LOST_SLOW;                 // off again later: its line again
+        mock_cycles += 16000000u;
+        line_count = 0;
+        op1f_usage_frame();
+        CHECK(op1f_usage_of(3)->off == OP1F_LOST_SLOW);
+        CHECK(line_count == 1 && strcmp(lines[0], "usage: 'zz lost a' is off: too slow, until the next start (5)") == 0);
+        lost_first[3] = 0;                              // and back once more, seen at a period's end: the same one line
+        next_period(1600000000u);
+        int on = 0;
+        for (int k = 0; k < line_count; ++k) if (strcmp(lines[k], "usage: 'zz lost a' is on again") == 0) ++on;
+        CHECK(on == 1 && op1f_usage_of(3)->off == 0);
+    }
+    {
+        CASE("base 76: an effect or a wave off for one call is too slow until a pick, not until the next start");
+        fresh_start();
+        next_period(1600000000u);
+        lost_first[3] = OP1F_LOST_SLOW_PICK;
+        mock_cycles += 16000000u;
+        line_count = 0;
+        op1f_usage_frame();
+        CHECK(op1f_usage_of(3)->off == OP1F_LOST_SLOW_PICK);
+        CHECK(line_count == 1 && strcmp(lines[0], "usage: 'zz lost a' is off: too slow (7)") == 0);
     }
     {
         CASE("the gate holds no measure: shares that wobble under the same packs say no line past the first and the hold");

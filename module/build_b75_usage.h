@@ -15,8 +15,8 @@
 // (the period's average frame). A peak passes 1000 when a block or a frame took longer than its time, up to 65535.
 // The first period's frames, where packs read their files once at the start, give no SCREEN peak. The calls through
 // the base on other threads (a sequencer's ticks, keys) count in SOUND's NOW, not in its PEAK. A pack whose ask lost
-// its place (base 70's reasons, OP1F_LOST_* in module/build_b70_lost.h) carries that reason in `off`; the first reason
-// holds.
+// its place (base 70's reasons, OP1F_LOST_* in module/build_b70_lost.h) carries that reason in `off`: from base 76 the
+// earliest reason still standing (op1f_lost_first), 0 again once its parts are back (op1f_lost_back).
 //
 // The history keeps the last OP1F_USAGE_HISTORY periods' averages (NOW) of each pack, the newest last, for the page's
 // "last minute" strips.

@@ -1,4 +1,15 @@
 // Made for OS 1.7.3 from this source's OS 1.7.0 form; every address the code uses is 1.7.3's; an address in a comment that the code does not use may still be 1.7.0's.
+// Base 76: nothing is switched off for what a pack declares (the owner's rule, 2026-12-13). An engine is switched off
+// until the next start for one of two things only: one render that takes more than OP1F_ENGINE_OFF, at once, as
+// before; or the guard of the unit's whole sound (module/build_b76_guard.h) choosing it, when the sound's blocks run out
+// of time while it plays and its cost grew or took the most. Each engine's record holds its part of the guard (its pack's card
+// slot set at the registration), and every render, an extra's too, is told to it beside its pack's usage; a render
+// finds the guard's choice and switches the engine off the unit's own way, not called, silent. The rule of bases 75
+// and before (OP1F_STAGE_OVER_CALLS renders in a second over twice the cost declared and over it and
+// OP1F_STAGE_CYCLES_SPARE) is gone: the declared cost is said in the registration's line and the period's lines count
+// the renders over it, nothing more. The display thread's line of each engine switched off names its pack in the red
+// box too (op1f_lost_add: OP1F_LOST_BUDGET for the guard's, OP1F_LOST_SLOW for one render's). No engine is given
+// another go before the next start.
 // Base 65: more values (module/build_r6e_card.h, "Base 65: more values"; the unit module/build_b64_more.cpp). An
 // engine's table may be OP1F_ENGINE_MORE_BYTES long: its tail is the more values unit's to judge. A slot's ride is told
 // to that unit on the display thread, where this unit writes or reads its member: OP1F_MORE_PICKED with the engine's
@@ -103,6 +114,8 @@
 #include "build_r17_sample.h"                           // base 48: op1f_sample_crc8, the CRC-32 of eight bytes as the base's table holds a site's
 #include "build_r36_hidden.h"                           // R36: the records of the sounds the base wrote, and what the hidden-folders unit asks
 #include "build_b59_extra_limits.h"                     // Base 59: extra sounds: OP1F_EXTRAS, how many at once
+#include "build_b76_guard.h"                            // Base 76: the guard of the unit's whole sound: an engine's part (stand-ins on the PC)
+#include "build_b70_lost.h"                             // Base 76: the red box's reasons, for an engine switched off
 #ifdef __GNUC__
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"     // the gate's half for the power popup: this unit is handed no frame to see it by
@@ -281,10 +294,9 @@ enum {
 // Base 46: up to 255 engines (128 from base 46, 8 before). A ride is an engine's number + 1, below RIDE_AWAY; a catalog id
 // is ID_FIRST + the number, a word in the catalog's rows.
 static_assert((u32)ENGINES >= 1u && (u32)ENGINES <= 255u && (u32)RIDE_AWAY > (u32)ENGINES, "a ride of every engine below RIDE_AWAY");
-static const u32 CYCLES_MOST = (u32)OP1F_ENGINE_CYCLES_MOST, CYCLES_OFF = (u32)OP1F_ENGINE_OFF, OVER_CALLS = (u32)OP1F_STAGE_OVER_CALLS,
-                 SPARE = (u32)OP1F_STAGE_CYCLES_SPARE, VOICE_MOST = (u32)OP1F_ENGINE_VOICE_MOST, ALIGN_MOST = (u32)OP1F_MEMORY_ALIGN_MOST,
+static const u32 CYCLES_MOST = (u32)OP1F_ENGINE_CYCLES_MOST, CYCLES_OFF = (u32)OP1F_ENGINE_OFF,
+                 VOICE_MOST = (u32)OP1F_ENGINE_VOICE_MOST, ALIGN_MOST = (u32)OP1F_MEMORY_ALIGN_MOST,
                  MEMORY_MOST = (u32)OP1F_MEMORY_MOST, BYTES_MOST = (u32)OP1F_ASK_BYTES_MOST, SOUND_MOST = (u32)OP1F_ENGINE_SOUND_MOST;
-static const u32 SECOND = 400000000u;                  // the processor's cycles in a second
 static const u32 HEARD_CYCLES = 4643991u;             // R6d: eight blocks of 128 frames at 88,200 a second, in the processor's cycles
 static_assert(sizeof(Op1fEngine) == TABLE_BYTES && sizeof(Op1fVoiceBlock) == BLOCK_BYTES, "level 9's tables as the header has them");
 
@@ -370,10 +382,11 @@ volatile unsigned op1f_engines_registered;
 // ---------------------------------------------------------------- the registry
 
 struct Budget {                                        // an engine's: the audio thread writes, the display thread reads
-    u32 window_start, window_over, window_most;
     volatile u32 off;                                  // switched off until the next start
-    volatile u32 off_cycles, off_overs;
+    volatile u32 off_cycles;                           // the one render that took more than OP1F_ENGINE_OFF
+    volatile u32 off_guard;                            // Base 76: 1 when the guard switched it off (its figures in `guard`)
     u32 off_said;
+    Op1fGuardPart guard;                               // Base 76: the engine's part of the guard, its extras' renders in it too
 };
 
 enum { NONE = 0, CLEARING = 1, READY = 2, REFUSED = 3 };
@@ -617,31 +630,19 @@ static void ratio(u32 to, u32 from, u32* q, u32* f) {
 
 // ---------------------------------------------------------------- the voice objects, on the firmware's threads
 
-static void account(Engine* e, u32 began, u32 took) {
+// A render's figures for the period's line (`over`: the renders past the cost declared, counted, never a reason to
+// switch off), and the one render past the unit's one-call limit, which switches the engine off at once. Base 76: the
+// rule of renders over twice the cost declared within a second is gone; the guard measures the rest.
+static void account(Engine* e, u32 took) {
     Budget* b = &e->budget;
     u32 sum = e->sum + took;
     e->sum = sum < took ? 0xffffffffu : sum;
     ++e->renders;
     if (took > e->most) e->most = took;
     if (took > e->cycles) ++e->over;
-    if (began - b->window_start >= SECOND) {
-        b->window_start = began;
-        b->window_over = 0;
-        b->window_most = 0;
-    }
     if (took > CYCLES_OFF) {
-        b->off_overs = 0;
         b->off_cycles = took;
         b->off = 1;
-        return;
-    }
-    if (took > (e->cycles << 1) && took - e->cycles > SPARE) {                       // over: twice its cost, and its allowance
-        if (took > b->window_most) b->window_most = took;
-        if (++b->window_over >= OVER_CALLS) {
-            b->off_overs = b->window_over;
-            b->off_cycles = b->window_most;
-            b->off = 1;
-        }
     }
 }
 
@@ -654,6 +655,12 @@ static void account(Engine* e, u32 began, u32 took) {
 #else
 #define USAGE_ADD(slot, took) ((void)0)
 #define USAGE_SUB(slot, took) ((void)0)
+#endif
+// Base 76: the red box told of an engine switched off, on the display thread (module/build_b70_lost.cpp); on the PC, nothing.
+#ifndef OP1F_HOST
+#define LOST_ADD(slot, pack, why) op1f_lost_add(slot, pack, why)
+#else
+#define LOST_ADD(slot, pack, why) ((void)0)
 #endif
 
 // Base 75: how many of a slot's engines are registered, and the bytes of their voices' memory held now (the extras'
@@ -707,6 +714,10 @@ static u32 voice_render(Voice* self, int* out, const u32* words) {
     Engine* e = (Engine*)engine_of_ride(ride);
     u32 x = self->set;                                                              // Base 59: an extra's set uses that extra's block
     u32 w = x ? x - 1u : 0u;                                                        // which extra
+    if (e != 0 && e->budget.guard.tripped != 0 && !e->budget.off) {                 // Base 76: the guard chose it: switched off
+        e->budget.off_guard = 1;                                                    // until the next start, the mark first
+        e->budget.off = 1;
+    }
     if (e == 0 || e->budget.off || w >= (u32)OP1F_EXTRAS
         || (x ? e->memory_x[w] : e->memory) != (u32)READY || self->due) {           // away, switched off, its memory not here, or a reset owed
         self->stereo = 0;
@@ -769,11 +780,11 @@ static u32 voice_render(Voice* self, int* out, const u32* words) {
     e->table->render(&block);
     u32 took = cycles_now() - began;
     USAGE_ADD(e->slot, took);                                                       // base 75: an extra's render too, to the engine's pack
-    if (x == 0) account(e, began, took);
-    else if (took > CYCLES_OFF) {                                                   // Base 59: the extra's renders are not counted; one
-        e->budget.off_overs = 0;                                                    // render past the hard limit still switches off
-        e->budget.off_cycles = took;
-        e->budget.off = 1;
+    op1f_guard_add(&e->budget.guard, took);                                         // Base 76: the same, to the engine's part of the guard
+    if (x == 0) account(e, took);
+    else if (took > CYCLES_OFF) {                                                   // Base 59: the extra's renders are not in the period's
+        e->budget.off_cycles = took;                                                // figures; one render past the one-call limit still
+        e->budget.off = 1;                                                          // switches off
     }
     return 0;
 }
@@ -1279,6 +1290,7 @@ static void enrol(const void* list) {
         e->table = t;
         e->number = n;
         e->slot = candidates[c].slot;
+        e->budget.guard.slot = e->slot;                                             // Base 76: before the engine's first render
         e->ask = candidates[c].ask;
         e->version = card->version;
         e->flags = t->head.flags;
@@ -1775,11 +1787,12 @@ static void say_off(const Engine* e) {
     const Budget* b = &e->budget;
     if (!b->off || b->off_said) return;
     ((Budget*)b)->off_said = 1;
-    if (b->off_overs == 0)
+    if (b->off_guard == 0)
         op1f_log(1, LOG_FILE, 12, "engine: '%s' is switched off until the next start: %u cycles in one voice's render, %u declared", e->name, b->off_cycles, e->cycles);
-    else
-        op1f_log(1, LOG_FILE, 13, "engine: '%s' is switched off until the next start: %u renders in one second over twice its cost and its allowance, the most %u cycles, %u declared",
-                 e->name, b->off_overs, b->off_cycles, e->cycles);
+    else                                                                            // Base 76: the guard's
+        op1f_log(1, LOG_FILE, 13, "engine: '%s' is switched off until the next start: the sound ran out of time and it grew or took the most, %u cycles a block in the blocks over, %u before",
+                 e->name, b->guard.tripped, b->guard.from);
+    LOST_ADD(e->slot, op1f_cards_2.slots[e->slot].card->name, b->off_guard ? (u32)OP1F_LOST_BUDGET : (u32)OP1F_LOST_SLOW);   // Base 76: the red box names its pack
 }
 
 static void period() {

@@ -46,6 +46,8 @@ int main() {
     off_text(t, OP1F_LOST_BUDGET); same("off budget", t, "OFF: SOUND BUDGET FULL");
     off_text(t, OP1F_LOST_SLOW); same("off slow", t, "OFF: TOO SLOW, UNTIL RESTART");
     off_text(t, OP1F_LOST_ITS_MEMORY); same("off its memory", t, "OFF: NO MEMORY LEFT");
+    off_text(t, OP1F_LOST_SLOW_PICK); same("off slow until a pick", t, "OFF: TOO SLOW");    // base 76
+    off_text(t, OP1F_LOST_SLOW_PICK + 1); same("off a reason it does not know", t, "OFF: ");
     rank_text(t, 2, 16, SORT_SOUND); same("rank", t, "2 OF 16 IN SOUND");
     rank_text(t, 5, 12, SORT_SCREEN); same("rank screen", t, "5 OF 12 IN SCREEN");
     name_text(t, "FX_Train is a long name"); same("name", t, "fx train is a l");

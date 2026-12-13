@@ -61,11 +61,12 @@ static char* bytes_text(char* at, u32 bytes) {
     return put_s(at, " mb");
 }
 // Base 70's words for each reason (module/build_b70_lost.cpp).
-static const char* const REASON[OP1F_LOST_ITS_MEMORY + 1] = { "", "SOUND BUDGET FULL", "TOO MANY SOUND PACKS", "NO MEMORY LEFT",
-                                                             "ITS FILE IS NOT IN ORDER", "TOO SLOW, UNTIL RESTART", "NO MEMORY LEFT" };
+static const char* const REASON[OP1F_LOST_SLOW_PICK + 1] = { "", "SOUND BUDGET FULL", "TOO MANY SOUND PACKS", "NO MEMORY LEFT",
+                                                            "ITS FILE IS NOT IN ORDER", "TOO SLOW, UNTIL RESTART", "NO MEMORY LEFT",
+                                                            "TOO SLOW" };                // base 76: SLOW_PICK, back at a pick
 static char* off_text(char* at, u32 off) {
     at = put_s(at, "OFF: ");
-    return put_s(at, off <= (u32)OP1F_LOST_ITS_MEMORY && off ? REASON[off] : "");
+    return put_s(at, off <= (u32)OP1F_LOST_SLOW_PICK && off ? REASON[off] : "");
 }
 static const char* const SORT_NAME[SORTS] = { "SOUND", "SCREEN", "MEMORY" };
 // "2 OF 16 IN SOUND"
