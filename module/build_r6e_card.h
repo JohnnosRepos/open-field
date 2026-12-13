@@ -715,19 +715,22 @@ enum { OP1F_STAGE_LISTENS = 1 };
 
 // The budget, in the processor's cycles (a block of 64 frames has some 580,000):
 //   OP1F_STAGE_CYCLES_MOST  the most one stage may declare for one call
-//   OP1F_STAGE_CYCLES_ALL   the most all stages together may declare for a block. A stage at the instrument is called
-//                           twice a block, for the synth and for the drum, and counts twice
+//   OP1F_STAGE_CYCLES_ALL   bases 75 and before: the most all stages together may declare for a block (a stage at the
+//                           instrument, called twice a block, counted twice); a stage past it was left aside at the
+//                           start. Base 76 refuses no stage for what it declares: every stage starts
 //   OP1F_STAGE_CYCLES_OFF   a call that takes more than this switches its stage off at once
-//   OP1F_STAGE_OVER_CALLS   a stage is switched off when, within one second, this many of its calls went over: took
-//                           more than twice what it declared and more than what it declared and OP1F_STAGE_CYCLES_SPARE
-//   OP1F_STAGE_CYCLES_SPARE the allowance a call has beyond what it declared before it counts as over. A call is timed
-//                           from its start to its end, and the time measured includes whatever interrupts the unit
-//                           served meanwhile: the allowance keeps a light stage that keeps to its cost from being
-//                           switched off for them
+//   OP1F_STAGE_OVER_CALLS   bases 75 and before: a stage was switched off when, within one second, this many of its
+//                           calls took more than twice what it declared and more than what it declared and
+//                           OP1F_STAGE_CYCLES_SPARE. Base 76 switches a stage, an effect, an engine or a wave off for
+//                           no declared cost: when the unit's whole sound runs out of time (eight blocks within 512
+//                           over 90 % of a block's time), the part whose measured cost grew the most goes, the
+//                           heaviest when none grew (module/build_b76_guard.h)
+//   OP1F_STAGE_CYCLES_SPARE bases 75 and before: the allowance a call had beyond what it declared before it counted
+//                           as over (the time measured includes the interrupts the unit served meanwhile)
 //   OP1F_STAGES_MOST        how many stages the packs may ask in all
 //   OP1F_STAGE_STACK_MOST   the most bytes of stack one call of `process` may use, with what it calls (see "The threads")
-// An ask beyond the first two limits, or beyond the last, is left aside at the start with a line, and its card is used.
-// A stage switched off stays off until the next start, with a line on the log by its pack's name.
+// An ask beyond OP1F_STAGE_CYCLES_MOST or OP1F_STAGES_MOST is left aside at the start with a line, and its card is used.
+// A stage switched off stays off until the next start, with a line on the log by its pack's name and the red box.
 enum { OP1F_STAGE_CYCLES_MOST = 116000, OP1F_STAGE_CYCLES_ALL = 174000, OP1F_STAGE_CYCLES_OFF = 290000, OP1F_STAGE_OVER_CALLS = 8,
        OP1F_STAGES_MOST = 16, OP1F_STAGE_CYCLES_SPARE = 20000, OP1F_STAGE_STACK_MOST = 1024 };
 
@@ -752,9 +755,11 @@ struct Op1fBlock { unsigned bytes, point, host, frames; int* left; int* right; u
 // A sound stage: what its ask points at.
 //   point    OP1F_AT_INSTRUMENT, OP1F_AT_MASTER_IN or OP1F_AT_MASTER_OUT
 //   cycles   what one call takes at most, in the processor's cycles: 1 to OP1F_STAGE_CYCLES_MOST. The base times every
-//            call, interrupts served during it included: a stage that, within one second, takes more than twice this
-//            and more than this and OP1F_STAGE_CYCLES_SPARE in OP1F_STAGE_OVER_CALLS calls, or more than
-//            OP1F_STAGE_CYCLES_OFF in one, is switched off until the next start
+//            call, interrupts served during it included, and from base 76 switches the stage off for no declared
+//            cost: only when the unit's sound runs out of time and this stage grew or took the most (the guard,
+//            module/build_b76_guard.h), or when one call takes more than OP1F_STAGE_CYCLES_OFF; until the next start.
+//            Packs and tools may still read it. Bases 75 and before held it as a rule (OP1F_STAGE_CYCLES_ALL,
+//            OP1F_STAGE_OVER_CALLS)
 //   memory   the number of the card's ask of kind OP1F_ASK_MEMORY that this stage needs, from 0, plus 1; 0 for none.
 //            The stage is not called before that memory was handed over, and never when it was refused
 //   process  called once a block on the audio thread (see "The threads" above); it answers nothing. Not 0. It uses at
@@ -957,9 +962,12 @@ struct Op1fEffectBlock { unsigned bytes, place, frames; int* left; int* right; c
 //                knobs inside that effect's ranges, switched off; the knobs' travel and steps are that effect's. Pick
 //                the one nearest in character
 //   cycles       what one call of `process` takes at most, 1 to OP1F_EFFECT_CYCLES_MOST. The base times every call
-//                as it times a stage's (level 6), with the same allowance: an effect that goes over is switched off at
-//                that place, and the place then passes the sound dry, until an effect is picked there again (base 38;
-//                before, until the next start; inside a pack, until the pack's place picks it again after another)
+//                as it times a stage's (level 6). From base 76 it switches an effect off for no declared cost: only
+//                when the unit's sound runs out of time and this effect grew or took the most, or when one call takes more
+//                than OP1F_STAGE_CYCLES_OFF (bases 75 and before: also over twice this, as level 6 said). Switched
+//                off, it is so at that place, and the place then passes the sound dry, until an effect is picked there
+//                again (base 38; before, until the next start; inside a pack, until the pack's place picks it again
+//                after another)
 //   state_bytes  the working memory one instance needs, 0 to OP1F_EFFECT_STATE_MOST: 0 for none. The base gives up
 //                to two instances for the unit's places (one for the sound that plays, one for the master), and one
 //                for each place a pack runs the effect at, from level 6's memory and inside its limits, each the
@@ -1092,9 +1100,11 @@ struct Op1fSound { char name[24]; const char* text; unsigned bytes; };   // 32 b
 //                page comes on the screen and goes: `where` the slot whose page is up, `how` OP1F_SHOWN_UP, with
 //                OP1F_SHOWN_OFF while the engine is switched off for its cost, and 0 when the page leaves the screen
 //   cycles       what one call of `render` takes at most, for one voice, 1 to OP1F_ENGINE_CYCLES_MOST. The base times
-//                every call, interrupts served during it included: an engine that, within one second, takes more than
-//                twice this and more than this and OP1F_STAGE_CYCLES_SPARE in OP1F_STAGE_OVER_CALLS calls, or more
-//                than OP1F_ENGINE_OFF in one, is switched off until the next start, and its sounds are then silent
+//                every call, interrupts served during it included. From base 76 an engine is switched off for no
+//                declared cost: only when the unit's sound runs out of time and this engine grew or took the most, or when
+//                one render takes more than OP1F_ENGINE_OFF (bases 75 and before: also more than twice this and more
+//                than this and OP1F_STAGE_CYCLES_SPARE in OP1F_STAGE_OVER_CALLS calls within one second); then until
+//                the next start, and its sounds are then silent
 //   voice_bytes  the working memory one voice needs, 0 to OP1F_ENGINE_VOICE_MOST: 0 for none. The base gives six, one a
 //                voice, at its first frame, from level 6's memory and inside its limits (the six together count as one
 //                ask), cleared, never given back. Refused, the engine's sounds are silent, with a line, and its page
@@ -2232,8 +2242,9 @@ extern "C" const unsigned op1f_hosted_1 OP1F_NAMED("op1f_hosted_1");
 // before at that place was not in the instrument's block just before (another sound played, or the place was silent).
 //
 // The cost. `cycles` is the most one call takes, 1 to OP1F_WAVE_CYCLES_MOST. A call that takes more than
-// OP1F_STAGE_CYCLES_OFF switches the wave off at once; OP1F_STAGE_OVER_CALLS calls in one second over twice `cycles`
-// and over `cycles` and OP1F_STAGE_CYCLES_SPARE switch it off too. Off, it is never called and moves nothing, until
+// OP1F_STAGE_CYCLES_OFF switches the wave off at once; from base 76 so does the unit's sound running out of time when
+// this wave grew or took the most (bases 75 and before: OP1F_STAGE_OVER_CALLS calls in one second over twice `cycles` and over
+// `cycles` and OP1F_STAGE_CYCLES_SPARE). Off, it is never called and moves nothing, until
 // its row is picked again in a list of LFOs (any place) or the next start.
 //
 // The mark op1f_wave_1. A base 35 to 46 reads a 36-byte LFO table as a plain layer and never calls the wave: the row,

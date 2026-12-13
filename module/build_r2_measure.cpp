@@ -52,6 +52,7 @@ extern "C" void op1f_cards_frame() asm("op1f_cards_frame");                     
 // that unit links as before but for line 13.
 extern "C" void __attribute__((weak)) op1f_heap_line() asm("op1f_heap_line");
 extern "C" void __attribute__((weak)) op1f_heap_frame(u16* fb) asm("op1f_heap_frame");
+extern "C" void __attribute__((weak)) op1f_perfs_frame(u16* fb) asm("op1f_perfs_frame");
 // Base 70, the lost-place unit (module/build_b70_lost.cpp): once a frame after the heap's frame work, the box that names
 // the packs whose stage or memory lost its place, over everything but the heap's notice. Weak, so that a base without
 // that unit links as before.
@@ -59,6 +60,13 @@ extern "C" void __attribute__((weak)) op1f_lost_frame(u16* fb) asm("op1f_lost_fr
 // R36, the hidden-folders unit (module/build_r36_hidden.cpp): once a frame, a line for a walk of the sound folders whose
 // result differs from the last said. Weak, so that a base without that unit links as before.
 extern "C" void __attribute__((weak)) op1f_hidden_frame() asm("op1f_hidden_frame");
+// Base 75, the measuring unit (module/build_b75_usage.cpp): once a frame after the lost-place box, what each pack costs.
+// Weak, so that a base without that unit links as before.
+extern "C" void __attribute__((weak)) op1f_usage_frame() asm("op1f_usage_frame");
+// Base 75: the longest sound block (op1f_audio's peak) of the one-second windows since the measuring unit last took it,
+// in cycles: this unit raises it before it clears the peak for its next window; that unit reads and clears it.
+extern "C" u32 op1f_measure_block_most asm("op1f_measure_block_most");
+u32 op1f_measure_block_most;
 
 typedef void (*LogFn)(int level, const char* file, int line, const char* format, ...);
 typedef void (*DrawCharFn)(u16* framebuffer, int character);
@@ -185,6 +193,7 @@ static void end_of_window(u32 now, u32 elapsed) {
     u32 busy = op1f_audio.busy;
     u32 count = op1f_audio.count;
     u32 peak = op1f_audio.peak;
+    if (peak > op1f_measure_block_most) op1f_measure_block_most = peak;   // base 75: kept for the measuring unit's period
     op1f_audio.peak = 0;
     u32 dbusy = busy - state.busy_at_start;
     u32 dcount = count - state.count_at_start;
@@ -239,8 +248,10 @@ extern "C" void op1f_on_frame(u16* fb) {
     u32 elapsed = now - state.window_start;
     if (elapsed >= CORE_CLOCK_DEFAULT) end_of_window(now, elapsed);
     op1f_cards_frame();                                           // Step M1: each card's frame function, in the order of the packs' file names
+    if (&op1f_perfs_frame != 0) op1f_perfs_frame(fb);             // base 75: the PERFS page, under the heap's notice and the lost box
     if (&op1f_heap_frame != 0) op1f_heap_frame(fb);               // after it, so that the heap's notice lies over everything
     if (&op1f_lost_frame != 0) op1f_lost_frame(fb);               // base 70: after the heap's, its box under the heap's notice
+    if (&op1f_usage_frame != 0) op1f_usage_frame();               // base 75: paints nothing
     if (&op1f_hidden_frame != 0) op1f_hidden_frame();             // R36: paints nothing
     if (SHOW_MEASUREMENT_TEXT) {                     // Build E3: off; the numbers stay in the log every 16th second
         draw_text(fb, 236, 2, state.line1);

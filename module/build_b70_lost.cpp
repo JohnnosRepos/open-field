@@ -10,7 +10,8 @@
 // At the base's first frame, as they look through the cards' asks: an ask that loses its place (op1f_lost_add) and an
 // ask taken in, with what it holds (op1f_lost_hold); at a later frame: a stage left aside because its memory was
 // refused, and a stage switched off until the next start (op1f_lost_add). Refusals of op1f_memory_more after the start
-// are not said here: the unit that asked is told, and may ask for less.
+// are not said here: the unit that asked is told, and may ask for less. Base 76: the effects, LFO, engines and drum
+// voices units tell it too, at their lines of a part switched off (module/build_b70_lost.h).
 //
 // The box (op1f_lost_frame, called once a frame by op1f_on_frame of module/build_r2_measure.cpp, after the heap's frame
 // work): a line for each pack that lost its place, its card's name in capitals, `<NAME> IS OFF: <WHY>`, at most
@@ -20,6 +21,7 @@
 //   NO MEMORY LEFT              OP1F_LOST_MEMORY, OP1F_LOST_ITS_MEMORY
 //   ITS FILE IS NOT IN ORDER    OP1F_LOST_FORM
 //   TOO SLOW, UNTIL RESTART     OP1F_LOST_SLOW
+//   TOO SLOW                    OP1F_LOST_SLOW_PICK (base 76: an effect or a wave, back at the next pick)
 // Then, when the stages' budget or their count ran out (OP1F_LOST_BUDGET, OP1F_LOST_TOO_MANY) or the memory did
 // (OP1F_LOST_MEMORY), `MOST HELD BY <A>, <B>`: the one or two packs, of those the box does not name, that hold the most
 // of it, by the declared cycles of their stages or by the bytes of their memory, summed a pack; `SOUND MOST HELD BY` and
@@ -32,6 +34,21 @@
 // again. When it ends, and when it moves or shrinks, the cards unit is asked to draw a held page whole again
 // (op1f_cards_redraw_whole), so that no held picture keeps it. The packs it named are then forgotten: a pack that loses
 // its place later has a box of its own. What the packs hold is kept to the next start.
+//
+// Base 76: nothing is switched off for what a pack declares. The guard of the unit's whole sound
+// (module/build_b76_guard.cpp) switches off the part that grew or took the most when the sound runs out of time
+// (OP1F_LOST_BUDGET, told by the unit of that part), and tells, at any frame, what each pack held of the blocks that ran
+// over (op1f_lost_cycles: set, not added; from then on the sound's MOST HELD BY counts that pack by it, and its declared
+// cycles from op1f_lost_hold no more). The effects and LFO units tell, once for each part that comes back at a pick,
+// that it is back in (op1f_lost_back). A slot counts its parts lost by reason (a byte each, held at 255, never wrapped):
+// each add one more, each back one less, and a reason stands while its count is above 0, so that a part back in one
+// unit leaves a reason another unit's part still holds. A slot keeps the reasons standing in the order first lost; a
+// reason whose count comes to 0 is taken out, and op1f_lost_first answers the earliest still standing (0 for none). A
+// back that leaves the count above 0 changes nothing. When the box shows and names that pack: with no reason left, the
+// pack is taken out of it (the next named pack moves up into the lines shown, AND N MORE counted again); else its line
+// takes the earliest reason still standing, should its own be the one back. What ran out is then only what a pack the
+// box still names lacks yet; the box ends, with its redraw, when it names no pack. A back that leaves the box's packs
+// as they were changes no line. A pack taken out and named again later gets its line again, the time started again.
 //
 // The display thread only: nothing here runs on the audio thread. Nothing is divided or allocated (the module links no
 // runtime). Compiled for the PC as it is, with OP1F_HOST defined, by tools/tests/host/lost_place_test.cpp, which defines
@@ -47,6 +64,7 @@
 
 typedef unsigned int u32;
 typedef unsigned short u16;
+typedef unsigned char u8;
 
 // The heap unit's (module/build_r31_heap.cpp): the first row under its notice while the notice is up, else 0. The cards
 // unit's (module/build_r6d_cards.cpp): a held page drawn whole again at its next frame. Weak, so that the unit links
@@ -78,17 +96,21 @@ static const unsigned RED = OP1F_COLOUR(0xe5, 0x28, 0x17);      // the field pal
 static const unsigned LIGHT = OP1F_COLOUR(0xff, 0xff, 0xff);
 
 // The words of each reason (module/build_b70_lost.h), and what ran out.
-enum { REASONS = OP1F_LOST_ITS_MEMORY + 1, SOUND = 1, MEMORY = 2 };
+enum { REASONS = OP1F_LOST_SLOW_PICK + 1, SOUND = 1, MEMORY = 2, COUNT_MOST = 255 };
 static const char* const WORDS[REASONS] = { "", "SOUND BUDGET FULL", "TOO MANY SOUND PACKS", "NO MEMORY LEFT", "ITS FILE IS NOT IN ORDER",
-                                            "TOO SLOW, UNTIL RESTART", "NO MEMORY LEFT" };
+                                            "TOO SLOW, UNTIL RESTART", "NO MEMORY LEFT", "TOO SLOW" };
 static const u32 TENS[10] = { 1000000000u, 100000000u, 10000000u, 1000000u, 100000u, 10000u, 1000u, 100u, 10u, 1u };
 
 // What the packs hold, to the next start: their names as their cards have them, the stages' declared cycles a block, the
 // memory's bytes.
 static struct {
     const char* name[SLOTS];
-    u32 cycles[SLOTS];
+    u32 cycles[SLOTS];                                 // base 76: by measure once op1f_lost_cycles told it (`measured`)
     u32 bytes[SLOTS];
+    u32 standing[SLOTS];                               // base 76: the reasons a slot's pack lost a part for and still
+                                                       // lacks, four bits each, the earliest in the lowest four; 0 for none
+    u8 count[SLOTS][REASONS];                          // base 76: its parts lost for each reason and not back, held at COUNT_MOST
+    Op1fSlotSet measured;                              // base 76: the slots op1f_lost_cycles told of
 } held;
 
 // The box.
@@ -98,8 +120,8 @@ static struct {
     u32 changed;                     // its lines to be written again at the next frame
     Op1fSlotSet named;               // the packs it names
     u32 count;                       // how many
-    const char* pack[SHOWN_MOST];    // the first SHOWN_MOST of them, and why
-    u32 why[SHOWN_MOST];
+    u8 slot[SLOTS];                  // base 76: every one of them in the order named (each slot once), so that one taken
+    u8 why[SLOTS];                   // out lets the next move up; and why each is named. Their names: held.name
     u32 short_of;                    // SOUND, MEMORY: what ran out
     char line[LINES][CHARS_MOST + 1];
     u32 lines;                       // lines written
@@ -128,21 +150,46 @@ static void end_box() {
     redraw_whole();
 }
 
+// Base 76: a slot's reasons still standing, four bits each in the order first lost (module/build_b70_lost.h's reasons
+// are 1 to 7, so seven of them take 28 bits): whether `why` is among them, `why` put at the end, `why` taken out and those
+// after it moved down.
+static_assert(REASONS - 1 <= 8, "every reason fits in a word, four bits each");
+static u32 standing_has(u32 q, u32 why) {
+    for (; q != 0; q >>= 4)
+        if ((q & 15u) == why) return 1;
+    return 0;
+}
+static u32 standing_put(u32 q, u32 why) {
+    u32 at = 0;
+    while (at < 32u && ((q >> at) & 15u) != 0) at += 4;
+    return at < 32u ? q | why << at : q;
+}
+static u32 standing_out(u32 q, u32 why) {
+    for (u32 at = 0; at < 32u && ((q >> at) & 15u) != 0; at += 4) {
+        if (((q >> at) & 15u) != why) continue;
+        u32 below = q & ((1u << at) - 1u);
+        u32 above = at + 4u < 32u ? q >> (at + 4u) : 0u;
+        return below | above << at;
+    }
+    return q;
+}
+
 // ---------------------------------------------------------------- from the stages unit and the memory unit
 
 extern "C" void op1f_lost_add(unsigned slot, const char* pack, unsigned why) {
     if (slot >= (u32)SLOTS || why == 0 || why >= (u32)REASONS) return;
-    if (pack == 0) pack = "?";
+    if (held.count[slot][why] < (u8)COUNT_MOST) ++held.count[slot][why];           // base 76: one part more, never wrapped
+    if (!standing_has(held.standing[slot], why)) held.standing[slot] = standing_put(held.standing[slot], why);   // base 76
+    if (pack != 0) held.name[slot] = pack;                                          // base 76: the box's lines name it from here
+    else if (held.name[slot] == 0) held.name[slot] = "?";
     if (box.showing && (int)(op1f_ms() - box.until) >= 0) end_box();              // its time is up: a box of its own
     u32 fresh = op1f_slot_test(&box.named, slot) ? 0u : 1u;
     u32 short_now = box.short_of | ran_out(why);
     if (!fresh && short_now == box.short_of) return;                               // named already, and nothing new ran out
     if (fresh) {
         op1f_slot_set(&box.named, slot);
-        if (box.count < (u32)SHOWN_MOST) {
-            box.pack[box.count] = pack;
-            box.why[box.count] = why;
-        }
+        box.slot[box.count] = (u8)slot;                                             // each slot named once: count < SLOTS
+        box.why[box.count] = (u8)why;
         ++box.count;
     }
     box.short_of = short_now;
@@ -156,12 +203,64 @@ static u32 added(u32 a, u32 b) {
     return sum < a ? 0xffffffffu : sum;                                             // held at the top, never wrapped
 }
 
+// Base 75: for the measuring unit (module/build_b75_usage.cpp), on the display thread: the first reason a slot's pack
+// lost its place (0 for none), and the bytes of working memory given to its asks at the start. Base 76: the earliest
+// reason still standing, 0 once every part is back in.
+extern "C" unsigned op1f_lost_first(unsigned slot) OP1F_NAMED("op1f_lost_first");
+extern "C" unsigned op1f_lost_first(unsigned slot) { return slot < (u32)SLOTS ? held.standing[slot] & 15u : 0u; }
+extern "C" unsigned op1f_lost_bytes(unsigned slot) OP1F_NAMED("op1f_lost_bytes");
+extern "C" unsigned op1f_lost_bytes(unsigned slot) { return slot < (u32)SLOTS ? held.bytes[slot] : 0u; }
+
 extern "C" void op1f_lost_hold(unsigned slot, const char* pack, unsigned cycles, unsigned bytes) {
     if (slot >= (u32)SLOTS || pack == 0) return;
     held.name[slot] = pack;
-    held.cycles[slot] = added(held.cycles[slot], cycles);
+    if (!op1f_slot_test(&held.measured, slot)) held.cycles[slot] = added(held.cycles[slot], cycles);   // base 76: the measure rules
     held.bytes[slot] = added(held.bytes[slot], bytes);
     if (box.showing) box.changed = 1;
+}
+
+// Base 76: what a pack's stages hold of the sound budget now, by measure: set, not added.
+extern "C" void op1f_lost_cycles(unsigned slot, const char* pack, unsigned cycles) {
+    if (slot >= (u32)SLOTS || pack == 0) return;
+    held.name[slot] = pack;
+    op1f_slot_set(&held.measured, slot);
+    held.cycles[slot] = cycles;
+    if (box.showing) box.changed = 1;
+}
+
+// Base 76: what still ran out, of what the box had: what a pack it names lacks yet.
+static u32 still_short() {
+    u32 short_now = 0;
+    for (u32 p = 0; p < box.count; ++p)
+        for (u32 q = held.standing[box.slot[p]]; q != 0; q >>= 4) short_now |= ran_out(q & 15u);
+    return box.short_of & short_now;
+}
+
+// Base 76: one of a pack's parts lost for `why` is back in; the reason goes once none is left (its count at 0).
+extern "C" void op1f_lost_back(unsigned slot, unsigned why) {
+    if (slot >= (u32)SLOTS || why == 0 || why >= (u32)REASONS || held.count[slot][why] == 0) return;
+    if (--held.count[slot][why] != 0) return;                                       // another part still lost for it: as it was
+    if (!standing_has(held.standing[slot], why)) return;
+    held.standing[slot] = standing_out(held.standing[slot], why);
+    if (box.showing && (int)(op1f_ms() - box.until) >= 0) end_box();              // its time is up: the frame would end it
+    if (!box.showing || !op1f_slot_test(&box.named, slot)) return;                 // a pack the box does not name: no line changes
+    u32 at = 0;
+    while (at < box.count && (u32)box.slot[at] != slot) ++at;
+    if (at == box.count) return;
+    u32 first = held.standing[slot] & 15u;
+    if (first == 0) {                                                               // nothing lost any more: out of the box, the
+        for (u32 p = at; p + 1u < box.count; ++p) {                                 // next ones moved up
+            box.slot[p] = box.slot[p + 1u];
+            box.why[p] = box.why[p + 1u];
+        }
+        --box.count;
+        op1f_slot_clear(&box.named, slot);
+    } else if ((u32)box.why[at] == why) {
+        box.why[at] = (u8)first;                                                    // still off: for the earliest reason left
+    }
+    box.short_of = still_short();
+    box.changed = 1;
+    if (box.count == 0 && box.short_of == 0) end_box();                            // names no pack, nothing ran out: it ends
 }
 
 // ---------------------------------------------------------------- the lines
@@ -235,7 +334,8 @@ static void write_lines() {
     u32 shown = box.count < (u32)SHOWN_MOST ? box.count : (u32)SHOWN_MOST;
     for (u32 i = 0; i < shown; ++i) {
         Writer w = line_begin();
-        put(&w, box.pack[i], NAME);
+        const char* name = held.name[box.slot[i]];                                  // base 76: told with the pack
+        put(&w, name != 0 ? name : "?", NAME);
         put(&w, " IS OFF: ", ~0u);
         put(&w, WORDS[box.why[i]], ~0u);
         line_end(&w);
