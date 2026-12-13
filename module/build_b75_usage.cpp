@@ -19,11 +19,14 @@
 // per mille of the period's cycles, SCREEN the microseconds per mille of the period's. MEMORY is the pack's loaded
 // size (its slot's end less its first) and the working memory it holds: its asks at the start (base 70's count) and
 // the effect (runs inside packs too), engine and drum voice blocks its parts hold now (each unit's own answer). `off`
-// is base 70's first reason. The totals: the unit's whole load, the audio handler's cycles over the same period
-// (op1f_usage_audio[OP1F_AUDIO_BUSY], module/build_r2_measure.cpp), the packs' sum, the bytes they hold, the spare memory's rest.
+// is base 70's first reason; base 76: its earliest reason still standing, taken again at every frame, so that a pack
+// whose parts are all back in runs again (off 0). The totals: the unit's whole load, the audio handler's cycles over the
+// same period (op1f_usage_audio[OP1F_AUDIO_BUSY], module/build_r2_measure.cpp), the packs' sum, the bytes they hold, the
+// spare memory's rest.
 //
-// Lines: one when a pack is first seen off, with its reason; one a period through a quiet gate of this unit's own
-// with the three costliest packs and the totals, cut at 260 characters. Nothing is said from the sound's thread.
+// Lines: one when a pack is seen off, with its reason; base 76: one when it is on again, after which a later off says
+// its line again; one a period through a quiet gate of this unit's own with the three costliest packs and the totals,
+// cut at 260 characters. Nothing is said from the sound's thread.
 // Nothing is divided by a number that is not a power of two (the module links no runtime): shifts and subtractions.
 // Compiled for the PC as it is, with OP1F_HOST defined, by tools/tests/host/usage_test.cpp, which stands in for the
 // other units' answers and the cycle counter.
@@ -35,6 +38,7 @@
 #include "build_r3_base.h"                              // OP1F_SLOTS_MOST, op1f_cards_2
 #include "build_b70_lost.h"
 #include "build_b75_usage.h"
+#include "build_b76_guard.h"                            // op1f_guard_frame
 #ifdef __GNUC__
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"     // the gate's half for the power popup: this unit says its lines at its period alone
@@ -227,9 +231,9 @@ static void put_u32(Writer* w, u32 v) {
     put(w, digits);
 }
 
-static const char* const WHY[OP1F_LOST_ITS_MEMORY + 1] = { "", "the sound budget was full", "too many sound packs", "no memory left",
-                                                          "its file is not in order", "too slow, until the next start",
-                                                          "its memory was refused" };
+static const char* const WHY[OP1F_LOST_SLOW_PICK + 1] = { "", "the sound budget was full", "too many sound packs", "no memory left",
+                                                         "its file is not in order", "too slow, until the next start",
+                                                         "its memory was refused", "too slow" };   // base 76: SLOW_PICK, back at a pick
 
 // The slots of the SHOWN costliest records that cost anything, in `out`, the costliest first; how many.
 static u32 costliest(u32 count, u32* out) {
@@ -301,7 +305,7 @@ static void say_off(u32 slot) {
     u32 bit = 1u << (slot & 31u);
     if (unit.off_said[slot >> 5] & bit) return;
     unit.off_said[slot >> 5] |= bit;
-    u32 why = records[slot].off <= (u32)OP1F_LOST_ITS_MEMORY ? records[slot].off : 0u;
+    u32 why = records[slot].off <= (u32)OP1F_LOST_SLOW_PICK ? records[slot].off : 0u;
     char line[LINE];
     Writer w = { line, line + LINE - 1 };
     put(&w, "usage: '");
@@ -312,6 +316,29 @@ static void say_off(u32 slot) {
     put_u32(&w, records[slot].off);
     put(&w, ")");
     op1f_log(3, LOG_FILE, 1, "%s", line);
+}
+
+// Base 76: a pack seen off whose parts are all back in: its line, once, and a later off says its own again.
+static void say_on(u32 slot) {
+    u32 bit = 1u << (slot & 31u);
+    if (!(unit.off_said[slot >> 5] & bit)) return;
+    unit.off_said[slot >> 5] &= ~bit;
+    char line[LINE];
+    Writer w = { line, line + LINE - 1 };
+    put(&w, "usage: '");
+    put_name(&w, records[slot].name);
+    put(&w, "' is on again");
+    op1f_log(3, LOG_FILE, 3, "%s", line);
+}
+
+// Base 76: `off` follows base 70's earliest reason still standing (op1f_lost_first): a pack off then back runs again.
+// A reason that gives way to another says no line.
+static void follow_off(u32 slot) {
+    u32 why = op1f_lost_first(slot);
+    if (why == records[slot].off) return;
+    records[slot].off = (unsigned short)why;
+    if (why != 0) say_off(slot);
+    else say_on(slot);
 }
 
 // ---------------------------------------------------------------- the period
@@ -373,7 +400,7 @@ static void period(u32 elapsed) {
         r->parts = (unsigned short)(parts > 0xffffu ? 0xffffu : parts);
         r->working = added(op1f_lost_bytes(i), bytes);
         r->itself = s->end > s->first ? s->end - s->first : 0u;
-        if (r->off == 0) r->off = (unsigned short)op1f_lost_first(i);
+        follow_off(i);                                                              // base 76: its line said here, once
         packs += r->sound_now;
         held = added(held, r->working);
     }
@@ -390,8 +417,6 @@ static void period(u32 elapsed) {
     all.free = op1f_memory_spare_bytes();
     ++all.periods;
     all.count = count;
-    for (u32 i = 0; i < count; ++i)
-        if (records[i].off != 0) say_off(i);
     say_period(count);
 }
 
@@ -414,12 +439,14 @@ extern "C" const Op1fUsage* op1f_usage_of(unsigned slot) { return slot < all.cou
 extern "C" const Op1fUsageAll* op1f_usage_all() { return &all; }
 extern "C" void op1f_usage_new_peaks() { unit.fresh = 1; }
 
-// Once a frame, on the display thread: a pack's reason to be off as soon as base 70 has it; a period's figures when
+// Once a frame, on the display thread: a pack's reason to be off as soon as base 70 has it (base 76: and its end, as
+// soon as base 70 has every part of it back in); a period's figures when
 // its time has come. At the first frame the totals so far are taken as the start, so that the first period holds its
 // own four seconds alone. When the display thread had no frame for 2^32 cycles (10.7 s) or more, by the counter's high
 // word, the period is dropped and a new one begins: its shares would be several times too high. (A high word that does
 // not count reads as gone back, and the low word's difference stands.)
 extern "C" void op1f_usage_frame() {
+    op1f_guard_frame();                                                             // base 76: the guard's lines and the red box's measures
     u32 high;
     u32 now = cycles_now(&high);
     if (!unit.started) {
@@ -427,11 +454,7 @@ extern "C" void op1f_usage_frame() {
         begin(now, high);
         return;
     }
-    for (u32 i = 0; i < all.count; ++i) {
-        if (records[i].off != 0) continue;
-        records[i].off = (unsigned short)op1f_lost_first(i);
-        if (records[i].off != 0) say_off(i);
-    }
+    for (u32 i = 0; i < all.count; ++i) follow_off(i);                             // base 76: on again too
     ++unit.frames;
     u32 elapsed = now - unit.began;
     u32 high_gone = high - unit.began_high - (now < unit.began ? 1u : 0u);

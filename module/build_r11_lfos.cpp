@@ -1,4 +1,19 @@
 // Made for OS 1.7.3 from this source's OS 1.7.0 form; every address the code uses is 1.7.3's; an address in a comment that the code does not use may still be 1.7.0's.
+// Base 76: nothing is switched off for what a pack declares (the owner's rule, 2026-12-13). A layer's wave is switched
+// off for two things only: one call over OP1F_STAGE_CYCLES_OFF, at once, as before; or the guard of the unit's whole
+// sound (module/build_b76_guard.h), when the sound runs out of time while it plays and this wave grew or took the most. Each
+// layer's Budget holds the guard's part of it (Op1fGuardPart, its slot the layer's card's, set at the catalog's first
+// read), and each timed call's cycles are told to it beside the measuring unit's add. A wave the guard marks `tripped`
+// is switched off the unit's own way before its next call (until its row is picked again), marked as the guard's
+// (`off_guard`), and not called: the place's block passes as handed, as for any wave switched off. The rule of
+// OP1F_STAGE_OVER_CALLS calls in one second over twice the declared cost and over it and OP1F_STAGE_CYCLES_SPARE is gone:
+// what a wave declares is said in the lines and counted in the period line's "over", and switches nothing off. Each off
+// line names the pack in the red box (op1f_lost_add: OP1F_LOST_BUDGET for the guard's, OP1F_LOST_SLOW_PICK for one
+// call's, back at the next pick); a pick of the row re-arms the guard's part too (also a wave the guard marked that was
+// not called since), and at the next frame the box is told that this wave is back (op1f_lost_back, once for each wave;
+// the box counts the parts). Wherever the text below says a wave is timed and held to its cost, it is timed for the guard and held to
+// these two rules.
+//
 // Base 65: more values (module/build_r6e_card.h, "Base 65: more values"; the more unit, module/build_b64_more.h). A wave
 // is handed an Op1fWaveBlockMore (216 bytes, OP1F_WAVE_MORE_BYTES), whatever its pack was built for: base 47's block as
 // before, then the more values of the place's effect and of its engine, as the more unit hands them for the block's
@@ -46,8 +61,9 @@
 // op1f_lfos_wave_ride right behind it (the layer's number + 1 when that layer has a wave, else 0), and a ride that
 // begins counts in ride_begins. On the audio thread the effects unit fills a block and calls op1f_lfos_wave_run once a
 // block for a played place whose byte is not 0: the engines unit's part filled (weak names: away, the count is 0),
-// `fresh` said, the wave called on a copy of the block, timed and held to its cost as an effect is (a Budget and
-// account, the effects unit's rule), each written value held to its range, and the engines unit told. A switched-off
+// `fresh` said, the wave called on a copy of the block, timed and held to the one-call limit and (base 76) told to the
+// guard as an effect is (a Budget and account, the effects unit's rules), each written value held to its range, and
+// the engines unit told. A switched-off
 // wave is not called; a pick of its row (any place) re-arms it, R16's way, and so does a start. The frame says the
 // lines: the switch-off, and the period line behind a quiet gate. The mark op1f_wave_1 is here.
 //
@@ -66,6 +82,8 @@
 
 #include "build_b64_more.h"                             // base 65: the more unit's names, and with them module/build_r6e_card.h, first
 #include "build_r6d_base.h"
+#include "build_b70_lost.h"                            // Base 76: a pack's wave switched off, named in the red box
+#include "build_b76_guard.h"                           // Base 76: the guard of the unit's whole sound, a part in each Budget
 #ifdef __GNUC__
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"     // the gate's half for the power popup, which this unit does not use
@@ -169,13 +187,12 @@ enum {
 };
 static_assert(sizeof(Op1fKindHead) == TABLE_BYTES, "an LFO layer's table is the head, 28 bytes at base 35");
 
-// Base 47: a table with a wave, the most a wave declares; the budget's limits, level 6's as the effects unit
-// takes them; the period of the lines.
+// Base 47: a table with a wave, the most a wave declares; the budget's limit, level 6's one-call limit as the effects
+// unit takes it (Base 76: the only one); the period of the lines.
 enum { WAVE_TABLE_BYTES = OP1F_LFO_WAVE_BYTES, WAVE_CYCLES_MOST = OP1F_WAVE_CYCLES_MOST, WAVE_EFFECT_VALUES = 4, WAVE_ENGINE_VALUES = 8,
        PERIOD_FRAMES = 256 };
 static_assert(sizeof(Op1fLfoWave) == WAVE_TABLE_BYTES, "an LFO layer with a wave is 36 bytes at base 47");
-static const u32 CYCLES_OFF = (u32)OP1F_STAGE_CYCLES_OFF, OVER_CALLS = (u32)OP1F_STAGE_OVER_CALLS, SPARE = (u32)OP1F_STAGE_CYCLES_SPARE;
-static const u32 SECOND = 400000000u;                  // the processor's cycles in a second
+static const u32 CYCLES_OFF = (u32)OP1F_STAGE_CYCLES_OFF;
 
 static const char LOG_FILE[] = "../src/main/op1f_lfos.cpp";
 static const char KEY_LIST[] = "lfo_types";
@@ -224,12 +241,14 @@ const unsigned op1f_wave_1 = 1;
 // ---------------------------------------------------------------- the registry
 
 // a wave's budget, the effects unit's Budget: the audio thread writes it, the display thread reads it, the key
-// thread re-arms it only while `off` (R16's rule).
+// thread re-arms it while `off` (R16's rule), or masked (Base 76: a wave the guard marked).
 struct Budget {
-    u32 window_start, window_over, window_most;
     volatile u32 off;                                  // switched off until the layer's row is picked again, or the next start
-    volatile u32 off_cycles, off_overs;
+    volatile u32 off_cycles;                           // the one call's cycles; Base 76: the guard's, the wave's mean cycles a block in the blocks over
+    volatile u32 off_from, off_guard;                  // Base 76: the guard's, its mean before them; 1 when the guard switched it off
     u32 off_said;
+    u32 lost;                                          // Base 76: the red box's reason told at the off line (0 none): the display thread's
+    Op1fGuardPart guard;                               // Base 76: the guard's part: the audio thread adds, a re-arm clears
 };
 
 struct Layer {
@@ -496,6 +515,7 @@ static void enrol(const void* list) {
         if (l->head->bytes >= (u32)WAVE_TABLE_BYTES && w->wave != 0) {             // a wave and its cost
             l->wave = w->wave;
             l->cycles = w->cycles;
+            l->budget.guard.slot = l->slot;                                         // Base 76: the guard's part's pack, before any call
             ++waves;
         }
     }
@@ -588,17 +608,21 @@ extern "C" int op1f_lfo_start_do(void* record) {
 // ---------------------------------------------------------------- the wave, on the audio thread
 
 // R16's way (the effects unit's budget_rearm): another go after a switch-off, the counters first, `off` last. Called
-// only while `off` is set, when the audio thread leaves the budget alone (op1f_lfos_wave_run calls no wave then).
+// masked (Base 76: op1f_lfo_pick_do), and so while `off` is set too, when the audio thread leaves the budget alone
+// (op1f_lfos_wave_run calls no wave then). Base 76: the guard's part re-armed too (`tripped` cleared, its measures begun
+// anew) before `off` is; the red box is told at the next frame (lost_backs: `off_said` cleared here is the mark).
 static __attribute__((noinline)) void budget_rearm(Budget* b) {
-    b->window_start = b->window_over = b->window_most = 0;
-    b->off_cycles = b->off_overs = 0;
+    b->off_cycles = b->off_from = b->off_guard = 0;
     b->off_said = 0;
+    op1f_guard_rearm(&b->guard);                                                    // Base 76
     BARRIER();
     b->off = 0;
 }
 
-// A call timed and counted, as the effects unit's account: off at once over CYCLES_OFF; off after OVER_CALLS calls in
-// one second over twice the cost and over the cost and SPARE.
+// A call timed and counted, as the effects unit's account: counted for the period line ("over": over what the wave
+// declares, which switches nothing off), and off at once over CYCLES_OFF. Base 76: that is the only rule here; the rule
+// of OP1F_STAGE_OVER_CALLS calls in one second over twice the declared cost is gone, and the guard decides the rest
+// (guard_off).
 // Base 75: each pack's cycles on the sound's thread, a running total by its card's slot, the measuring unit's to read
 // (module/build_b75_usage.cpp): one add a call.
 #ifndef OP1F_HOST
@@ -620,32 +644,28 @@ extern "C" u32 op1f_lfos_usage(u32 slot) {
     return parts;
 }
 
-static void account(Layer* l, u32 began, u32 took) {
+static void account(Layer* l, u32 took) {
     Budget* b = &l->budget;
     u32 sum = l->sum + took;
     l->sum = sum < took ? 0xffffffffu : sum;
     ++l->calls;
     if (took > l->most) l->most = took;
     if (took > l->cycles) ++l->over;
-    if (began - b->window_start >= SECOND) {
-        b->window_start = began;
-        b->window_over = 0;
-        b->window_most = 0;
-    }
     if (took > CYCLES_OFF) {
-        b->off_overs = 0;
+        b->off_guard = 0;
         b->off_cycles = took;
-        b->off = 1;
-        return;
+        b->off = 1;                                                                 // last
     }
-    if (took > (l->cycles << 1) && took - l->cycles > SPARE) {
-        if (took > b->window_most) b->window_most = took;
-        if (++b->window_over >= OVER_CALLS) {
-            b->off_overs = b->window_over;
-            b->off_cycles = b->window_most;
-            b->off = 1;
-        }
-    }
+}
+
+// Base 76: a wave the guard marked (`tripped`) switched off the unit's own way, before its next call: the guard's two
+// figures kept for the line, marked as the guard's, `off` last. Nothing is done for a wave switched off already.
+static void guard_off(Budget* b) {
+    if (b->off) return;
+    b->off_cycles = b->guard.tripped;
+    b->off_from = b->guard.from;
+    b->off_guard = 1;
+    b->off = 1;                                                                     // last
 }
 
 static int held(int v, int low, int high) {
@@ -669,7 +689,9 @@ extern "C" int op1f_lfos_wave_run(Op1fWaveBlock* b) {
     u32 r = op1f_lfos_wave_ride[place];
     if (r == 0 || r > layer_count) return 0;
     Layer* l = &layers[r - 1u];
-    if (l->wave == 0 || l->budget.off) return 0;
+    if (l->wave == 0) return 0;
+    if (l->budget.guard.tripped != 0) guard_off(&l->budget);                       // Base 76: marked by the guard: off, not called
+    if (l->budget.off) return 0;
     WaveSeen* seen = &wave_seen[place];
     u32 begins = ride_begins[place];
     b->fresh = !seen->called || seen->begins != begins || seen->tick + 1u != b->blocks ? 1u : 0u;
@@ -699,8 +721,9 @@ extern "C" int op1f_lfos_wave_run(Op1fWaveBlock* b) {
     u32 began = cycles_now();
     l->wave(&now.wave);
     u32 took = cycles_now() - began;
-    account(l, began, took);
+    account(l, took);
     USAGE_ADD(l->slot, took);                                                       // base 75
+    op1f_guard_add(&l->budget.guard, took);                                         // Base 76: the guard's measure of the wave
     u32 effects = b->effect_count > (u32)WAVE_EFFECT_VALUES ? (u32)WAVE_EFFECT_VALUES : b->effect_count;
     for (u32 i = 0; i < effects; ++i) b->effect_values[i] = held(now.wave.effect_values[i], b->effect_low[i], b->effect_high[i]);
     u32 values = b->engine_count > (u32)WAVE_ENGINE_VALUES ? (u32)WAVE_ENGINE_VALUES : b->engine_count;
@@ -748,7 +771,12 @@ extern "C" void op1f_lfo_pick_do(unsigned record, unsigned id) {
         return;
     }
     u32 k = id - (u32)ID_FIRST, bit = 1u << place, mask;
-    if (layers[k].budget.off) budget_rearm(&layers[k].budget);                    // a wave switched off gets another go (R16's rule)
+    Budget* b = &layers[k].budget;
+    if (b->off || b->guard.tripped != 0) {                                          // a wave switched off gets another go (R16's rule); Base 76:
+        MASK_OFF(mask);                                                             // and one the guard marked, not called since: masked, as
+        budget_rearm(b);                                                            // the audio thread may call it meanwhile
+        MASK_ON(mask);
+    }
     if (!may_ride(&layers[k], place)) {                                             // a layer the drum does not take: no ride, nothing handed on
         end_by_pick(place);                                                         // the cursor left the row the place rode
         return;
@@ -936,22 +964,45 @@ static u32 divided(u32 n, u32 d) {
     return q;
 }
 
-// a wave switched off, said once a switch-off, as the effects unit's say_off words it.
+// a wave switched off, said once a switch-off, as the effects unit's say_off words it: line 6, one call over the limit,
+// as before; Base 76: line 7, the guard's (in place of the rule of calls over twice the declared cost; at its widest
+// 197 characters, 233 with the logger's prefix of 36), and after either the red box told which pack lost a part
+// (op1f_lost_add: OP1F_LOST_SLOW_PICK for one call, the wave being back at a pick), kept for lost_backs.
 static void say_off(Layer* l) {
     Budget* b = &l->budget;
     if (!b->off || b->off_said) return;
     b->off_said = 1;
-    if (b->off_overs == 0)
+    u32 guard = b->off_guard;
+    if (!guard)
         op1f_log(1, LOG_FILE, 6, "lfo: the wave of '%s' is switched off until its row is picked again: %u cycles in one call, %u declared", l->name, b->off_cycles, l->cycles);
     else
-        op1f_log(1, LOG_FILE, 7, "lfo: the wave of '%s' is switched off until its row is picked again: %u calls in one second over twice its cost and its allowance, the most %u cycles, %u declared",
-                 l->name, b->off_overs, b->off_cycles, l->cycles);
+        op1f_log(1, LOG_FILE, 7, "lfo: the wave of '%s' is switched off until its row is picked again: the sound ran out of time and it grew or took the most, %u cycles a block in blocks over, %u before",
+                 l->name, b->off_cycles, b->off_from);
+    u32 why = guard ? (u32)OP1F_LOST_BUDGET : (u32)OP1F_LOST_SLOW_PICK;
+    b->lost = why;
+    op1f_lost_add(l->slot, op1f_cards_2.slots[l->slot].card->name, why);           // Base 76: the red box names the pack
+}
+
+// Base 76: a wave whose off line named its pack in the red box and that has had another go since (a pick of its row
+// clears `off_said`) is back; the box is told (op1f_lost_back), once for this wave: the box counts a pack's parts by
+// reason, so a reason another part still holds (another wave, or another unit's part) stands. The re-arm comes on the
+// key thread; the red box is the display thread's, so it is told here, at each frame, before the off lines.
+static void lost_backs() {
+    u32 n = layer_count;
+    for (u32 k = 0; k < n && k < (u32)LAYERS; ++k) {
+        Budget* b = &layers[k].budget;
+        if (b->lost == 0 || b->off_said) continue;
+        u32 why = b->lost;
+        b->lost = 0;
+        op1f_lost_back(layers[k].slot, why);
+    }
 }
 
 // the lines of the waves at a frame: a switch-off, and every PERIOD_FRAMES frames the period's calls, behind the
 // quiet gate as the effects unit's period line.
 static void waves_frame() {
     u32 n = layer_count;
+    lost_backs();                                                                   // Base 76: before this frame's off lines
     for (u32 k = 0; k < n; ++k)
         if (layers[k].wave) say_off(&layers[k]);
     if (--unit.countdown > 0) return;

@@ -111,7 +111,7 @@ Unlike a synth engine's output, nothing is applied after `render`: the drum samp
 
 **`reset(slot, voice, state)`**, if not null, is called on the display thread in the frame after a voice is handed to the engine, before that voice renders again. Until it has returned, the voice is silent.
 
-**Cost and memory** follow level 9: `cycles` is 1 to 40,000 per call for one voice, and up to eight voices sound at once. An engine over its budget (8 renders in one second over twice its declared cost and 20,000 cycles more, or one render over 120,000) is switched off until the next start, and its drum sounds are silent. Take your peak with a computer holding the unit's USB audio open: many owners play that way, and it adds 15,000 to 30,000 cycles to the peak the base logs (measured by hooligan333 on several engines and effects). Measured with the computer's audio closed, your peak comes out that much lower. `voice_bytes` (0 to 1 MiB) is given eight times at the first frame, from level 6's memory; refused, the engine's drum sounds are silent and the log says why.
+**Cost and memory** follow level 9: `cycles` is 1 to 40,000 per call for one voice, and up to eight voices sound at once. An engine is switched off until the next start, and its drum sounds are silent, when one render takes over 120,000 cycles, or, from base 76, when the unit's whole sound runs out of time and this engine grew the most (bases 75 and earlier: also 8 renders in one second over twice its declared cost and 20,000 cycles more); the red box names its pack. Take your peak with a computer holding the unit's USB audio open: many owners play that way, and it adds 15,000 to 30,000 cycles to the peak the base logs (measured by hooligan333 on several engines and effects). Measured with the computer's audio closed, your peak comes out that much lower. `voice_bytes` (0 to 1 MiB) is given eight times at the first frame, from level 6's memory; refused, the engine's drum sounds are silent and the log says why.
 
 **Saved files.** As on base 43, a sound records the engine's name in `op1f_engine` and keeps the drum sampler's kit. Without the pack, or on a stock unit, the sound plays its kit. An engine whose sound differs from its kit may leave a kit that sounds close to it, or a silent one.
 
@@ -125,7 +125,7 @@ Unlike a synth engine's output, nothing is applied after `render`: the drum samp
 | `drum voices: drum <n>'s voices play '<name>'` | The base's voices stand in for the drum sampler's on that drum sound |
 | `drum voices: the drum sampler plays its own voices again` | The drum sampler's voices are back |
 | `drum voices: '<name>' this period: <r> renders, <c> cycles in all, most <m>, <o> over <d>` | Cost figures, about every 17 s while it sounds |
-| `drum voices: '<name>' is switched off until the next start: ...` | Over its budget |
+| `drum voices: '<name>' is switched off until the next start: ...` | One render over 120,000 cycles, or (base 76) the guard chose it when the unit's sound ran out of time |
 | `drum voices: '<name>' has no room for its eight voices: <why>` | Memory refused |
 | `drum: the drum engine of '<pack>' (its ask <n>) is left aside: its table of a drum engine that sounds is not in order (base 63)` | Table invalid (cost, memory, alignment or functions outside the pack) |
 

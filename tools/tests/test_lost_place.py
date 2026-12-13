@@ -18,7 +18,7 @@ HOST = os.path.join(ROOT, "tools", "tests", "host")
 MODULE = os.path.join(ROOT, "module")
 HARNESS = os.path.join(HOST, "lost_place_test.cpp")
 VSWHERE = os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), "Microsoft Visual Studio", "Installer", "vswhere.exe")
-FEWEST_CASES = 8
+FEWEST_CASES = 13                                         # base 76: five more, the measured cycles, the backs and their counts
 
 
 def vcvarsall():
@@ -70,7 +70,7 @@ class LostPlace(unittest.TestCase):
     def test_the_base_takes_it_in(self):
         recipe = load("packs", "base.json")
         self.assertEqual(recipe["sources"].count("module/build_b70_lost.cpp"), 1)
-        for name in ("op1f_lost_add", "op1f_lost_hold", "op1f_lost_frame", "op1f_heap_notice_end"):
+        for name in ("op1f_lost_add", "op1f_lost_hold", "op1f_lost_cycles", "op1f_lost_back", "op1f_lost_frame", "op1f_heap_notice_end"):
             self.assertNotIn(name, recipe["exports"], name)       # names between the base's units, no pack's
         measure = load("module", "build_r2_measure.cpp")
         heap = measure.index("if (&op1f_heap_frame != 0) op1f_heap_frame(fb);")
@@ -86,18 +86,41 @@ class LostPlace(unittest.TestCase):
                 (stages, '"its name is not one the log can show");', "OP1F_LOST_FORM"),
                 (stages, 'is left aside: its table is not in order (%u, %u)", name, card->name, a, b);', "OP1F_LOST_FORM"),
                 (stages, '"its cost is not between 1 and 116000");', "OP1F_LOST_FORM"),
-                (stages, '"the stages would take more than 174000 cycles a block");', "OP1F_LOST_BUDGET"),
                 (stages, '"it would be the seventeenth");', "OP1F_LOST_TOO_MANY"),
                 (stages, '"its memory was refused");', "OP1F_LOST_ITS_MEMORY"),
+                (stages, "s->off_cycles, s->cycles);", "OP1F_LOST_SLOW"),                      # one call over half a block
+                (stages, "s->guard.tripped, s->guard.from);", "OP1F_LOST_BUDGET"),            # base 76: the guard's
                 (memory, '"its name is not one the log can show");', "OP1F_LOST_FORM"),
                 (memory, 'is left aside: its table is not in order (%u, %u)", name, card->name, a, b);', "OP1F_LOST_FORM"),
                 (memory, '"it would be the sixty-fifth");', "OP1F_LOST_MEMORY")):
             after = text[text.index(line) + len(line):].lstrip()
             self.assertTrue(after.startswith("op1f_lost_add(") and why in after.split("\n", 1)[0], line)
         self.assertEqual(stages.count("OP1F_LOST_SLOW"), 1)
-        self.assertIn("op1f_lost_hold(i, card->name, cost, 0);", stages)
+        # Base 76: nothing left aside for what the stages declare together, no declared cycles held; the guard's line
+        # is the only one with the budget's reason, and says what the guard measured.
+        self.assertEqual(stages.count("OP1F_LOST_BUDGET);"), 1)
+        self.assertNotIn("174000", stages)
+        self.assertNotIn("op1f_lost_hold(", stages)
+        self.assertIn("the sound ran out of time and it grew or took the most, %u cycles a block in the blocks over, %u before", stages)
         self.assertIn("if (m->block == 0) op1f_lost_add(i, card->name, OP1F_LOST_MEMORY);", memory)
         self.assertIn("else op1f_lost_hold(i, card->name, 0, m->bytes);", memory)
+
+    def test_the_parts_back_at_a_pick(self):
+        """Base 76: an effect or a wave off for one call is too slow until a pick (OP1F_LOST_SLOW_PICK), and each part
+        that comes back is told once (the box counts them); the engines keep OP1F_LOST_SLOW, until the next start."""
+        for name, back in (("build_r6d_effects.cpp", "static void lost_back(Budget* b) {"), ("build_r11_lfos.cpp", "static void lost_backs() {")):
+            text = load("module", name)
+            self.assertEqual(text.count("u32 why = guard ? (u32)OP1F_LOST_BUDGET : (u32)OP1F_LOST_SLOW_PICK;"), 1, name)
+            self.assertNotIn("OP1F_LOST_SLOW;", text, name)
+            body = text[text.index(back):]
+            body = body[:body.index("\n}\n")]
+            self.assertEqual(body.count("op1f_lost_back("), 1, name)          # once for each part, with no look at the others
+            self.assertNotIn("if (", body[body.index("b->lost = 0;"):], name)
+            self.assertIn("the sound ran out of time and it grew or took the most", text, name)
+        for name in ("build_r6d_engines.cpp", "build_b63_drum_voices.cpp"):
+            text = load("module", name)
+            self.assertIn("OP1F_LOST_BUDGET : (u32)OP1F_LOST_SLOW);", text, name)
+            self.assertIn("the sound ran out of time and it grew or took the most", text, name)
 
 
 if __name__ == "__main__":

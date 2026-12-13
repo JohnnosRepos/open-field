@@ -62,6 +62,7 @@
     "module/build_b61_late.cpp",
     "module/build_b73_under.cpp",
     "module/build_b75_usage.cpp",
+    "module/build_b76_guard.cpp",
     "module/build_b75_perfs.cpp",
     "module/build_r6d_popups.s",
     "module/build_r6b_keeps.cpp",

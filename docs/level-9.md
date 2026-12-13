@@ -120,9 +120,9 @@ if (!v->sounding) {                                   // nothing plucked yet: si
 
 `"cycles"` declares the worst-case CPU cycle count for one voice's `render` call, from 1 to 40,000 (`OP1F_ENGINE_CYCLES_MOST`). Because up to six voices can sound simultaneously, actual per-block CPU load can reach six times this value. Engine cycles are not counted against the level 6 stage budget, because your engine replaces a built-in engine of comparable cost.
 
-The base times every `render` call (including any interrupts serviced during the call) and enforces the budget. **Your engine is disabled until the next reboot** if eight renders within one second exceed both `2 × cycles` and `cycles + 20,000`, or if any single render exceeds 120,000 cycles (`OP1F_ENGINE_OFF`). Once disabled, its patches output silence, T1 displays `switched off`, and the base logs the reason. Periodically, the base logs render count, peak cycles, average cycles, and overrun count.
+The base times every `render` call (including any interrupts serviced during the call), and from base 76 disables nothing for what it declares. **Your engine is disabled until the next reboot** only when the unit's whole sound runs out of time and your engine grew the most (eight audio blocks within 512 over 90 % of the block's time: the part whose measured cost rose the most against the blocks before goes, or the heaviest when none rose; [level 6](level-6.md#a-sound-stage)), or if any single render exceeds 120,000 cycles (`OP1F_ENGINE_OFF`). Bases 75 and earlier also disabled it when eight renders within one second exceeded both `2 × cycles` and `cycles + 20,000`. Once disabled, its patches output silence, T1 displays `switched off`, the base logs the reason, and the red box names its pack. Periodically, the base logs render count, peak cycles, average cycles, and overrun count.
 
-**Declare from peak cycles, not average.** The first version of `pluck` declared 24,000 cycles; on hardware it averaged ~18,000 per render but peaked at 29,415, logging 245 overruns across 32 of 40 reporting periods (it was not disabled because it stayed below `2 × cycles`). The current recipe declares 33,000: the measured peak plus ~11% headroom, rounded up to the nearest thousand. `fold` was adjusted the same way from 16,000 to 25,000 after peaking at 22,235 cycles. Take your peak with a computer holding the unit's USB audio open: many owners play that way, and it adds 15,000 to 30,000 cycles to the peak the base logs (measured by hooligan333 on several engines and effects). Measured with the computer's audio closed, your peak comes out that much lower.
+**Declare from peak cycles, not average.** The first version of `pluck` declared 24,000 cycles; on hardware it averaged ~18,000 per render but peaked at 29,415, logging 245 overruns across 32 of 40 reporting periods (it was not disabled: it stayed below `2 × cycles`, the rule of bases 75 and earlier). The current recipe declares 33,000: the measured peak plus ~11% headroom, rounded up to the nearest thousand. `fold` was adjusted the same way from 16,000 to 25,000 after peaking at 22,235 cycles. Take your peak with a computer holding the unit's USB audio open: many owners play that way, and it adds 15,000 to 30,000 cycles to the peak the base logs (measured by hooligan333 on several engines and effects). Measured with the computer's audio closed, your peak comes out that much lower.
 
 ## Working memory
 
@@ -242,7 +242,7 @@ Synth slots are formatted as `synth 1`–`synth 8`. The log tag is `op1f_engines
 | `engine: synth <n> rides nothing now: ...` | Engine detached: another engine was selected, a patch without it was loaded, or the firmware initialized a different engine |
 | `engine: synth <n> names '<name>', which is not on this unit: it is silent` | Saved patch references an uninstalled engine pack |
 | `engine: '<name>' this period: ...` | Periodic timing summary (rate-limited): render count, peak cycles, average cycles, and overrun count |
-| `engine: '<name>' is switched off until the next start: ...` | Cycle limit exceeded (single spike or overrun count in one second) |
+| `engine: '<name>' is switched off until the next start: ...` | One render over 120,000 cycles, or (base 76) the guard chose it when the unit's sound ran out of time (bases 75 and earlier: overruns in one second) |
 | `engine: the unit holds <n> user sound(s) of the <m> it takes, synth and drum together` | Current user preset count at boot when at least one engine is registered |
 | `engine: '<name>' writes its <n> sound(s): the unit holds ...` | Sufficient preset slots available; installing bundled presets |
 | `engine: '<name>' writes no sounds: the unit holds ...` | Warning: installing bundled presets would leave fewer than 20 spare slots; rechecked at next boot |
@@ -269,7 +269,7 @@ Synth slots are formatted as `synth 1`–`synth 8`. The log tag is `op1f_engines
 | Parameters | 1 to 8, range span at most 65,535; 1–4 on knobs, 5–8 with shift |
 | Render block | 128 frames at 88,200 Hz, mono or stereo |
 | Declared cost | 1 to 40,000 cycles per voice render |
-| Disable threshold | 8 renders in 1 second exceeding both `2 × cycles` and `cycles + 20,000`, or 1 render exceeding 120,000 cycles |
+| Disable threshold | Base 76: the unit's sound out of time (8 blocks within 512 over 90 %) and this engine grew the most, or 1 render exceeding 120,000 cycles; bases 75 and earlier: also 8 renders in 1 second exceeding both `2 × cycles` and `cycles + 20,000` |
 | Stack | 1 KiB per `render` call, including callees |
 | Working memory | Up to 1 MiB per voice (six voices total), allocated from the level 6 pool within its limits ([level 6](level-6.md#limits-in-one-place)) |
 | Bundled presets | Up to 32 per engine, 2,048 bytes each, installed only if room remains for all of them plus 20 spare user slots |
