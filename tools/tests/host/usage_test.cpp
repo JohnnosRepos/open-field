@@ -49,7 +49,8 @@ extern "C" u32 op1f_drums_usage(u32 slot, u32* bytes) { *bytes += drum_bytes[slo
 
 #include "../../../module/build_b75_usage.cpp"
 
-volatile UsageAudio op1f_audio;                         // the audio handler's cycles, the measuring unit's
+volatile unsigned op1f_usage_audio[3];                  // op1f_audio: the audio handler's cycles, blocks and longest block
+u32 op1f_measure_block_most;
 
 static int failures, cases;
 #define CHECK(c) do { if (!(c)) { ++failures; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
@@ -62,7 +63,10 @@ static void fresh_start() {
     memset(&unit, 0, sizeof unit);
     memset(records, 0, sizeof records);
     memset(&all, 0, sizeof all);
-    memset((void*)op1f_usage_cycles, 0, sizeof op1f_usage_cycles);
+    memset(op1f_usage_sound, 0, sizeof op1f_usage_sound);
+    memset(op1f_usage_screen_most, 0, sizeof op1f_usage_screen_most);
+    op1f_measure_block_most = 0;
+    op1f_usage_audio[1] = op1f_usage_audio[2] = 0;
     memset((void*)op1f_usage_calls, 0, sizeof op1f_usage_calls);
     memset(op1f_usage_screen, 0, sizeof op1f_usage_screen);
     memset(&op1f_cards_2, 0, sizeof op1f_cards_2);
@@ -77,7 +81,7 @@ static void fresh_start() {
     memset(drum_parts, 0, sizeof drum_parts);
     memset(drum_bytes, 0, sizeof drum_bytes);
     spare = 0;
-    op1f_audio.busy = 0;
+    op1f_usage_audio[0] = 0;
     memset(verdicts, 0, sizeof verdicts);
     mock_cycles_high = 7;
     line_count = 0;
@@ -121,13 +125,13 @@ int main() {
     {
         CASE("a period's shares from the totals' growth, across a wrap of the counter and of a total");
         fresh_start();
-        op1f_usage_cycles[0] = 0xffffff00u;             // a total near its wrap at the start
+        op1f_usage_sound[0].cycles = 0xffffff00u;             // a total near its wrap at the start
         unit.sound_at[0] = 0xffffff00u;
         next_period(1000000u);                          // not yet a period
         CHECK(all.periods == 0);
-        op1f_usage_cycles[0] += 160000000u;             // 100 per mille of 1.6 G, wrapped
+        op1f_usage_sound[0].cycles += 160000000u;             // 100 per mille of 1.6 G, wrapped
         op1f_usage_calls[1] += 16000000u;               // 10 per mille, a sequencer's calls
-        op1f_usage_cycles[1] += 16000000u;              // and 10 more on the sound's thread
+        op1f_usage_sound[1].cycles += 16000000u;              // and 10 more on the sound's thread
         op1f_usage_screen[1] += 80000u;                 // 80 ms of 4 s: 20 per mille
         next_period(1599000000u);
         CHECK(all.periods == 1);
@@ -145,39 +149,65 @@ int main() {
         fresh_start();
         CHECK(true);
         memset(&unit, 0, sizeof unit);
-        op1f_usage_cycles[0] = 800000000u;              // counted before the first frame
+        op1f_usage_sound[0].cycles = 800000000u;              // counted before the first frame
         op1f_usage_frame();
-        op1f_usage_cycles[0] += 16000000u;
+        op1f_usage_sound[0].cycles += 16000000u;
         next_period(1600000000u);
         CHECK(op1f_usage_of(0)->sound_now == 10);
     }
     {
-        CASE("peaks hold the highest; new peaks start from the next period");
+        CASE("peaks: the heaviest block, its parts summed within it; the tripping call above 1000; frames; new peaks");
         fresh_start();
-        u32 shares[4] = { 50, 300, 100, 20 };
-        for (u32 p = 0; p < 4; ++p) {
-            op1f_usage_cycles[0] += shares[p] * 1600000u;
-            op1f_audio.busy += (shares[p] + 100u) * 1600000u;      // the unit's load: the audio's growth over the same period
-            next_period(1600000000u);
-        }
-        CHECK(op1f_usage_of(0)->sound_now == 20);
-        CHECK(op1f_usage_of(0)->sound_peak == 300);
-        CHECK(op1f_usage_all()->sound_peak == 400);
+        op1f_usage_audio[1] = 10;
+        op1f_usage_add(0, 100000u);                     // block 10: two parts, 290,000 together: 500 of a block
+        op1f_usage_add(0, 190000u);
+        op1f_usage_audio[1] = 11;
+        op1f_usage_add(0, 200000u);                     // block 11: 200,000, not added to block 10's
+        op1f_usage_add(1, 601130u);                     // the call that trips the watchdog: one block of 601,130
+        op1f_usage_sub(1, 1130u);                       // a run inside it, another pack's, taken off within the block
+        op1f_usage_add(2, 1130u);
+        op1f_measure_block_most = 638548u;              // the unit's heaviest block: 1.1 blocks
+        op1f_usage_screen_most[2] = 20000u;             // 20 ms in one frame
+        op1f_usage_screen_most[3] = 60000u;             // 60 ms in one frame
+        for (u32 f = 0; f < 99u; ++f) { mock_cycles += 16000000u; op1f_usage_frame(); }   // 100 frames of 40 ms
+        next_period(16000000u);
+        CHECK(op1f_usage_of(0)->sound_peak == 500);
+        CHECK(op1f_usage_of(0)->sound_now == 1);        // the same adds in the average: 490,000 of 1.6 G, at least 1
+        CHECK(op1f_usage_of(1)->sound_peak == 1034);   // 600,000 of 580,498: above 1000
+        CHECK(op1f_usage_of(1)->sound_now == 1);        // and the period's average, at least 1
+        CHECK(op1f_usage_of(2)->sound_peak == 2);
+        CHECK(op1f_usage_of(2)->screen_peak == 0);     // the first period's frames, the start's, give no screen peak
+        CHECK(op1f_usage_of(3)->screen_peak == 0);
+        CHECK(op1f_usage_all()->sound_peak == 1100);
+        op1f_usage_screen_most[2] = 20000u;             // the same frames in the second period: peaks
+        op1f_usage_screen_most[3] = 60000u;
+        for (u32 f = 0; f < 99u; ++f) { mock_cycles += 16000000u; op1f_usage_frame(); }
+        next_period(16000000u);
+        CHECK(op1f_usage_of(2)->screen_peak == 500);
+        CHECK(op1f_usage_of(3)->screen_peak == 1500);
+        CHECK(op1f_usage_sound[0].most == 0 && op1f_usage_sound[0].sum == 0);   // read and cleared
+        op1f_usage_audio[1] = 12;
+        op1f_usage_add(0, 58050u);                      // 100 of a block: lower, the peak holds
+        next_period(1600000000u);
+        CHECK(op1f_usage_of(0)->sound_peak == 500);
+        CHECK(op1f_usage_of(1)->sound_peak == 1034);
         op1f_usage_new_peaks();
-        op1f_usage_cycles[0] += 10u * 1600000u;
-        op1f_audio.busy += 110u * 1600000u;
+        op1f_usage_audio[1] = 13;
+        op1f_usage_add(0, 58050u);
+        op1f_usage_audio[2] = 290249u;                      // the unit's: 500
         next_period(1600000000u);
-        CHECK(op1f_usage_of(0)->sound_peak == 10);
-        CHECK(op1f_usage_all()->sound_peak == 110);
-        op1f_usage_cycles[0] += 40u * 1600000u;
-        next_period(1600000000u);
-        CHECK(op1f_usage_of(0)->sound_peak == 40);
+        CHECK(op1f_usage_of(0)->sound_peak == 100);
+        CHECK(op1f_usage_of(1)->sound_peak == 0);
+        CHECK(op1f_usage_of(3)->screen_peak == 0);
+        CHECK(op1f_usage_all()->sound_peak == 500);
+        CHECK(per_mille_over(580498u * 70u, 580498u) == 65535u);
+        CHECK(per_mille_over(580498u * 2u + 58050u, 580498u) == 2100u);
     }
     {
         CASE("the history ring: the newest last, the oldest dropped");
         fresh_start();
         for (u32 p = 1; p <= (u32)OP1F_USAGE_HISTORY + 3u; ++p) {
-            op1f_usage_cycles[2] += p * 1600000u;
+            op1f_usage_sound[2].cycles += p * 1600000u;
             op1f_usage_screen[2] += p * 4000u;          // p per mille of the screen
             next_period(1600000000u);
         }
@@ -227,12 +257,12 @@ int main() {
     {
         CASE("the period line: the three costliest first, the totals, under 260 characters");
         fresh_start();
-        op1f_usage_cycles[0] += 140u * 1600000u;        // fx train 140
-        op1f_usage_cycles[1] += 10u * 1600000u;         // maestro 10 + screen 30
+        op1f_usage_sound[0].cycles += 140u * 1600000u;        // fx train 140
+        op1f_usage_sound[1].cycles += 10u * 1600000u;         // maestro 10 + screen 30
         op1f_usage_screen[1] += 30u * 4000u;
-        op1f_usage_cycles[2] += 60u * 1600000u;         // lfo 60
+        op1f_usage_sound[2].cycles += 60u * 1600000u;         // lfo 60
         lost_bytes[0] = 2400000u;
-        op1f_audio.busy += 412u * 1600000u;
+        op1f_usage_audio[0] += 412u * 1600000u;
         next_period(1600000000u);
         int found = -1;
         for (int k = 0; k < line_count; ++k)
@@ -241,8 +271,8 @@ int main() {
         if (found >= 0) {
             const char* l = lines[found];
             printf("line: %s\n", l);
-            CHECK(strncmp(l, "usage: unit 412/412 packs 210 held 2400000 free 0 off 0 of 4; 'fx train' sound 140/140 screen 0/0 memory 2401000; 'lfo' sound 60/60", 128) == 0);
-            CHECK(strstr(l, "; 'maestro' sound 10/10 screen 30/30 memory 2000") != 0);
+            CHECK(strncmp(l, "usage: unit 412/0 packs 210 held 2400000 free 0 off 0 of 4; 'fx train' sound 140/0 screen 0/0 memory 2401000; 'lfo' sound 60/0", 122) == 0);
+            CHECK(strstr(l, "; 'maestro' sound 10/0 screen 30/0 memory 2000") != 0);
             CHECK(strstr(l, "'zz lost a'") == 0);
             CHECK(strlen(l) < 260u);
         }
@@ -252,15 +282,15 @@ int main() {
     {
         CASE("an uneven period: the shares are of the cycles that went by, not of four seconds");
         fresh_start();
-        op1f_usage_cycles[0] += 100000000u;             // 100 M of 2 G: 50 per mille (80 had it been of 1.25 G)
+        op1f_usage_sound[0].cycles += 100000000u;             // 100 M of 2 G: 50 per mille (80 had it been of 1.25 G)
         op1f_usage_screen[0] += 250000u;                // 0.25 s of 5 s: 50 per mille
-        op1f_audio.busy += 400000000u;                  // 200 per mille
+        op1f_usage_audio[0] += 400000000u;                  // 200 per mille
         next_period(2000000000u);
         CHECK(op1f_usage_of(0)->sound_now == 50);
         CHECK(op1f_usage_of(0)->screen_now == 50);
         CHECK(op1f_usage_all()->sound_now == 200);
-        op1f_usage_cycles[0] += 100000000u;
-        op1f_audio.busy += 100000000u;
+        op1f_usage_sound[0].cycles += 100000000u;
+        op1f_usage_audio[0] += 100000000u;
         next_period(1700000000u);                       // a later frame: 1.7 G
         CHECK(op1f_usage_of(0)->sound_now == 59);
         CHECK(op1f_usage_all()->sound_now == 59);
@@ -268,11 +298,11 @@ int main() {
     {
         CASE("a total that went down (a pack's subtraction before the add around it) gives 0 and keeps its start");
         fresh_start();
-        op1f_usage_cycles[1] += 16000000u;              // maestro: 10 per mille
+        op1f_usage_sound[1].cycles += 16000000u;              // maestro: 10 per mille
         next_period(1600000000u);
         CHECK(op1f_usage_of(1)->sound_now == 10);
         op1f_usage_calls[1] -= 3200000u;                // a note heard inside its tick, taken off; the tick's add comes later
-        op1f_usage_cycles[0] += 3200000u;               // to the pack whose code ran
+        op1f_usage_sound[0].cycles += 3200000u;               // to the pack whose code ran
         next_period(1600000000u);
         CHECK(op1f_usage_of(1)->sound_now == 0);
         CHECK(op1f_usage_of(0)->sound_now == 2);
@@ -284,19 +314,19 @@ int main() {
     {
         CASE("no frame for 2^32 cycles or more: the period is dropped, the next begins anew");
         fresh_start();
-        op1f_usage_cycles[0] += 500000000u;
+        op1f_usage_sound[0].cycles += 500000000u;
         mock_cycles += 1700000000u;                     // 2^32 + 1.7 G cycles went by: the low word wraps, the high word
         mock_cycles_high += 2;                          // counts two
         line_count = 0;
         op1f_usage_frame();
         CHECK(all.periods == 0);
-        op1f_usage_cycles[0] += 16000000u;
+        op1f_usage_sound[0].cycles += 16000000u;
         next_period(1600000000u);
         CHECK(all.periods == 1);
         CHECK(op1f_usage_of(0)->sound_now == 10);
         mock_cycles_high = 0;                           // a high word that does not count: the low word's difference stands
         op1f_usage_frame();
-        op1f_usage_cycles[0] += 32000000u;
+        op1f_usage_sound[0].cycles += 32000000u;
         next_period(1600000000u);
         CHECK(all.periods == 2);
         CHECK(op1f_usage_of(0)->sound_now == 20);
@@ -330,15 +360,15 @@ int main() {
         fresh_start();
         int said = 0;
         for (u32 p = 0; p < 12; ++p) {
-            op1f_usage_cycles[0] += (100u + (p & 1u) * 90u) * 1600000u;   // 100, 190, 100, ...: the order stays
-            op1f_usage_cycles[2] += (20u + (p & 1u) * 30u) * 1600000u;
+            op1f_usage_sound[0].cycles += (100u + (p & 1u) * 90u) * 1600000u;   // 100, 190, 100, ...: the order stays
+            op1f_usage_sound[2].cycles += (20u + (p & 1u) * 30u) * 1600000u;
             next_period(1600000000u);
             if (p >= (u32)QUIET_FIRST)
                 for (int k = 0; k < line_count; ++k)
                     if (strncmp(lines[k], "usage: unit", 11) == 0) ++said;
         }
         CHECK(said == 0);
-        op1f_usage_cycles[1] += 500u * 1600000u;        // another pack among the three: a line
+        op1f_usage_sound[1].cycles += 500u * 1600000u;        // another pack among the three: a line
         next_period(1600000000u);
         CHECK(line_count == 1 && strncmp(lines[0], "usage: unit", 11) == 0);
     }

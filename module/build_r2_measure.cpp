@@ -63,6 +63,10 @@ extern "C" void __attribute__((weak)) op1f_hidden_frame() asm("op1f_hidden_frame
 // Base 75, the measuring unit (module/build_b75_usage.cpp): once a frame after the lost-place box, what each pack costs.
 // Weak, so that a base without that unit links as before.
 extern "C" void __attribute__((weak)) op1f_usage_frame() asm("op1f_usage_frame");
+// Base 75: the longest sound block (op1f_audio's peak) of the one-second windows since the measuring unit last took it,
+// in cycles: this unit raises it before it clears the peak for its next window; that unit reads and clears it.
+extern "C" u32 op1f_measure_block_most asm("op1f_measure_block_most");
+u32 op1f_measure_block_most;
 
 typedef void (*LogFn)(int level, const char* file, int line, const char* format, ...);
 typedef void (*DrawCharFn)(u16* framebuffer, int character);
@@ -189,6 +193,7 @@ static void end_of_window(u32 now, u32 elapsed) {
     u32 busy = op1f_audio.busy;
     u32 count = op1f_audio.count;
     u32 peak = op1f_audio.peak;
+    if (peak > op1f_measure_block_most) op1f_measure_block_most = peak;   // base 75: kept for the measuring unit's period
     op1f_audio.peak = 0;
     u32 dbusy = busy - state.busy_at_start;
     u32 dcount = count - state.count_at_start;

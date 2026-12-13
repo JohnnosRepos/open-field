@@ -602,10 +602,12 @@ static __attribute__((noinline)) void budget_rearm(Budget* b) {
 // Base 75: each pack's cycles on the sound's thread, a running total by its card's slot, the measuring unit's to read
 // (module/build_b75_usage.cpp): one add a call.
 #ifndef OP1F_HOST
-extern "C" volatile u32 op1f_usage_cycles[] OP1F_NAMED("op1f_usage_cycles");
-#define USAGE_ADD(slot, took) ((void)(op1f_usage_cycles[slot] += (took)))
+#include "build_b75_usage_add.h"                    // the slot's total and its heaviest block
+#define USAGE_ADD(slot, took) op1f_usage_add(slot, took)
+#define USAGE_SUB(slot, took) op1f_usage_sub(slot, took)
 #else
 #define USAGE_ADD(slot, took) ((void)0)
+#define USAGE_SUB(slot, took) ((void)0)
 #endif
 
 // Base 75: how many of a slot's layers have a wave, for the measuring unit (module/build_b75_usage.cpp). The display

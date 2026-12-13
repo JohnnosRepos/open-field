@@ -1317,7 +1317,13 @@ extern "C" volatile UsageAudio op1f_audio OP1F_NAMED("op1f_audio");
 #define AUDIO_BUSY() (op1f_audio.busy)
 #define USAGE_CALLS_ADD(slot, took) ((void)(op1f_usage_calls[slot] += (took)))
 #define USAGE_CALLS_SUB(slot, took) ((void)(op1f_usage_calls[slot] -= (took)))
-#define USAGE_SCREEN_ADD(slot, took) ((void)(op1f_usage_screen[slot] += (took)))
+// And each slot's heaviest frame since the measuring unit last read it, in microseconds (the display thread's alone).
+extern "C" u32 op1f_usage_screen_most[] OP1F_NAMED("op1f_usage_screen_most");
+static inline void usage_screen_add(u32 slot, u32 us) {
+    op1f_usage_screen[slot] += us;
+    if (us > op1f_usage_screen_most[slot]) op1f_usage_screen_most[slot] = us;
+}
+#define USAGE_SCREEN_ADD(slot, took) usage_screen_add(slot, took)
 #else
 #define AUDIO_BUSY() 0u
 #define USAGE_CALLS_ADD(slot, took) ((void)0)

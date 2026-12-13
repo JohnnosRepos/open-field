@@ -77,6 +77,12 @@ class Usage(unittest.TestCase):
         usage = measure.index("if (&op1f_usage_frame != 0) op1f_usage_frame();")
         self.assertLess(lost, usage)
 
+    def test_parts_whatever_their_state(self):
+        stages = load("module", "build_r5_stages.cpp")
+        body = stages[stages.index("extern \"C\" u32 op1f_stages_usage(u32 slot) {"):]
+        body = body[:body.index("\n}\n")]
+        self.assertNotIn("RUNNING", body)                   # a stage switched off by the watchdog is still its pack's part
+
     def test_one_add_where_each_unit_counts(self):
         for source, add in (("build_r5_stages.cpp", "USAGE_ADD(s->slot, took);"), ("build_r6d_effects.cpp", "USAGE_ADD(e->slot, took);"),
                             ("build_r6d_engines.cpp", "USAGE_ADD(e->slot, took);"), ("build_b63_drum_voices.cpp", "USAGE_ADD(e->card, took);"),

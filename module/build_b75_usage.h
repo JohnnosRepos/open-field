@@ -7,12 +7,18 @@
 // gets on the sound's thread (its SOUND), its frame, late and under functions (its SCREEN), its own loaded size and the
 // working memory it holds (its MEMORY). The page only reads; it never writes a record.
 //
-// Shares are per mille: 1000 is the whole of the processor's time (SOUND) or of the display thread's time between two
-// frames (SCREEN) over the last period. A peak is the highest share of any period since the start, or since the page
-// asked for new peaks (op1f_usage_new_peaks). A pack whose ask lost its place (base 70's reasons, OP1F_LOST_* in
-// module/build_b70_lost.h) carries that reason in `off`; the first reason holds.
+// Shares are per mille. NOW is the average over the last period (four seconds): 1000 is the whole of the processor's
+// time (SOUND) or of the display thread's (SCREEN). PEAK is the heaviest single sound block or frame since the start,
+// or since the page asked for new peaks (op1f_usage_new_peaks): SOUND's, the most cycles the pack's parts on the
+// sound's thread took together within one block, per mille of a block's time (580,498 cycles: 64 frames at 44.1 kHz);
+// SCREEN's, the most microseconds its frame, late and under functions took in one frame, per mille of a frame's time
+// (the period's average frame). A peak passes 1000 when a block or a frame took longer than its time, up to 65535.
+// The first period's frames, where packs read their files once at the start, give no SCREEN peak. The calls through
+// the base on other threads (a sequencer's ticks, keys) count in SOUND's NOW, not in its PEAK. A pack whose ask lost
+// its place (base 70's reasons, OP1F_LOST_* in module/build_b70_lost.h) carries that reason in `off`; the first reason
+// holds.
 //
-// The history keeps the last OP1F_USAGE_HISTORY periods' shares of each pack, the newest last, for the page's
+// The history keeps the last OP1F_USAGE_HISTORY periods' averages (NOW) of each pack, the newest last, for the page's
 // "last minute" strips.
 
 #ifndef OP1F_BUILD_B75_USAGE_H
@@ -21,8 +27,8 @@
 enum { OP1F_USAGE_HISTORY = 16 };
 
 struct Op1fUsage {
-    unsigned sound_now, sound_peak;          // per mille of the processor
-    unsigned screen_now, screen_peak;        // per mille of the display thread between two frames
+    unsigned sound_now, sound_peak;          // per mille: the period's average of the processor, the heaviest block's
+    unsigned screen_now, screen_peak;        // per mille: the period's average of the display thread, the heaviest frame's
     unsigned itself;                         // bytes: the pack's loaded code and zeroed data
     unsigned working;                        // bytes of working memory it holds now (asks at the start, effect and
                                              // engine blocks it owns)
@@ -34,7 +40,8 @@ struct Op1fUsage {
 };
 
 struct Op1fUsageAll {
-    unsigned sound_now, sound_peak;          // per mille: the whole sound load of the unit, its own work and the packs'
+    unsigned sound_now, sound_peak;          // per mille: the whole sound load of the unit, its own work and the packs':
+                                             // the period's average, and its heaviest block of all as the packs' peaks
     unsigned packs_now;                      // per mille: the packs' share of sound_now, the sum of their records
     unsigned held;                           // bytes of working memory all packs hold now
     unsigned free;                           // bytes the base can still give packs

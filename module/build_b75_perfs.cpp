@@ -516,12 +516,19 @@ static void paint_pack(u16* fb, u32 n) {
     text(fb, 70, 110, "NOW", GREY); text(fb, 170, 110, "PEAK", GREY);
     { char* a = put_u(t, u->parts); put_s(a, u->parts == 1u ? " PART ON THE SOUND'S THREAD" : " PARTS ON THE SOUND'S THREAD"); }
     text(fb, 8, 180, t, GREY);
-    // the last periods: sound and screen, a bar a period, the newest right, drawn to the pack's peak
-    u32 fs = u->sound_peak > (u32)FULL_LEAST ? u->sound_peak : (u32)FULL_LEAST, fc = u->screen_peak > (u32)FULL_LEAST ? u->screen_peak : (u32)FULL_LEAST;
+    // the last periods: sound and screen, a bar a period, the newest right, drawn to the highest of these periods (their
+    // averages: a peak is a single block or frame, far above any average, and would leave the bars flat), which the
+    // figure at the right says
+    u32 hs = 0, hc = 0;
+    for (u32 i = 0; i < (u32)OP1F_USAGE_HISTORY; ++i) {
+        if (u->sound_history[i] > hs) hs = u->sound_history[i];
+        if (u->screen_history[i] > hc) hc = u->screen_history[i];
+    }
+    u32 fs = hs > (u32)FULL_LEAST ? hs : (u32)FULL_LEAST, fc = hc > (u32)FULL_LEAST ? hc : (u32)FULL_LEAST;
     text(fb, 216, 38, "LAST MINUTE", GREY);
-    percent_text(t, u->sound_peak); text_right(fb, 472, 38, t, BLUE_L);
+    percent_text(t, hs); text_right(fb, 472, 38, t, BLUE_L);
     text(fb, 216, 96, "LAST MINUTE", GREY);
-    percent_text(t, u->screen_peak); text_right(fb, 472, 96, t, OCHRE_L);
+    percent_text(t, hc); text_right(fb, 472, 96, t, OCHRE_L);
     for (u32 i = 0; i < (u32)OP1F_USAGE_HISTORY; ++i) {
         u32 h = share(u->sound_history[i], fs, 40u), c = share(u->screen_history[i], fc, 20u);
         if (u->sound_history[i] && !h) h = 1;
