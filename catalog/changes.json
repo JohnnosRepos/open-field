@@ -1,6 +1,21 @@
 {
   "changes": [
     {
+      "version": 76,
+      "release": "0.50",
+      "date": "2026-12-13",
+      "items": [
+        "Settings has a new entry, PERFS, under PACKS (shift + COM, then T1).",
+        "It lists your packs costliest first, with what each one really takes of the sound, the screen and the memory, measured while the OP-1 runs.",
+        "On that page the ochre knob sorts, the grey knob shows now or peak, a blue click opens one pack and a red click starts the peaks over.",
+        "T1, or any screen key such as synth or tape, leaves it.",
+        "Every pack now starts: none is left out at startup because of what packs say they might cost.",
+        "A pack's sound part is switched off only when the sound really runs out of time while you play: the part that just got heavier, or else the heaviest.",
+        "The red box names it, with the same figures PERFS shows.",
+        "For pack makers: the cycles your card declares no longer decide whether your part runs. The base measures what it takes."
+      ]
+    },
+    {
       "version": 74,
       "release": "0.49",
       "date": "2026-12-12",
