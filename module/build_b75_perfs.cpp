@@ -157,12 +157,16 @@ static void count_key(Counts* k, u32 what, u32 key, int turn) {
         else if (key == (u32)(CLICK0 + KNOB_RED)) k->red_click = k->red_click + 1u;
     }
 }
-// The unit's screen keys: tempo 1, synth 2, drum 3, tape 4, mixer 5, the sequencer 21 and COM 44, pressed with or
-// without shift. Such a press closes the page and goes on to the unit, which shows that screen, as it would from the
-// settings the page opened from.
-static int screen_key(u32 what, u32 key) {
-    if (what != (u32)OP1F_DOWN && what != (u32)OP1F_DOWN_SHIFT) return 0;
-    return (key >= 1u && key <= 5u) || key == 21u || key == 44u;
+// Where a key goes while the page is up. The unit's screen keys, tempo 1, synth 2, drum 3, tape 4, mixer 5, the
+// sequencer 21 and COM 44, pressed with or without shift, close the page and go on to the unit, which shows that
+// screen, as it would from the settings the page opened from (KEY_CLOSES). Shift 38 goes on to the unit and the page
+// stays (KEY_PASSES): the unit keeps its own word of shift held from that key, so that shift + tape opens the tape
+// list and not the tape. Everything else is the page's (KEY_TAKEN).
+enum { KEY_TAKEN = 0, KEY_CLOSES = 1, KEY_PASSES = 2, KEY_SHIFT = 38 };
+static int key_route(u32 what, u32 key) {
+    if (what != (u32)OP1F_DOWN && what != (u32)OP1F_DOWN_SHIFT) return KEY_TAKEN;
+    if ((key >= 1u && key <= 5u) || key == 21u || key == 44u) return KEY_CLOSES;
+    return key == (u32)KEY_SHIFT ? KEY_PASSES : KEY_TAKEN;
 }
 // Whole steps of a knob's count since the last call, 4096 a step (four clicks, as the unit's own lists), rounded toward
 // zero either way: the rest waits for the next turn, so one click each way comes back to where it was.
@@ -320,10 +324,9 @@ static u32 records() {
 // ---------------------------------------------------------------- the keys (the key thread: counts only)
 
 static int keys(const Op1fInput* e) {
-    if (screen_key(e->what, e->key)) {                 // the page closes and the key goes on to the unit (0: not taken)
-        op1f_top_close_of(s.document);
-        return 0;
-    }
+    int route = key_route(e->what, e->key);
+    if (route == KEY_CLOSES) op1f_top_close_of(s.document);   // the page closes and the key goes on to the unit
+    if (route != KEY_TAKEN) return 0;                         // 0: not taken, the unit has it
     count_key(&s.k, e->what, e->key, e->turn);
     return 1;
 }

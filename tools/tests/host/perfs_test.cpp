@@ -60,13 +60,15 @@ int main() {
     // The screen keys: a press of tempo, synth, drum, tape, mixer, the sequencer or COM, shifted or not, closes the page.
     const unsigned screen[7] = { 1, 2, 3, 4, 5, 21, 44 };
     for (int i = 0; i < 7; ++i) {
-        equal("a screen key closes", screen_key(OP1F_DOWN, screen[i]), 1);
-        equal("a screen key with shift closes", screen_key(OP1F_DOWN_SHIFT, screen[i]), 1);
-        equal("a screen key's release does not", screen_key(OP1F_UP, screen[i]), 0);
+        equal("a screen key closes", key_route(OP1F_DOWN, screen[i]), KEY_CLOSES);
+        equal("a screen key with shift closes", key_route(OP1F_DOWN_SHIFT, screen[i]), KEY_CLOSES);
+        equal("a screen key's release is the page's (its down went on, so its up goes there too)", key_route(OP1F_UP, screen[i]), KEY_TAKEN);
     }
+    equal("shift goes on and the page stays", key_route(OP1F_DOWN, 38), KEY_PASSES);
     const unsigned kept[10] = { 0, 6, 7, 18, 20, 22, 43, 45, 54, 57 };   // help, T1, T2, record, a slot, a piano key, ...
-    for (int i = 0; i < 10; ++i) equal("not a screen key", screen_key(OP1F_DOWN, kept[i]), 0);
-    equal("a turn is not a screen key", screen_key(OP1F_TURN, 2), 0);
+    for (int i = 0; i < 10; ++i) equal("the page's key", key_route(OP1F_DOWN, kept[i]), KEY_TAKEN);
+    equal("T1 with shift is the page's", key_route(OP1F_DOWN_SHIFT, 6), KEY_TAKEN);
+    equal("a turn is the page's", key_route(OP1F_TURN, 2), KEY_TAKEN);
 
     // The order: off first in slot order, then largest first; equal keys in slot order.
     Op1fUsage u[12] = { make("a", 30, 40, 5, 9, 1000, 0), make("b", 210, 250, 20, 30, 412 * 1024, 0), make("c", 0, 0, 0, 0, 10, OP1F_LOST_BUDGET),
