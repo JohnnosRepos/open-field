@@ -57,6 +57,17 @@ int main() {
     equal("share of nothing", share(5, 0, 220), 0);
     equal("share of large", share(850000u, 64334672u, 220), 2);
 
+    // The screen keys: a press of tempo, synth, drum, tape, mixer, the sequencer or COM, shifted or not, closes the page.
+    const unsigned screen[7] = { 1, 2, 3, 4, 5, 21, 44 };
+    for (int i = 0; i < 7; ++i) {
+        equal("a screen key closes", screen_key(OP1F_DOWN, screen[i]), 1);
+        equal("a screen key with shift closes", screen_key(OP1F_DOWN_SHIFT, screen[i]), 1);
+        equal("a screen key's release does not", screen_key(OP1F_UP, screen[i]), 0);
+    }
+    const unsigned kept[10] = { 0, 6, 7, 18, 20, 22, 43, 45, 54, 57 };   // help, T1, T2, record, a slot, a piano key, ...
+    for (int i = 0; i < 10; ++i) equal("not a screen key", screen_key(OP1F_DOWN, kept[i]), 0);
+    equal("a turn is not a screen key", screen_key(OP1F_TURN, 2), 0);
+
     // The order: off first in slot order, then largest first; equal keys in slot order.
     Op1fUsage u[12] = { make("a", 30, 40, 5, 9, 1000, 0), make("b", 210, 250, 20, 30, 412 * 1024, 0), make("c", 0, 0, 0, 0, 10, OP1F_LOST_BUDGET),
                         make("d", 140, 270, 30, 80, 2411724, 0), make("e", 30, 60, 1, 1, 5, 0), make("f", 0, 0, 0, 0, 10, OP1F_LOST_MEMORY),

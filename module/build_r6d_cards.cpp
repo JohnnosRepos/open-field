@@ -438,7 +438,8 @@
 //   is taken off, the document and the word of before go back and the firmware is asked again. While it is up a
 //   pack's page waits under it (page_frame returns at its first line: what a pack asked for is kept). From the moment
 //   it is asked for until it is taken off, every key down and every turn goes to its key function and to nothing
-//   else (top_input, the first line of the three input functions after their counts); an up goes where its down
+//   else (top_input, the first line of the three input functions after their counts; base 75: but a down or a turn
+//   the key function answers 0 for, which goes on as if no top page stood: the PERFS page's screen keys); an up goes where its down
 //   went, and the up of a down the top page took is taken too. The door (the door's unit of base 18) is its first user.
 //   The door's frame work. op1f_door_frame(ms), once a frame, before the top page is placed and before the early
 //   return for "no card asks for anything".
@@ -2153,16 +2154,14 @@ static OP1F_APART int top_input(u32 what, u32 key, int turn, const u32* record) 
     if (what == OP1F_UP) {
         if (key >= (u32)HELD_KEYS || input.held[key] != (u8)TOP_HELD) return 0;    // the up goes where its down went
         input.held[key] = (u8)0;
-    } else {
-        if (!top.wanted && !top.shown) return 0;
-        if ((what == OP1F_DOWN || what == OP1F_DOWN_SHIFT) && key < (u32)HELD_KEYS) input.held[key] = (u8)TOP_HELD;
-    }
+    } else if (!top.wanted && !top.shown) return 0;
     int (*keys)(const Op1fInput*) = top.keys;
     if (keys != 0) {
         Op1fInput e;
         event_of(&e, what, key, turn, record);
-        keys(&e);
-    }
+        if (keys(&e) == 0 && what != OP1F_UP) return 0;                            // base 75: a down or a turn its key function
+    }                                                                               // answers 0 for goes on (PERFS's screen keys)
+    if ((what == OP1F_DOWN || what == OP1F_DOWN_SHIFT) && key < (u32)HELD_KEYS) input.held[key] = (u8)TOP_HELD;
     return 1;
 }
 

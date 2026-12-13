@@ -13,6 +13,8 @@
 // The knobs: blue turn a row (one pack's page: the next pack), blue click opens (the fold: unfolds); ochre turn the
 // sort (SOUND, SCREEN, MEMORY), ochre click back from one pack's page; grey turn the figures NOW or PEAK; red click
 // new peaks (op1f_usage_new_peaks). T1: one pack's page back to the main page, the main page back to the settings.
+// A screen key (tempo, synth, drum, tape, mixer, the sequencer, COM, with or without shift) closes the page and opens
+// that screen.
 // While a pack is off, the page opens on PEAK and sorted by SOUND, the off rows a red band.
 //
 // The key thread only counts; the display thread does the rest. No division but by powers of two, no runtime.
@@ -154,6 +156,13 @@ static void count_key(Counts* k, u32 what, u32 key, int turn) {
         else if (key == (u32)(CLICK0 + KNOB_OCHRE)) k->ochre_click = k->ochre_click + 1u;
         else if (key == (u32)(CLICK0 + KNOB_RED)) k->red_click = k->red_click + 1u;
     }
+}
+// The unit's screen keys: tempo 1, synth 2, drum 3, tape 4, mixer 5, the sequencer 21 and COM 44, pressed with or
+// without shift. Such a press closes the page and goes on to the unit, which shows that screen, as it would from the
+// settings the page opened from.
+static int screen_key(u32 what, u32 key) {
+    if (what != (u32)OP1F_DOWN && what != (u32)OP1F_DOWN_SHIFT) return 0;
+    return (key >= 1u && key <= 5u) || key == 21u || key == 44u;
 }
 // Whole steps of a knob's count since the last call, 4096 a step (four clicks, as the unit's own lists), rounded toward
 // zero either way: the rest waits for the next turn, so one click each way comes back to where it was.
@@ -311,6 +320,10 @@ static u32 records() {
 // ---------------------------------------------------------------- the keys (the key thread: counts only)
 
 static int keys(const Op1fInput* e) {
+    if (screen_key(e->what, e->key)) {                 // the page closes and the key goes on to the unit (0: not taken)
+        op1f_top_close_of(s.document);
+        return 0;
+    }
     count_key(&s.k, e->what, e->key, e->turn);
     return 1;
 }
