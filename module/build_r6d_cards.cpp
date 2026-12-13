@@ -4401,7 +4401,7 @@ extern "C" void op1f_cards_frame() {
     if (shows.named && shows.up) paint_name(now.canvas, shows.placed - 1u, shows.ask, shows.how, 1u);         // base 57: and while the hosted page anywhere is
     away_paint(now.screen);                                                   // R6b: the base's page for an engine away
     for (u32 i = 0; i < state.seen; ++i) {                  // base 73: this frame's call of each card begins at 0: its under functions' time first
-        if (op1f_slot_test(&state.framed, i)) frame_took[i] = frame_audio[i] = 0;
+        if (op1f_slot_test(&state.framed, i)) { frame_took[i] = 0; frame_audio[i] = 0; }
     }
     // Base 73: the under functions, in the order they joined, of the cards called below, then the unit's popups the
     // loop held back on a screen other than 77 for them (the stock hold), over their paint and under the frame functions.
