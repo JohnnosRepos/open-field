@@ -20,5 +20,8 @@
   ],
   "picture": {
     "path": "packs/markers/picture.png"
+  },
+  "manual": {
+    "path": "packs/markers/README.md"
   }
 }

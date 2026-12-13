@@ -15,5 +15,8 @@
   "folders": [],
   "picture": {
     "path": "packs/theme_89mph/picture.png"
+  },
+  "manual": {
+    "path": "packs/theme_89mph/README.md"
   }
 }

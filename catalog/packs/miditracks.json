@@ -21,5 +21,8 @@
   ],
   "picture": {
     "path": "packs/miditracks/picture.png"
+  },
+  "manual": {
+    "path": "packs/miditracks/README.md"
   }
 }
