@@ -5,7 +5,7 @@
   "categories": [
     "effects"
   ],
-  "description": "Glitch and freeze that follow your playing: repeats of each note's start and a drone under it. After the Chase Bliss Onward; not affiliated.",
+  "description": "Glitch repeats the start of each note and Freeze holds a drone under it. Inspired by the Chase Bliss Onward. Independent pack.",
   "repository": "https://github.com/ha1dcre/field-packs",
   "commit": "9c2748b533e6e98f26d86258849dc582d26843ac",
   "path": "ward/ward.pack",
