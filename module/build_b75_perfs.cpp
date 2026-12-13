@@ -514,7 +514,7 @@ static void paint_pack(u16* fb, u32 n) {
     fill(fb, 0, 30, WIDE, 1, GREY_D);
     text(fb, 70, 62, "NOW", GREY); text(fb, 170, 62, "PEAK", GREY);
     text(fb, 70, 110, "NOW", GREY); text(fb, 170, 110, "PEAK", GREY);
-    { char* a = put_u(t, u->parts); put_s(a, u->parts == 1u ? " PART ON THE SOUND'S THREAD" : " PARTS ON THE SOUND'S THREAD"); }
+    { char* a = put_u(t, u->parts); put_s(a, u->parts == 1u ? " SOUND PART" : " SOUND PARTS"); }
     text(fb, 8, 180, t, GREY);
     // the last periods: sound and screen, a bar a period, the newest right, drawn to the highest of these periods (their
     // averages: a peak is a single block or frame, far above any average, and would leave the bars flat), which the
