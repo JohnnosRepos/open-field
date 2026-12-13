@@ -54,6 +54,9 @@ typedef unsigned short u16;
 enum { SLOTS = OP1F_SLOTS_MOST, NAME = 16, HISTORY = OP1F_USAGE_HISTORY, SHOWN = 3, LINE = 260, CYCLES_PER_US = 400,
        WHOLE_MOST = 0x3fffff };
 static const u32 PERIOD_CYCLES = 1600000000u;          // four seconds of the processor's 400,000,000 cycles a second
+static const u32 START_PERIODS = 6u;                   // the start's first 24 seconds give no screen peak: packs read their
+                                                       // files and draw their first screens well past the first period (on a
+                                                       // unit of 48 packs, frames of 941 and 308 ms about 9 and 12 s in)
 static const char LOG_FILE[] = "../src/main/op1f_usage.cpp";
 
 // ---- the other units' answers (each on the display thread) ----
@@ -389,7 +392,7 @@ static void period(u32 elapsed) {
         if (block > 0x7fffffffu) block = 0;                                         // a sum below 0: a taking-off whose add is still to come
         u32 frame_us = op1f_usage_screen_most[i];
         op1f_usage_screen_most[i] = 0;
-        u32 frame_peak = all.periods != 0 ? per_mille_over(as_cycles(frame_us), frame_cycles) : 0u;   // the start's frames,
+        u32 frame_peak = all.periods >= START_PERIODS ? per_mille_over(as_cycles(frame_us), frame_cycles) : 0u;   // the start's frames,
         taken(r, per_mille(cycles, elapsed), per_mille(as_cycles(us), elapsed), per_mille_over(block, BLOCK_CYCLES),   // where packs
               frame_peak, fresh);                                                   // read their files once, are no frame peak
         u32 bytes = 0;

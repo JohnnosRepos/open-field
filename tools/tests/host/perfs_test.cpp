@@ -94,6 +94,11 @@ int main() {
     equal("fold screen", f.screen, 1 + 2 + 3 + 4 + 5);
     equal("fold bytes", f.bytes, 1 + 2 + 3 + 4 + 5);
     put_s(put_u(t, f.count), " more"); same("fold words", t, "5 more");
+    Fold fp = fold_of(rec, order, m, rows_shown(m, 0), 1);
+    equal("fold count, peaks", fp.count, 5);
+    equal("fold sound peak: the highest, not a sum", fp.sound, 5);     // k to g: 5, 4, 3, 2, 1 (a sum would be 15)
+    equal("fold screen peak: the highest, not a sum", fp.screen, 5);
+    equal("fold bytes, peaks: still added up", fp.bytes, f.bytes);
 
     // The row the page opens on: the first that runs, under the packs that are off (as mock 2c); all off: the first.
     m = sort_rows(rec, 12, SORT_SOUND, 1, order);

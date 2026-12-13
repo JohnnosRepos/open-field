@@ -181,11 +181,19 @@ int main() {
         CHECK(op1f_usage_of(2)->screen_peak == 0);     // the first period's frames, the start's, give no screen peak
         CHECK(op1f_usage_of(3)->screen_peak == 0);
         CHECK(op1f_usage_all()->sound_peak == 1100);
+        for (u32 p = 1; p < 6u; ++p) {                  // nor the next five: the start's first 24 seconds
+            op1f_usage_screen_most[2] = 20000u;
+            op1f_usage_screen_most[3] = 60000u;
+            for (u32 f = 0; f < 99u; ++f) { mock_cycles += 16000000u; op1f_usage_frame(); }
+            next_period(16000000u);
+            CHECK(op1f_usage_of(2)->screen_peak == 0);
+            CHECK(op1f_usage_of(3)->screen_peak == 0);
+        }
         op1f_usage_screen_most[2] = 20000u;             // the same frames in the second period: peaks
         op1f_usage_screen_most[3] = 60000u;
         for (u32 f = 0; f < 99u; ++f) { mock_cycles += 16000000u; op1f_usage_frame(); }
         next_period(16000000u);
-        CHECK(op1f_usage_of(2)->screen_peak == 500);
+        CHECK(op1f_usage_of(2)->screen_peak == 500);     // the seventh period's frames: peaks
         CHECK(op1f_usage_of(3)->screen_peak == 1500);
         CHECK(op1f_usage_sound[0].most == 0 && op1f_usage_sound[0].sum == 0);   // read and cleared
         op1f_usage_audio[1] = 12;

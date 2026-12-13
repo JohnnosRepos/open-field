@@ -118,8 +118,13 @@ static Fold fold_of(const Op1fUsage* const* rec, const u8* order, u32 n, u32 fro
     for (u32 i = from; i < n; ++i) {
         const Op1fUsage* u = rec[order[i]];
         ++f.count;
-        f.sound += peak ? u->sound_peak : u->sound_now;
-        f.screen += peak ? u->screen_peak : u->screen_now;
+        if (peak) {                                                                 // peaks of different moments do not add up:
+            if (u->sound_peak > f.sound) f.sound = u->sound_peak;                   // the highest of them
+            if (u->screen_peak > f.screen) f.screen = u->screen_peak;
+        } else {
+            f.sound += u->sound_now;                                                // averages over the same period do
+            f.screen += u->screen_now;
+        }
         f.bytes += u->itself + u->working;
     }
     return f;
@@ -468,7 +473,7 @@ static void paint_main(u16* fb, u32 n, const Op1fUsageAll* all) {
     for (u32 r = 0; r < (u32)ROWS && s.first + r < l.lines; ++r) {
         u32 line = s.first + r, chosen = line == s.chosen;
         int y = ROW_TOP + (int)r * ROW_STEP;
-        if (line >= l.shown) { text(fb, 118, y + 2, "ALL TOGETHER", chosen ? WHITE : GREY_D); continue; }
+        if (line >= l.shown) { text(fb, 118, y + 2, s.peak ? "THEIR HIGHEST" : "ALL TOGETHER", chosen ? WHITE : GREY_D); continue; }
         const Op1fUsage* u = rec[order[line]];
         if (u->off) {
             char* a = s.peak ? put_s(t, "IS ") : t;
