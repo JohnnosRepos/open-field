@@ -10,7 +10,7 @@
   "repository": "https://github.com/hasis/field-packs-releases",
   "path": "packs/themes.pack",
   "follow": "main",
-  "version": 32,
+  "version": 34,
   "firmware": "1.7.3",
   "needs": [],
   "folders": [],
