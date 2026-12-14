@@ -87,8 +87,8 @@ class Perfs(unittest.TestCase):
         picture = load("pictures", "base", "perfs.svg.make")
         table = source[source.index("PLACE[PLACES] = {"):]
         table = table[:table.index("};")]
-        names = re.findall(r'"(p[fp]_\w+)"', table)
-        self.assertEqual(len(names), 45)
+        names = re.findall(r'"(p[fpw]_\w+)"', table)
+        self.assertEqual(len(names), 47)                          # base 77: pw_p and pw_w, WHAT HAPPENED's part and why
         for name in names:
             self.assertEqual(picture.count('id="%s"' % name), 1, name)
         self.assertNotRegex(picture, r' d="[^"]*[AaQqTt]', "only the path commands a stock picture uses")

@@ -3446,4 +3446,21 @@ typedef void (*Op1fUnderFn)(const Op1fFrame* frame);
 // A pack's function joins the list (rule 1). From the pack's frame function (the display thread).
 extern "C" int op1f_under_join(const Op1fCard* card, Op1fUnderFn fn) OP1F_NAMED("op1f_under_join");
 
+// Base 77: the room the unit's sound has free (module/build_b75_usage.cpp). Up to here every word is the earlier bases'
+// (base 73's under functions last); this part only adds behind it. No new level or kind of ask.
+//
+// op1f_sound_free(), from the display thread (a pack's frame function, or its key or page functions): per mille of a
+// sound block (580,498 cycles: 64 frames at 44.1 kHz) that the unit has free under the guard's line (900 per mille),
+// the same figure the settings' PERFS page shows as FREE. The base measures it once every four seconds: the heaviest
+// moment it saw, replayed with what runs now (each part that runs at the larger of its share in that moment and its
+// second heaviest block of the last four seconds). A pack that adds sound work while the unit plays (an effect, a
+// voice, a wave) asks it before it adds, and refuses only what the unit cannot take: the guard of the unit's whole
+// sound switches off, by measure, a part whose cost grows past what the block holds. Before the first measure it
+// answers the whole line (900).
+//
+// A pack that uses it takes these names as optional (weak) ones on its own declarations, so it still runs on an older
+// base, where op1f_sound_free is 0 and the pack keeps its own rule. The mark's address is not 0 on base 77 on.
+extern "C" const unsigned op1f_sound_free_1 OP1F_NAMED("op1f_sound_free_1");
+extern "C" unsigned op1f_sound_free() OP1F_NAMED("op1f_sound_free");
+
 #endif

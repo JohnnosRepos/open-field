@@ -31,13 +31,39 @@
 //   OP1F_LOST_SLOW_PICK   base 76: an effect or an LFO wave switched off until it is picked again: one call over the
 //                         one-call limit
 
+//
+// Base 77: op1f_lost_add is the unit's call op1f_lost_told with the kind of the unit that tells, taken from that unit's
+// own source name (__BASE_FILE__), so that the units take this header in unchanged: 1 the stages unit, 2 the effects
+// unit, 3 the engines unit, 4 the drum voices unit, 5 the LFO unit (module/build_b75_usage_add.h's kinds), 6 the memory
+// unit, 0 another. The lost-place unit hands each one on to the measuring unit's events (module/build_b75_usage.cpp),
+// which PERFS's WHAT HAPPENED shows.
+
 #ifndef OP1F_BUILD_B70_LOST_H
 #define OP1F_BUILD_B70_LOST_H
 
 enum { OP1F_LOST_BUDGET = 1, OP1F_LOST_TOO_MANY = 2, OP1F_LOST_MEMORY = 3, OP1F_LOST_FORM = 4, OP1F_LOST_SLOW = 5,
        OP1F_LOST_ITS_MEMORY = 6, OP1F_LOST_SLOW_PICK = 7 };                // base 76: SLOW_PICK, the last
+enum { OP1F_LOST_KIND_MEMORY = 6 };                                         // base 77: the memory unit's kind
 
-extern "C" void op1f_lost_add(unsigned slot, const char* pack, unsigned why) OP1F_NAMED("op1f_lost_add");
+#ifdef __BASE_FILE__
+#define OP1F_LOST_FILE __BASE_FILE__
+#else
+#define OP1F_LOST_FILE ""                               // a compiler without it (the PC's tests): kind 0
+#endif
+constexpr bool op1f_lost_starts(const char* s, const char* w) { return *w == 0 || (*s == *w && op1f_lost_starts(s + 1, w + 1)); }
+constexpr bool op1f_lost_has(const char* s, const char* w) { return op1f_lost_starts(s, w) || (*s != 0 && op1f_lost_has(s + 1, w)); }
+constexpr unsigned op1f_lost_kind(const char* f) {     // the same names as op1f_usage_kind, and the memory unit's
+    return op1f_lost_has(f, "build_r5_stages") ? 1u : op1f_lost_has(f, "build_r6d_effects") ? 2u : op1f_lost_has(f, "build_r6d_engines") ? 3u
+         : op1f_lost_has(f, "build_b63_drum_voices") ? 4u : op1f_lost_has(f, "build_r11_lfos") ? 5u
+         : op1f_lost_has(f, "build_r5_memory") ? (unsigned)OP1F_LOST_KIND_MEMORY : 0u;
+}
+
+// `host`: the card slot of the pack whose rack ran the part (an effect run inside another pack's train), 0xff none.
+extern "C" void op1f_lost_told(unsigned slot, const char* pack, unsigned why, unsigned kind, unsigned host) OP1F_NAMED("op1f_lost_told");   // base 77
+static inline void op1f_lost_add(unsigned slot, const char* pack, unsigned why, unsigned host = 0xffu) {
+    enum : unsigned { HERE = op1f_lost_kind(OP1F_LOST_FILE) };
+    op1f_lost_told(slot, pack, why, HERE, host);
+}
 extern "C" void op1f_lost_hold(unsigned slot, const char* pack, unsigned cycles, unsigned bytes) OP1F_NAMED("op1f_lost_hold");
 extern "C" void op1f_lost_cycles(unsigned slot, const char* pack, unsigned cycles) OP1F_NAMED("op1f_lost_cycles");   // base 76
 extern "C" void op1f_lost_back(unsigned slot, unsigned why) OP1F_NAMED("op1f_lost_back");                              // base 76

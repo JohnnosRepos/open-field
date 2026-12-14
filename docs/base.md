@@ -106,6 +106,7 @@ Starting with base 33, new capabilities are added without incrementing the level
 | 74 | [A sound copied onto the unit's disk keeps its values](level-7.md#when-your-pack-or-the-base-is-away): a synth sound or drum kit copied onto the unit over the disk mode or MTP keeps, as the unit takes it in, the base's members (`op1f_engine`, `op1f_effect`, `op1f_lfo`, `op1f_more`) and every value a pack keeps with it, a pack that is away included; before, the unit's check of the file left them out. Requires nothing of a pack | none |
 | 75 | [What each pack costs, on a page](#base-75-what-each-pack-costs-on-a-page): an eighth entry PERFS in the settings' left list (shift + COM, T1) and a page of the base's that lists every pack costliest first, with the sound and screen time and the memory the base measures it taking while the unit runs, never what a pack declares; a pack that is off leads the list in red with its reason. Requires nothing of a pack | none |
 | 76 | [Nothing switched off for what a pack declares](#base-76-nothing-switched-off-for-what-a-pack-declares): every pack starts, whatever the packs declare; a stage, effect, engine, drum engine or LFO wave is switched off only when the unit's whole sound runs out of time while it plays (eight blocks within 512 over 90 % of a block), and then the part that grew the most, named in the red box. The rules of twice the declared cost and of 174,000 declared cycles for all stages go. Requires nothing of a pack | none |
+| 77 | [The sound's block split, and what is free](#base-77-the-sounds-block-split-and-what-is-free): the base splits the sound's block into the unit's own parts (its engine, its effect, the master effect, the tape, each extra sound, the rest) and each pack's part by name and place, now and at the heaviest moment; `op1f_sound_free()` tells a pack how much of a block is free under the guard's line at that moment replayed with what runs now, the figure PERFS shows as FREE | `op1f_sound_free_1` |
 
 A pack with a card does not need to list `base` in its recipe's `works_with`—the level mark handles that dependency. The four packs in [open-field-packs](https://github.com/LaP0573/open-field-packs) (`8 tracks`, `fx train`, `lfo`, and `sidechain`) only list each other in `works_with` for symbols they exchange directly (`8 tracks` with `sidechain`, and `fx train` with `lfo`).
 
@@ -428,6 +429,26 @@ static int under;                    // 1 once the join answered 1: never on an 
 if (!under && &op1f_under_1 != 0 && &op1f_under_join != 0) under = op1f_under_join(&my_card, my_look);
 if (!under) my_look(now);            // an older base, or a full list: paint here, over the unit's notices
 ```
+
+### Base 77: the sound's block split, and what is free
+
+From base 77 the base splits each sound block into the parts the owner reads on PERFS: the unit's own (the live sound's engine, its effect and LFO (`SOUND FX`, where `FX AND LFO`), the master effect (`MASTER FX`), the tape, each extra sound of base 59, and THE REST, the block less every other part) and each pack's part, named by its pack and by where it runs (`ENGINE`, `EFFECT`, `STAGE`, `LFO`, `MASTER`, `EXTRA n`). A pack's part is taken off the unit's part it runs inside (a pack's engine off the engine, fx train's train off the effect, a pack's master effect off the master effect), so that the parts add up to the block. Each part has its average over the last four seconds (NOW) and its share of the heaviest moment (PEAK).
+
+- **The heaviest moment** is the guard's own measure: in each window of 512 blocks (about three quarters of a second) the eighth heaviest block, and of those windows the heaviest since the start or since PERFS asked for new peaks. A single block that is heavy by itself (a sound built in one block) makes no moment; eight such blocks in a window are what the guard switches a part off for.
+- **`unsigned op1f_sound_free()`**: per mille of a block the unit has free under the guard's line (900) at its heaviest moment replayed with what runs now: over the parts that run now (the unit's own always; an extra sound or a pack's engine, which may rest between notes, while it ran in the last four seconds; a pack's effects, stages or waves at one place, together, while they ran in them and still run, so that an effect passed over, such as a wagon walked past, counts no more once it stopped, unless another effect of the same pack still runs on that sound), each counts the larger of its share in the moment and its second heaviest block in the last four seconds, so that a part added after the moment counts once it ran two blocks, a part gone drops out, and one stray heavy block (a sound built when you switch sounds) holds no room back; at least 0, and 900 before the first four seconds. Example: a moment of engine 500, effect 20 and the rest 80 is 600; a pack effect coupled since raises the effect's second heaviest block to 100, so the replay is 680 and 220 is free. A pack that adds sound work (a wagon of fx train) asks it before it adds, so that it refuses only what the unit cannot take. From the display thread; the figure changes once a period (four seconds). Declare it weak with its mark, `op1f_sound_free_1`, so that a pack still runs on an older base:
+
+```c
+extern "C" unsigned op1f_sound_free() __attribute__((weak));
+extern "C" const unsigned op1f_sound_free_1 __attribute__((weak));
+unsigned room = (&op1f_sound_free_1 != 0) ? op1f_sound_free() : 900;   // an older base: no figure
+```
+
+- **What happened.** Each ask left out and each part switched off since the start, at the start too, is kept for PERFS's WHAT HAPPENED, the newest four (a part that comes back takes none away): its pack, the kind of part (stage, effect, engine, drum engine, LFO wave, memory ask), where it ran (`SYNTH 2`, `DRUM`, `MASTER`, when known), the second it happened, and by the red box's reason:
+  - `SOUND BUDGET FULL`: the mean whole block of the blocks that ran over, the part's level before them and in them, and their split, per mille, the largest first: the unit's own parts (`SYNTH` or `DRUM`, `SOUND FX`, `MASTER FX`, `TAPE`, `THE REST`) and the packs that held the most, the part's own pack among them.
+  - `TOO SLOW` and `TOO SLOW, UNTIL RESTART`: the whole of the block of that one call, the part's level before, and the call.
+  - `NO MEMORY LEFT`: the bytes the ask asked for, the bytes free then, and the packs that held the most, in KB; a stage left aside for its memory, the same figures.
+  - `TOO MANY SOUND PACKS`, `ITS FILE IS NOT IN ORDER`: the pack and the reason.
+- **The log.** Once a period when the parts change, through the quiet gate: `usage: stack synth N: <now>/<peak>; <part> [<where>] <now>/<peak>; ...`, per mille, the largest peak first.
 
 ### Base 76: nothing switched off for what a pack declares
 

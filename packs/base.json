@@ -226,7 +226,9 @@
     "op1f_late_1",
     "op1f_late_join",
     "op1f_under_1",
-    "op1f_under_join"
+    "op1f_under_join",
+    "op1f_sound_free",
+    "op1f_sound_free_1"
   ],
   "pictures": [
     {

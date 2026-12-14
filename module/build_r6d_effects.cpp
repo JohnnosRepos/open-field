@@ -2146,7 +2146,7 @@ static const char UNTIL_RUN[] = "it is picked there again";
 // Line 10, one call over the limit, as before; Base 76: line 11, the guard's (in place of the rule of calls over twice
 // the declared cost), and after either the red box told which pack lost a part (op1f_lost_add: OP1F_LOST_SLOW_PICK for
 // one call, the part being back at a pick), kept for lost_backs.
-static void say_off(const Effect* e, const char* where, const char* until, Budget* b) {
+static void say_off(const Effect* e, const char* where, const char* until, Budget* b, u32 host) {
     if (!b->off || b->off_said) return;
     b->off_said = 1;
     u32 guard = b->off_guard;
@@ -2158,7 +2158,7 @@ static void say_off(const Effect* e, const char* where, const char* until, Budge
     u32 why = guard ? (u32)OP1F_LOST_BUDGET : (u32)OP1F_LOST_SLOW_PICK;
     b->lost = (u8)why;
     b->lost_slot = (u8)e->slot;
-    op1f_lost_add(e->slot, op1f_cards_2.slots[e->slot].card->name, why);           // Base 76: the red box names the pack
+    op1f_lost_add(e->slot, op1f_cards_2.slots[e->slot].card->name, why, host);     // Base 76: the red box names the pack
 }
 
 // Base 76: a part whose off line named its pack in the red box and that has had another go since (a re-arm clears
@@ -2742,7 +2742,7 @@ static void frame_work() {
         u32 index = p == (u32)MASTER ? 1u : 0u;
         make_ready(&instances[e->number][index], e, index ? "the master" : "the instrument");
         char words[12];
-        say_off(e, place_words_for_log(p, words), UNTIL_PLACE, &places[p].budget);
+        say_off(e, place_words_for_log(p, words), UNTIL_PLACE, &places[p].budget, 0xffu);
     }
     for (u32 p = 0; p < (u32)PLACES; ++p)                                           // a member refused with OP1F_NOT_NOW, of a place that rides no more
         if (places[p].member_dirty && riding(p) == 0) write_member(p);
@@ -2768,7 +2768,7 @@ static void frame_work() {
         Rack* k = &racks[i];
         if (k->in.status == (u32)WIPING) room = rack_wipe(i, room);                  // R16
         else if (k->in.status == (u32)CLEARING && make_ready(&k->in, &effects[k->effect], k->whose) == (u32)READY) rack_was[i] = 2;   // R16: held for its place
-        say_off(&effects[k->effect], k->whose, UNTIL_RUN, &k->budget);
+        say_off(&effects[k->effect], k->whose, UNTIL_RUN, &k->budget, k->slot);   // base 77: its rack's pack
     }
     heard_expire();                                                                 // R6d
     period();
