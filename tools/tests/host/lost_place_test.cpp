@@ -42,15 +42,16 @@ extern "C" int op1f_paint_text_base(void* canvas, int x, int y, const char* text
 }
 
 // Base 77: the measuring unit's events, a stand-in that records each call.
-struct Handed { u32 slot, why, kind, ask; };
+struct Handed { u32 slot, why, kind, ask, host; };
 static Handed handed[16];
 static int hands;
-extern "C" void op1f_usage_lost(unsigned slot, unsigned why, unsigned kind, unsigned ask) {
+extern "C" void op1f_usage_lost(unsigned slot, unsigned why, unsigned kind, unsigned ask, unsigned host) {
     if (hands < 16) {
         handed[hands].slot = slot;
         handed[hands].why = why;
         handed[hands].kind = kind;
         handed[hands].ask = ask;
+        handed[hands].host = host;
     }
     ++hands;
 }
@@ -484,20 +485,22 @@ int main() {
     // and a call with no reason hand nothing on.
     {
         fresh_start();
-        op1f_lost_told(2, "dub", OP1F_LOST_BUDGET, 3);                  // an engine, switched off by the guard
+        op1f_lost_told(2, "dub", OP1F_LOST_BUDGET, 3, 0xffu);           // an engine, switched off by the guard
         op1f_lost_hold(5, "sampler", 0, 4096);                          // the memory unit: its first ask given
-        op1f_lost_told(5, "sampler", OP1F_LOST_MEMORY, OP1F_LOST_KIND_MEMORY);   // its second refused
-        op1f_lost_told(5, "sampler", OP1F_LOST_FORM, OP1F_LOST_KIND_MEMORY);     // its third not in order
-        op1f_lost_told(5, "sampler", OP1F_LOST_ITS_MEMORY, 1);          // a stage of it, left aside for it
-        op1f_lost_add(2, "dub", OP1F_LOST_SLOW);                        // the header's call: this file's kind, none
+        op1f_lost_told(5, "sampler", OP1F_LOST_MEMORY, OP1F_LOST_KIND_MEMORY, 0xffu);   // its second refused
+        op1f_lost_told(5, "sampler", OP1F_LOST_FORM, OP1F_LOST_KIND_MEMORY, 0xffu);     // its third not in order
+        op1f_lost_told(5, "sampler", OP1F_LOST_ITS_MEMORY, 1, 0xffu);   // a stage of it, left aside for it
+        op1f_lost_add(2, "dub", OP1F_LOST_SLOW);                        // the header's call: this file's kind, none, no rack
+        op1f_lost_add(3, "zz heavy", OP1F_LOST_BUDGET, 1);              // an effect run in the rack of slot 1
         op1f_lost_back(2, OP1F_LOST_BUDGET);
-        op1f_lost_told(2, "dub", 0, 3);
-        CHECK(hands == 5);
-        CHECK(handed[0].slot == 2 && handed[0].why == OP1F_LOST_BUDGET && handed[0].kind == 3 && handed[0].ask == 0);
+        op1f_lost_told(2, "dub", 0, 3, 0xffu);
+        CHECK(hands == 6);
+        CHECK(handed[0].slot == 2 && handed[0].why == OP1F_LOST_BUDGET && handed[0].kind == 3 && handed[0].ask == 0 && handed[0].host == 0xffu);
         CHECK(handed[1].slot == 5 && handed[1].why == OP1F_LOST_MEMORY && handed[1].kind == 6 && handed[1].ask == 1);
         CHECK(handed[2].why == OP1F_LOST_FORM && handed[2].ask == 2);
         CHECK(handed[3].why == OP1F_LOST_ITS_MEMORY && handed[3].kind == 1 && handed[3].ask == 0);
-        CHECK(handed[4].slot == 2 && handed[4].why == OP1F_LOST_SLOW && handed[4].kind == 0);
+        CHECK(handed[4].slot == 2 && handed[4].why == OP1F_LOST_SLOW && handed[4].kind == 0 && handed[4].host == 0xffu);
+        CHECK(handed[5].slot == 3 && handed[5].why == OP1F_LOST_BUDGET && handed[5].host == 1u);   // base 77: the rack's pack
         frame();
         SAID(0, "DUB IS OFF: TOO SLOW, UNTIL RESTART");                 // the box as before: the budget's part back
         SAID(1, "SAMPLER IS OFF: NO MEMORY LEFT");

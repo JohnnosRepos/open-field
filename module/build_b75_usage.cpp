@@ -594,10 +594,10 @@ static Op1fStackRow* row_new(u32 unit, u32 pack, u32 now, u32 peak, u32 most) {
 
 static u32 held_over(u32 cycles) { return per_mille_over(cycles, BLOCK_CYCLES); }
 
-// The unit's own rows as shown (base 77: the second is FX AND LFO).
-static const char* const UNIT_NAME[UNIT_ROWS] = { "", "FX AND LFO", "MASTER EFFECT", "TAPE" };
-static const char* const UNIT_WHERE[UNIT_ROWS] = { "ENGINE", "FX", "MASTER", "" };
-static const char* unit_name(u32 r, u32 live) { return r == (u32)U_ENGINE ? (live >= 8u ? "DRUM ENGINE" : "SYNTH ENGINE") : UNIT_NAME[r]; }
+// The unit's own rows as shown: short names (at most 9 letters, PERFS's name column), the role in `where`.
+static const char* const UNIT_NAME[UNIT_ROWS] = { "", "SOUND FX", "MASTER FX", "TAPE" };
+static const char* const UNIT_WHERE[UNIT_ROWS] = { "ENGINE", "FX AND LFO", "MASTER", "" };
+static const char* unit_name(u32 r, u32 live) { return r == (u32)U_ENGINE ? (live >= 8u ? "DRUM" : "SYNTH") : UNIT_NAME[r]; }
 
 // A row in the moment replayed with what runs now: its share in the moment, or its second heaviest block in the last
 // period (`second`, cycles) when that is more (a part that grew, an effect coupled after the moment). Base 77: the
@@ -896,7 +896,7 @@ static_assert(((u32)OP1F_EVENTS & ((u32)OP1F_EVENTS - 1u)) == 0, "the events' ri
 static Op1fUsageEvent events[OP1F_EVENTS];
 static u32 events_made;                                // since the start: event n (from 1) at (n - 1) & (OP1F_EVENTS - 1)
 
-extern "C" void op1f_usage_lost(unsigned slot, unsigned why, unsigned kind, unsigned ask) OP1F_NAMED("op1f_usage_lost");
+extern "C" void op1f_usage_lost(unsigned slot, unsigned why, unsigned kind, unsigned ask, unsigned host) OP1F_NAMED("op1f_usage_lost");
 
 // Where a part ran, from the guard's place + 1 (0: not known) and the sound in play: "SYNTH 2", "DRUM", "MASTER", "".
 // Outside the live render and the extras is the master's: a pack's master effect before it, a stage at the master after
@@ -1057,7 +1057,7 @@ static void its_memory_event(Op1fUsageEvent* e, u32 slot) {
 }
 
 // From base 70 (op1f_lost_told), on the display thread: the event, its figures by reason.
-extern "C" void op1f_usage_lost(unsigned slot, unsigned why, unsigned kind, unsigned ask) {
+extern "C" void op1f_usage_lost(unsigned slot, unsigned why, unsigned kind, unsigned ask, unsigned host) {
     if (slot >= (u32)SLOTS) return;
     Op1fUsageEvent* e = &events[events_made & ((u32)OP1F_EVENTS - 1u)];
     u32* word = (u32*)e;
@@ -1067,6 +1067,7 @@ extern "C" void op1f_usage_lost(unsigned slot, unsigned why, unsigned kind, unsi
     e->reason = (unsigned short)why;
     e->pack = (unsigned char)slot;
     e->kind = (unsigned char)(kind <= 6u ? kind : 0u);
+    e->host = (unsigned char)(host < (u32)SLOTS ? host : (u32)NO_PACK);           // the pack whose rack ran it
     if (why == (u32)OP1F_LOST_BUDGET) budget_event(e, slot);
     else if (why == (u32)OP1F_LOST_SLOW || why == (u32)OP1F_LOST_SLOW_PICK) slow_event(e, slot, kind);
     else if (why == (u32)OP1F_LOST_MEMORY) memory_event(e, slot, kind, ask);

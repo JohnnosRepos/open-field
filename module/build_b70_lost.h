@@ -58,10 +58,11 @@ constexpr unsigned op1f_lost_kind(const char* f) {     // the same names as op1f
          : op1f_lost_has(f, "build_r5_memory") ? (unsigned)OP1F_LOST_KIND_MEMORY : 0u;
 }
 
-extern "C" void op1f_lost_told(unsigned slot, const char* pack, unsigned why, unsigned kind) OP1F_NAMED("op1f_lost_told");   // base 77
-static inline void op1f_lost_add(unsigned slot, const char* pack, unsigned why) {
+// `host`: the card slot of the pack whose rack ran the part (an effect run inside another pack's train), 0xff none.
+extern "C" void op1f_lost_told(unsigned slot, const char* pack, unsigned why, unsigned kind, unsigned host) OP1F_NAMED("op1f_lost_told");   // base 77
+static inline void op1f_lost_add(unsigned slot, const char* pack, unsigned why, unsigned host = 0xffu) {
     enum : unsigned { HERE = op1f_lost_kind(OP1F_LOST_FILE) };
-    op1f_lost_told(slot, pack, why, HERE);
+    op1f_lost_told(slot, pack, why, HERE, host);
 }
 extern "C" void op1f_lost_hold(unsigned slot, const char* pack, unsigned cycles, unsigned bytes) OP1F_NAMED("op1f_lost_hold");
 extern "C" void op1f_lost_cycles(unsigned slot, const char* pack, unsigned cycles) OP1F_NAMED("op1f_lost_cycles");   // base 76

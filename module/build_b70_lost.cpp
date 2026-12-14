@@ -87,8 +87,8 @@ extern "C" int op1f_paint_text_base(void* canvas, int x, int y, const char* text
 // Base 77, the measuring unit's (module/build_b75_usage.cpp): an event for PERFS's WHAT HAPPENED, on the display thread:
 // the pack's slot, the reason, the kind of the unit that told (module/build_b70_lost.h), and for the memory unit's the
 // number of the card's memory ask it told of (its asks are told in order, each once: a block given, op1f_lost_hold,
-// or an ask left out, op1f_lost_add), else 0.
-extern "C" void op1f_usage_lost(unsigned slot, unsigned why, unsigned kind, unsigned ask) OP1F_NAMED("op1f_usage_lost");
+// or an ask left out, op1f_lost_add), else 0; the slot of the pack whose rack ran the part, 0xff none.
+extern "C" void op1f_usage_lost(unsigned slot, unsigned why, unsigned kind, unsigned ask, unsigned host) OP1F_NAMED("op1f_usage_lost");
 
 // The packs' slots, a card's name (sixteen bytes, zero padded), the box's lines: the packs', AND N MORE, two of who holds.
 enum { SLOTS = OP1F_SLOTS_MOST, NAME = 16, SHOWN_MOST = 3, LINES = SHOWN_MOST + 3 };
@@ -186,16 +186,16 @@ static u32 standing_out(u32 q, u32 why) {
 
 // ---------------------------------------------------------------- from the stages unit and the memory unit
 
-// Base 77: op1f_lost_add (module/build_b70_lost.h) with the kind of the unit that tells, handed on to the measuring
-// unit's events.
-extern "C" void op1f_lost_told(unsigned slot, const char* pack, unsigned why, unsigned kind) {
+// Base 77: op1f_lost_add (module/build_b70_lost.h) with the kind of the unit that tells and the rack's pack, handed on to
+// the measuring unit's events.
+extern "C" void op1f_lost_told(unsigned slot, const char* pack, unsigned why, unsigned kind, unsigned host) {
     if (slot >= (u32)SLOTS || why == 0 || why >= (u32)REASONS) return;
     u32 ask = 0;
     if (kind == (u32)OP1F_LOST_KIND_MEMORY) {                                       // base 77: the memory unit's asks in order
         ask = held.asks[slot];
         if (held.asks[slot] < (u8)COUNT_MOST) ++held.asks[slot];
     }
-    op1f_usage_lost(slot, why, kind, ask);                                          // base 77: PERFS's event
+    op1f_usage_lost(slot, why, kind, ask, host);                                    // base 77: PERFS's event
     if (held.count[slot][why] < (u8)COUNT_MOST) ++held.count[slot][why];           // base 76: one part more, never wrapped
     if (!standing_has(held.standing[slot], why)) held.standing[slot] = standing_put(held.standing[slot], why);   // base 76
     if (pack != 0) held.name[slot] = pack;                                          // base 76: the box's lines name it from here

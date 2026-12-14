@@ -64,10 +64,11 @@ enum { OP1F_STACK_ROWS = 24, OP1F_EVENTS = 4, OP1F_MOMENT_ROWS = 8 };
 
 // One row of the stack: a part that ran on the sound's thread, the unit's own or a pack's.
 struct Op1fStackRow {
-    char name[16];             // as shown, upper case: "DSYNTH", "MOTHER", "CHROMA", "TAPE", "THE REST"; a pack's part
-                               // carries its pack's card name
-    char where[12];            // what it is to the sound, upper case: "ENGINE", "FX", "LFO", "STAGE", "EXTRA 6",
-                               // "MASTER", "" for the rest
+    char name[16];             // as shown, upper case: the unit's "SYNTH" or "DRUM", "SOUND FX", "MASTER FX", "TAPE",
+                               // "THE REST" (at most 9 letters, the role in `where`); a pack's part carries its pack's
+                               // card name
+    char where[12];            // what it is to the sound, upper case: "ENGINE", "FX AND LFO", "EFFECT", "LFO", "STAGE",
+                               // "EXTRA 6", "MASTER", "" for the tape and the rest
     unsigned char unit;        // 1: one of the unit's own parts (drawn grey), 0: a pack's part (drawn blue)
     unsigned char pack;        // the card slot of its pack (op1f_usage_of) when unit is 0, else 0xff
     unsigned short off;        // 0 while it runs, else an OP1F_LOST_* reason
@@ -105,6 +106,8 @@ struct Op1fUsageEvent {
     unsigned asked, free;      // memory: bytes it asked for, bytes free then
     unsigned count;            // rows of the moment in use, largest first (sound: shares per mille; memory: the
     Op1fMomentRow row[OP1F_MOMENT_ROWS];   // holders, share in KB)
+    unsigned char host;        // the card slot of the pack whose rack ran the part (an effect inside fx train's train),
+                               // 0xff none
 };
 
 #ifndef OP1F_NAMED

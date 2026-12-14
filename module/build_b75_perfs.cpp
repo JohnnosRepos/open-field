@@ -128,9 +128,10 @@ static char* live_text(char* at, u32 live) {
     at = put_s(at, "SYNTH ");
     return put_u(at, live + 1u);
 }
-// How long ago: "JUST NOW" under a minute, else "3 MIN AGO".
+// How long ago: "JUST NOW" under 5 seconds, "25 SEC AGO" under a minute, else "3 MIN AGO".
 static char* ago_text(char* at, u32 seconds) {
-    if (seconds < 60u) return put_s(at, "JUST NOW");
+    if (seconds < 5u) return put_s(at, "JUST NOW");
+    if (seconds < 60u) { at = put_u(at, seconds); return put_s(at, " SEC AGO"); }
     at = put_u(at, udiv(seconds, 60u));
     return put_s(at, " MIN AGO");
 }
@@ -139,10 +140,22 @@ static char* headline_text(char* at, const char* name, u32 reason) {
     at = name_text(at, name);
     return put_s(at, left_out(reason) ? " left out" : " switched off");
 }
-// The part and where: "ITS EFFECT ON SYNTH 2".
+// The part and where: "ITS EFFECT ON SYNTH 2". Base 77: a part run in another pack's rack (`host` its name, else 0),
+// "ITS EFFECT IN FX TRAIN, SYNTH 2", or the words without the rack when those are longer than a line of the page holds.
+enum { SAID_MOST = 31 };                                // the characters a place of the page takes (SAID below)
 static const char* const KIND[7] = { "A PART", "ITS STAGE", "ITS EFFECT", "ITS ENGINE", "ITS DRUM ENGINE", "ITS LFO WAVE", "ITS MEMORY ASK" };
-static char* part_text(char* at, u32 kind, const char* where) {
+static char* part_text(char* at, u32 kind, const char* where, const char* host) {
+    char* from = at;
     at = put_s(at, KIND[kind < 7u ? kind : 0u]);
+    if (host) {
+        char* a = put_s(at, " IN ");
+        char* name = a;
+        a = name_text(a, host);
+        upper(name);
+        if (where[0]) { a = put_s(a, ", "); a = put_n(a, where, 12u); }
+        if (a - from <= (int)SAID_MOST) return a;
+        *at = 0;                                        // too long: the words without the rack
+    }
     if (where[0]) { at = put_s(at, " ON "); at = put_n(at, where, 12u); }
     return at;
 }
@@ -224,7 +237,7 @@ static const char* stack_row_name(const Op1fStack* st, const Op1fStackRow* r, u3
     u32 k = 0;
     while (k < 7u && r->where[k] == ENGINE[k] && ENGINE[k]) ++k;
     if (!peak || !r->unit || k != 6u || r->where[6] != 0) return r->name;
-    return st->peak_live >= 8u ? "DRUM ENGINE" : "SYNTH ENGINE";
+    return st->peak_live >= 8u ? "DRUM" : "SYNTH";
 }
 static u32 sort_stack(const Op1fStack* st, u32 peak, u8* order) {
     u32 n = st ? (st->count < (u32)OP1F_STACK_ROWS ? st->count : (u32)OP1F_STACK_ROWS) : 0u;
@@ -248,6 +261,15 @@ static u32 switched_row(const Op1fUsageEvent* e) {
         if (any == n) any = i;
     }
     return any;
+}
+// Base 77: WAS on the switched row, its pack's share before the moment. The row's share is the whole pack's in the moment
+// (all its parts that ran there: two effects of one pack, say), while `from` and `to` are the switched part's own level
+// before and in it; so the pack before is its share less what that part grew by, share - (to - from), at least 0 (the
+// pack's other parts taken as they ran in the moment).
+static u32 was_share(const Op1fUsageEvent* e, u32 share) {
+    if (e->to < e->from) return share + (e->from - e->to);
+    u32 grew = e->to - e->from;
+    return share > grew ? share - grew : 0u;
 }
 // WHAT HAPPENED's lines, which the blue knob chooses: 0 the newest event, then its moment's rows, then the older events
 // (`ev` newest first, `n` of them). The pack a line names (NO_PACK for one of the unit's own rows or past the lines).
@@ -365,7 +387,7 @@ typedef void (*LineFn)(void* screen, u32 line, const char* text);
 #define BARRIER() asm volatile("" : : : "memory")
 static const char LOG_FILE[] = "perfs";
 enum { SCREEN_LINE = 0x08, SCREEN_COUNT = 0x0c, SCREEN_BYTES = 0x2c, NAME_WIDE = 104, TITLE_WIDE = 300, LINE_WIDE = 460, WIDE = 480,
-       TALL = 224, LAST_X = WIDE - 1, ROW_TOP = 57, ROW_STEP = 19, SAID = 32 };
+       TALL = 224, LAST_X = WIDE - 1, ROW_TOP = 57, ROW_STEP = 19, SAID = SAID_MOST + 1 };
 
 #define C(r, g, b) ((u16)OP1F_COLOUR(r, g, b))
 static const u16 BLUE = C(0x3c, 0x60, 0x87), BLUE_L = C(0x4c, 0x7d, 0xa8), BLUE_D = C(0x2b, 0x42, 0x61);
@@ -795,7 +817,7 @@ static void paint_happened(u16* fb, u32 kept) {
     say_none(P_SL, P_T);
     say_none(P_PSL, P_WP);
     headline_text(t, pack_name(e->pack), e->reason); say(P_T, t);
-    part_text(t, e->kind, e->where); lower(t); say(P_WP, t);
+    part_text(t, e->kind, e->where, e->host != (u32)NO_PACK && e->host != e->pack ? pack_name(e->host) : 0); lower(t); say(P_WP, t);
     put_s(t, why_text(e->reason)); lower(t); say(P_WW, t);
     if (!fb) return;                                    // not a frame to paint: the texts only
     recolour(fb, 0, 0, 312, 24, RED, BLACK);
@@ -842,7 +864,7 @@ static void paint_happened(u16* fb, u32 kept) {
         if (memory && !sound) { char* a = put_u(t, r->share); put_s(a, " KB"); }
         else percent_text(t, r->share);
         text_right(fb, 372, yi, t, light);
-        if (red) { char* a = put_s(t, "WAS "); percent_text(a, e->from); text(fb, 384, yi, t, RED_L); }
+        if (red) { char* a = put_s(t, "WAS "); percent_text(a, was_share(e, r->share)); text(fb, 384, yi, t, RED_L); }
     }
     int yo = rows ? yr + (int)rows * HAPPENED_STEP + 4 : yr;
     for (u32 k = 1; k < kept && yo < 200; ++k) {

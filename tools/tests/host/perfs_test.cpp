@@ -220,13 +220,13 @@ int main() {
     equal("no stack: no rows", sort_stack(0, 1, so), 0);
     // Base 77: at PEAK the title and the unit's engine row are the moment's sound; at NOW the sound in play.
     st.live = 2; st.peak_live = 8;
-    strcpy(st.row[0].name, "SYNTH ENGINE"); strcpy(st.row[0].where, "ENGINE"); st.row[0].unit = 1;
+    strcpy(st.row[0].name, "SYNTH"); strcpy(st.row[0].where, "ENGINE"); st.row[0].unit = 1;
     strcpy(st.row[1].name, "fx train"); strcpy(st.row[1].where, "ENGINE"); st.row[1].unit = 0;
     strcpy(st.row[2].name, "EXTRA 3"); strcpy(st.row[2].where, "ENGINES"); st.row[2].unit = 1;
     equal("the title at peak: the moment's sound", shown_live(&st, 1), 8);
     equal("the title at now: the sound in play", shown_live(&st, 0), 2);
-    same("the engine row at peak", stack_row_name(&st, &st.row[0], 1), "DRUM ENGINE");
-    same("the engine row at now", stack_row_name(&st, &st.row[0], 0), "SYNTH ENGINE");
+    same("the engine row at peak", stack_row_name(&st, &st.row[0], 1), "DRUM");
+    same("the engine row at now", stack_row_name(&st, &st.row[0], 0), "SYNTH");
     same("a pack's engine part keeps its name", stack_row_name(&st, &st.row[1], 1), "fx train");
     same("a unit's row of another where keeps its name", stack_row_name(&st, &st.row[2], 1), "EXTRA 3");
     // The words.
@@ -236,7 +236,9 @@ int main() {
     live_text(t, 1); same("synth 2", t, "SYNTH 2");
     live_text(t, 7); same("synth 8", t, "SYNTH 8");
     live_text(t, 8); same("the drum", t, "DRUM");
-    ago_text(t, 59); same("under a minute", t, "JUST NOW");
+    ago_text(t, 4); same("under 5 seconds", t, "JUST NOW");
+    ago_text(t, 5); same("5 seconds", t, "5 SEC AGO");
+    ago_text(t, 59); same("under a minute", t, "59 SEC AGO");
     ago_text(t, 60); same("a minute", t, "1 MIN AGO");
     ago_text(t, 200); same("three minutes", t, "3 MIN AGO");
     same("why budget", why_text(OP1F_LOST_BUDGET), "THE SOUND RAN OUT OF TIME");
@@ -250,11 +252,14 @@ int main() {
     headline_text(t, "FX_TRAIN", OP1F_LOST_BUDGET); same("switched off", t, "fx train switched off");
     headline_text(t, "FX_TRAIN", OP1F_LOST_MEMORY); same("left out at the start", t, "fx train left out");
     headline_text(t, "FX_TRAIN", OP1F_LOST_SLOW_PICK); same("slow: switched off", t, "fx train switched off");
-    part_text(t, 2, "SYNTH 2"); same("its effect on synth 2", t, "ITS EFFECT ON SYNTH 2");
-    part_text(t, 6, ""); same("its memory ask", t, "ITS MEMORY ASK");
-    part_text(t, 9, "DRUM"); same("an unknown kind", t, "A PART ON DRUM");
+    part_text(t, 2, "SYNTH 2", 0); same("its effect on synth 2", t, "ITS EFFECT ON SYNTH 2");
+    part_text(t, 2, "SYNTH 2", "FX_TRAIN"); same("base 77: in a rack", t, "ITS EFFECT IN FX TRAIN, SYNTH 2");
+    part_text(t, 2, "", "FX_TRAIN"); same("in a rack, where not known", t, "ITS EFFECT IN FX TRAIN");
+    part_text(t, 2, "SYNTH 2", "ABCDEFGHIJKLMNOP"); same("in a rack, too long for a line: the old words", t, "ITS EFFECT ON SYNTH 2");
+    part_text(t, 6, "", 0); same("its memory ask", t, "ITS MEMORY ASK");
+    part_text(t, 9, "DRUM", 0); same("an unknown kind", t, "A PART ON DRUM");
     char where12[12]; memcpy(where12, "ABCDEFGHIJKL", 12);
-    part_text(t, 1, where12); same("a where of twelve letters, no zero", t, "ITS STAGE ON ABCDEFGHIJKL");
+    part_text(t, 1, where12, 0); same("a where of twelve letters, no zero", t, "ITS STAGE ON ABCDEFGHIJKL");
     older_text(t, "pluck", OP1F_LOST_SLOW, 720); same("an older event's line", t, "PLUCK SWITCHED OFF, 12 MIN AGO: ONE CALL TOOK TOO LONG");
     equal("budget is a sound reason", sound_reason(OP1F_LOST_BUDGET), 1);
     equal("memory is not a sound reason", sound_reason(OP1F_LOST_MEMORY), 0);
@@ -277,6 +282,15 @@ int main() {
     e0.pack = 8;
     equal("no row of its pack", switched_row(&e0), 4);
     e0.pack = 5;
+    // Base 77: WAS, the pack's share before: its share in the moment less what the switched part grew by.
+    Op1fUsageEvent ew;
+    memset(&ew, 0, sizeof ew);
+    ew.from = 39; ew.to = 50;
+    equal("was: two effects of a pack, one grew by 11", was_share(&ew, 75), 64);
+    ew.from = 0; ew.to = 100;
+    equal("was: at least 0", was_share(&ew, 60), 0);
+    ew.from = 50; ew.to = 40;
+    equal("was: a part that shrank", was_share(&ew, 30), 40);
     e1.reason = OP1F_LOST_MEMORY; e1.pack = 3; e1.count = 0;
     const Op1fUsageEvent* evs[2] = { &e0, &e1 };
     equal("lines: the event, its 4 rows, 1 older", happened_lines(evs, 2), 6);
