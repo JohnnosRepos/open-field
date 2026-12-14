@@ -56,8 +56,26 @@ extern "C" u32 op1f_effects_usage(u32 slot, u32* bytes) { *bytes += effect_bytes
 extern "C" u32 op1f_engines_usage(u32 slot, u32* bytes) { *bytes += engine_bytes[slot]; return engine_parts[slot]; }
 extern "C" u32 op1f_drums_usage(u32 slot, u32* bytes) { *bytes += drum_bytes[slot]; return drum_parts[slot]; }
 extern "C" void op1f_guard_frame() {}                   // base 76: the guard's frame (tools/tests/test_b76_guard.py tests it)
+static u32 mock_ms;                                     // base 77: the base's clock, for an event's seconds
+extern "C" unsigned op1f_ms() { return mock_ms; }
 
 #include "../../../module/build_b75_usage.cpp"
+
+// Base 77: the guard's answers for the events (tools/tests/test_b76_guard.py tests the guard's own).
+static Op1fGuardMoment mock_moment;
+static Op1fGuardSlow mock_slow;
+static u32 mock_moment_slot, mock_slow_slot, mock_slow_least;
+extern "C" unsigned op1f_guard_moment(unsigned slot, Op1fGuardMoment* out) {
+    if (slot != mock_moment_slot) return 0;
+    *out = mock_moment;
+    return 1;
+}
+extern "C" unsigned op1f_guard_slow(unsigned slot, unsigned least, Op1fGuardSlow* out) {
+    mock_slow_least = least;
+    if (slot != mock_slow_slot) return 0;
+    *out = mock_slow;
+    return 1;
+}
 
 volatile unsigned op1f_usage_audio[3];                  // op1f_audio: the audio handler's cycles, blocks and longest block
 u32 op1f_measure_block_most;
@@ -114,6 +132,15 @@ static void fresh_start() {
     memset(op1f_usage_parts, 0, sizeof op1f_usage_parts);
     op1f_usage_phase = 0;
     op1f_usage_extra_now = 0;
+    memset(events, 0, sizeof events);                   // base 77: the events and the guard's answers
+    events_made = 0;
+    memset(op1f_usage_rows, 0, sizeof op1f_usage_rows);
+    op1f_usage_watch[0] = op1f_usage_watch[1] = 0;
+    memset(&mock_moment, 0, sizeof mock_moment);
+    memset(&mock_slow, 0, sizeof mock_slow);
+    mock_moment_slot = mock_slow_slot = 0xffffffffu;
+    mock_slow_least = 0;
+    mock_ms = 0;
     stack_lines = 0;
     mock_cycles = 0xfff00000u;                          // the counter wraps inside the first period
     op1f_usage_frame();                                 // the first frame: the start
@@ -567,6 +594,191 @@ int main() {
         }
         say_stack(1);
         CHECK(stack_lines == 1 && strlen(stack_line) + 36u <= 260u + 36u && strlen(stack_line) == 259u);
+    }
+    {
+        CASE("base 77: events from the start: a memory ask refused (what the card's ask asked, what was free, who held the "
+             "most in KB), its stage left aside (the same), a file not in order and too many packs (pack and reason alone); "
+             "seq, seconds, the newest four kept");
+        fresh_start();
+        static Op1fMemory first, second;
+        first.bytes = 4096u;
+        second.bytes = 2000000u;
+        static Op1fAsk asks[3];
+        asks[0].kind = OP1F_ASK_STAGE;
+        asks[1].kind = OP1F_ASK_MEMORY; asks[1].what = &first;
+        asks[2].kind = OP1F_ASK_MEMORY; asks[2].what = &second;
+        cards[3].bytes = OP1F_CARD_LEVEL_4_BYTES;
+        cards[3].level = 6;
+        cards[3].asks = asks;
+        cards[3].ask_count = 3;
+        lost_bytes[0] = 300u * 1024u;                   // fx train holds 300 KB, maestro 1,000 bytes, zz lost a its first ask
+        lost_bytes[1] = 1000u;
+        lost_bytes[3] = 4096u;
+        spare = 123456u;
+        mock_ms = 2500u;
+        CHECK(op1f_usage_events() == 0 && op1f_usage_event(0) == 0);
+        op1f_usage_lost(3, OP1F_LOST_MEMORY, OP1F_LOST_KIND_MEMORY, 1);   // its second memory ask
+        const Op1fUsageEvent* e = op1f_usage_event(0);
+        CHECK(op1f_usage_events() == 1 && e != 0 && e->seq == 1u && e->seconds == 2u);
+        CHECK(e->reason == OP1F_LOST_MEMORY && e->pack == 3u && e->kind == 6u && e->where[0] == 0);
+        CHECK(e->asked == 2000000u && e->free == 123456u && e->total == 0 && e->to == 0);
+        CHECK(e->count == 3u && strcmp(e->row[0].name, "fx train") == 0 && e->row[0].share == 300u && e->row[0].unit == 0);
+        CHECK(strcmp(e->row[1].name, "zz lost a") == 0 && e->row[1].share == 4u && e->row[1].pack == 3u);
+        CHECK(strcmp(e->row[2].name, "maestro") == 0 && e->row[2].share == 1u);
+        mock_ms = 61000u;
+        op1f_usage_lost(3, OP1F_LOST_ITS_MEMORY, 1, 0);                  // a stage of it, left aside for it
+        e = op1f_usage_event(0);
+        CHECK(e->seq == 2u && e->seconds == 61u && e->kind == 1u && e->asked == 2000000u && e->free == 123456u && e->count == 3u);
+        op1f_usage_lost(1, OP1F_LOST_FORM, 1, 0);
+        op1f_usage_lost(2, OP1F_LOST_TOO_MANY, 1, 0);
+        e = op1f_usage_event(0);
+        CHECK(op1f_usage_events() == 4u && e->seq == 4u && e->reason == OP1F_LOST_TOO_MANY && e->pack == 2u && e->count == 0);
+        CHECK(op1f_usage_event(1)->reason == OP1F_LOST_FORM && op1f_usage_event(1)->asked == 0 && op1f_usage_event(1)->count == 0);
+        CHECK(op1f_usage_event(3)->seq == 1u && op1f_usage_event(4) == 0);
+        op1f_usage_lost(0, OP1F_LOST_FORM, OP1F_LOST_KIND_MEMORY, 0);   // a fifth: the first gives way
+        CHECK(op1f_usage_events() == 5u && op1f_usage_event(3)->seq == 2u && op1f_usage_event(0)->seq == 5u);
+        op1f_usage_lost(OP1F_SLOTS_MOST, OP1F_LOST_FORM, 1, 0);         // a slot it does not know: none
+        CHECK(op1f_usage_events() == 5u);
+    }
+    {
+        CASE("base 77: SOUND BUDGET FULL: the guard's moment as shares of a block, largest first, the unit's rows by "
+             "name (FX AND LFO), THE REST, the part's pack holding its share; where by its place; its pack kept when "
+             "seven rows are larger");
+        fresh_start();
+        mock_moment_slot = 0;
+        mock_moment.live = 2;
+        mock_moment.place = (u32)OP1F_USAGE_AT_EFFECT + 1u;
+        mock_moment.total = 600000u;
+        mock_moment.from = 20000u;
+        mock_moment.to = 250000u;
+        mock_moment.unit[0] = 100000u; mock_moment.unit[1] = 40000u; mock_moment.unit[2] = 30000u; mock_moment.unit[3] = 0;
+        mock_moment.packs = 330000u;
+        mock_moment.count = 2;
+        mock_moment.slot[0] = 0; mock_moment.held[0] = 250000u;
+        mock_moment.slot[1] = 1; mock_moment.held[1] = 80000u;
+        op1f_usage_lost(0, OP1F_LOST_BUDGET, 2, 0);
+        const Op1fUsageEvent* e = op1f_usage_event(0);
+        CHECK(e->reason == OP1F_LOST_BUDGET && e->kind == 2u && strcmp(e->where, "SYNTH 3") == 0);
+        CHECK(e->total == held_over(600000u) && e->from == held_over(20000u) && e->to == held_over(250000u));
+        CHECK(e->count == 6u);
+        CHECK(strcmp(e->row[0].name, "fx train") == 0 && e->row[0].unit == 0 && e->row[0].pack == 0 && e->row[0].share == e->to);
+        u32 sum = 0, rest = 0, fx = 0;
+        for (u32 i = 0; i < e->count; ++i) {
+            sum += e->row[i].share;
+            if (i > 0) CHECK(e->row[i - 1u].share >= e->row[i].share);
+            if (strcmp(e->row[i].name, "THE REST") == 0 && e->row[i].unit && e->row[i].pack == 0xff) rest = e->row[i].share;
+            if (strcmp(e->row[i].name, "FX AND LFO") == 0 && e->row[i].unit) fx = e->row[i].share;
+            CHECK(strcmp(e->row[i].name, "TAPE") != 0);  // a row of 0 left out
+        }
+        CHECK(rest == held_over(100000u) && fx == held_over(40000u));
+        CHECK(sum + 3u >= e->total && sum <= e->total + 3u);
+        fresh_start();                                  // seven rows larger than the part's own pack
+        mock_moment_slot = 3;
+        mock_moment.live = 8;
+        mock_moment.place = (u32)OP1F_USAGE_AT_MASTER_FX + 1u;
+        mock_moment.total = 2000000u;
+        for (u32 r = 0; r < 4u; ++r) mock_moment.unit[r] = 100000u + r;
+        mock_moment.count = 4;
+        for (u32 j = 0; j < 3u; ++j) { mock_moment.slot[j] = j; mock_moment.held[j] = 200000u + j; }
+        mock_moment.slot[3] = 3; mock_moment.held[3] = 5000u;
+        mock_moment.packs = 605003u;
+        op1f_usage_lost(3, OP1F_LOST_BUDGET, 1, 0);
+        e = op1f_usage_event(0);
+        CHECK(strcmp(e->where, "MASTER") == 0 && e->count == (u32)OP1F_MOMENT_ROWS);
+        CHECK(e->row[7].pack == 3u && e->row[7].unit == 0 && strcmp(e->row[7].name, "zz lost a") == 0);
+        CHECK(strcmp(e->row[0].name, "THE REST") == 0);  // 2,000,000 less the rest
+        u32 drum = 0;
+        for (u32 i = 0; i < e->count; ++i) if (strcmp(e->row[i].name, "DRUM ENGINE") == 0) drum = 1;
+        CHECK(drum);
+        mock_moment_slot = 0xffffffffu;                 // no moment kept: pack, kind and reason alone
+        op1f_usage_lost(2, OP1F_LOST_BUDGET, 5, 0);
+        e = op1f_usage_event(0);
+        CHECK(e->pack == 2u && e->kind == 5u && e->count == 0 && e->total == 0 && e->where[0] == 0);
+    }
+    {
+        CASE("base 77: TOO SLOW: that call's block, the part's level before, the call, its pack's row; the limit asked "
+             "by the unit's kind; where in an extra (a drum's) or not known");
+        fresh_start();
+        mock_slow_slot = 1;
+        mock_slow.place = (u32)OP1F_USAGE_AT_EXTRA + 9u + 1u;
+        mock_slow.whole = 700000u;
+        mock_slow.from = 20000u;
+        mock_slow.took = 300000u;
+        op1f_usage_lost(1, OP1F_LOST_SLOW, 3, 0);
+        const Op1fUsageEvent* e = op1f_usage_event(0);
+        CHECK(mock_slow_least == (u32)OP1F_ENGINE_OFF);
+        CHECK(strcmp(e->where, "DRUM") == 0 && e->total == held_over(700000u) && e->from == held_over(20000u) && e->to == held_over(300000u));
+        CHECK(e->count == 1u && strcmp(e->row[0].name, "maestro") == 0 && e->row[0].share == e->to && e->row[0].pack == 1u);
+        mock_slow.place = (u32)OP1F_USAGE_AT_EXTRA + 1u + 1u;
+        op1f_usage_lost(1, OP1F_LOST_SLOW_PICK, 2, 0);
+        CHECK(mock_slow_least == (u32)OP1F_STAGE_CYCLES_OFF && strcmp(op1f_usage_event(0)->where, "SYNTH 2") == 0);
+        mock_slow.place = 0;
+        op1f_usage_lost(1, OP1F_LOST_SLOW, 1, 0);
+        CHECK(mock_slow_least == (u32)OP1F_STAGE_CYCLES_OFF && op1f_usage_event(0)->where[0] == 0);
+        mock_slow.place = (u32)OP1F_USAGE_AT_AFTER + 1u;                // after the live render: a stage at the master
+        op1f_usage_lost(1, OP1F_LOST_SLOW, 4, 0);
+        CHECK(mock_slow_least == (u32)OP1F_ENGINE_OFF && strcmp(op1f_usage_event(0)->where, "MASTER") == 0);
+        op1f_usage_lost(2, OP1F_LOST_SLOW, 3, 0);                       // no such call: no figures
+        CHECK(op1f_usage_event(0)->count == 0 && op1f_usage_event(0)->to == 0);
+    }
+    {
+        CASE("base 77: FREE counts each row's second heaviest block of the period: one stray heavy block holds no room "
+             "back, two do; the stack's effect row is FX AND LFO");
+        fresh_start();
+        u32 busy = 0, sounds[1] = { 0 }, costs[1] = { 0 };
+        u32 heavy[2] = { 0, 0 };
+        auto run = [&](u32 from, u32 to) {
+            for (u32 b = from; b < to; ++b) {
+                op1f_usage_audio[1] = b;
+                op1f_usage_live();
+                op1f_usage_part_add(0, 60000, OP1F_USAGE_KIND_ENGINE);
+                mock_record_last[0] = 160000; mock_record_last[1] = 40000; mock_record_last[2] = 30000; mock_record_last[3] = 20000;
+                op1f_usage_block(3, 0, sounds, costs);
+                busy += (b == heavy[0] || b == heavy[1]) ? 560000u : 300000u;
+                op1f_usage_audio[0] = busy;
+            }
+        };
+        run(512, 512u * 3u + 2u);
+        next_period(1600000000u);
+        u32 calm = stack.free;
+        CHECK(calm >= 380u && calm <= 386u);            // 900 less the moment of 300,000 cycles: 517
+        u32 fx = 0;
+        for (u32 i = 0; i < stack.count; ++i)
+            if (strcmp(stack.row[i].name, "FX AND LFO") == 0 && strcmp(stack.row[i].where, "FX") == 0 && stack.row[i].unit) fx = 1;
+        CHECK(fx);
+        heavy[0] = 1700;                                // one block of 560,000: a sound built
+        run(512u * 3u + 2u, 1900);
+        next_period(1600000000u);
+        CHECK(stack.free == calm && op1f_sound_free() == calm);
+        for (u32 i = 0; i < stack.count; ++i)           // MOST still shows the heaviest
+            if (strcmp(stack.row[i].name, "THE REST") == 0) CHECK(stack.row[i].most >= 534u);
+        heavy[0] = 1950; heavy[1] = 2010;               // two: the replay takes the second
+        run(1900, 2100);
+        next_period(1600000000u);
+        CHECK(stack.free == 0u);
+    }
+    {
+        CASE("base 77: a part's two heaviest blocks folded by two compares; the rows' ring and the watch for the guard");
+        fresh_start();
+        u32 sums[5] = { 300, 900, 500, 700, 100 };
+        for (u32 b = 0; b < 5u; ++b) {
+            op1f_usage_audio[1] = 10u + b;
+            op1f_usage_part_add(1, sums[b], OP1F_USAGE_KIND_EFFECT);
+        }
+        op1f_usage_audio[1] = 20u;
+        op1f_usage_part_add(1, 1, OP1F_USAGE_KIND_EFFECT);              // the last folded
+        CHECK(op1f_usage_parts[0].most == 900u && op1f_usage_parts[0].second == 700u);
+        u32 sounds[1] = { 0 }, costs[1] = { 0 };
+        mock_record_last[0] = 11; mock_record_last[1] = 22; mock_record_last[2] = 33; mock_record_last[3] = 44;
+        op1f_usage_audio[0] = 1000u;
+        op1f_usage_audio[1] = 41u;
+        op1f_usage_watch[0] = 42u;                      // the guard watches block 41
+        op1f_usage_block(5, 0, sounds, costs);
+        CHECK(op1f_usage_rows[1].block == 41u && op1f_usage_rows[1].live == 5u && op1f_usage_rows[1].row[3] == 44u);
+        op1f_usage_audio[0] = 1000u + 650000u;
+        op1f_usage_audio[1] = 42u;
+        op1f_usage_block(5, 0, sounds, costs);
+        CHECK(op1f_usage_watch[1] == 650000u && op1f_usage_rows[0].block == 42u && op1f_usage_rows[1].block == 41u);
     }
     if (failures == 0) printf("usage host test: ok, %d cases\n", cases);
     else printf("usage host test: %d failure(s)\n", failures);

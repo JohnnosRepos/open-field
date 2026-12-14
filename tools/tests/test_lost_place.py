@@ -18,7 +18,7 @@ HOST = os.path.join(ROOT, "tools", "tests", "host")
 MODULE = os.path.join(ROOT, "module")
 HARNESS = os.path.join(HOST, "lost_place_test.cpp")
 VSWHERE = os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), "Microsoft Visual Studio", "Installer", "vswhere.exe")
-FEWEST_CASES = 13                                         # base 76: five more, the measured cycles, the backs and their counts
+FEWEST_CASES = 15                                         # base 77: handed on to the events, the kind by source name
 
 
 def vcvarsall():

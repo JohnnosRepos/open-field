@@ -24,6 +24,16 @@
 // same period (op1f_usage_audio[OP1F_AUDIO_BUSY], module/build_r2_measure.cpp), the packs' sum, the bytes they hold, the
 // spare memory's rest.
 //
+// Base 77, the events (op1f_usage_events, op1f_usage_event): base 70 hands on each ask lost and each part switched off
+// that a unit tells (op1f_usage_lost, with the kind of that unit), from the start on; the newest OP1F_EVENTS are kept to
+// the next start, a part back takes none away. Each holds its pack, kind, reason, the unit's seconds then, where the
+// part ran (the guard's place: SYNTH n, DRUM, MASTER), and by reason: SOUND BUDGET FULL, the guard's moment
+// (op1f_guard_moment: the blocks over's mean whole, the part's level before and in them, and the moment's split, the
+// unit's own rows and the packs that held the most, per mille of a block, largest first, the part's pack among them);
+// TOO SLOW, the one call (op1f_guard_slow: its block's whole, the part's level before, the call, and the pack's row);
+// NO MEMORY LEFT, the bytes the card's ask asked for, the bytes free then and the packs that held the most, in KB (its
+// stage left aside for it, ITS MEMORY, the same as its pack's own event); the rest, nothing more.
+//
 // Lines: one when a pack is seen off, with its reason; base 76: one when it is on again, after which a later off says
 // its line again; one a period through a quiet gate of this unit's own with the three costliest packs and the totals,
 // cut at 260 characters. Nothing is said from the sound's thread.
@@ -377,6 +387,9 @@ struct Split {
 
 Op1fUsagePart op1f_usage_parts[PARTS];                // module/build_b75_usage_add.h
 volatile u32 op1f_usage_phase;
+Op1fUsageRows op1f_usage_rows[2];                     // base 77: the guard's (module/build_b75_usage_add.h)
+volatile u32 op1f_usage_watch[2];
+static_assert((u32)UNIT_ROWS == (u32)OP1F_USAGE_UNIT_ROWS, "the unit's rows the guard reads");
 
 static struct {
     u32 begun;                                         // `pending` holds a block
@@ -384,6 +397,7 @@ static struct {
     Split pending;                                     // the last block's split, its whole still to come
     u32 unit_cycles[UNIT_ROWS], extra_cycles[SOUNDS];  // running totals: NOW
     u32 unit_most[UNIT_ROWS], extra_most[SOUNDS], rest_most;   // the heaviest block since the display thread's read
+    u32 unit_second[UNIT_ROWS], extra_second[SOUNDS], rest_second;   // and the second heaviest (FREE's)
     u32 window, windows, top_n, top_min;               // the moment's window (count >> 9), windows closed, blocks kept
     Split top[TOP];                                    // the window's eight heaviest blocks
     Split peak;                                        // the heaviest moment
@@ -397,6 +411,16 @@ static void split_copy(Split* to, const Split* from) {
     for (u32 k = 0; k < (u32)(sizeof(Split) / 4u); ++k) t[k] = f[k];
 }
 
+// Base 77: a block into a row's two heaviest: two compares.
+static inline void two_most(u32* most, u32* second, u32 v) {
+    if (v > *most) {
+        *second = *most;
+        *most = v;
+    } else if (v > *second) {
+        *second = v;
+    }
+}
+
 // A block's whole is known: its rest; and the moment, the guard's measure, the eighth heaviest block of a window of
 // 512 (a block once heavy by itself, a sound built in one block, makes no moment), the heaviest such since the start or
 // the last op1f_usage_new_peaks.
@@ -406,7 +430,7 @@ static void completed(Split* s) {
     for (u32 x = 0; x < s->extras; ++x) parts = added(parts, s->extra[x]);
     for (u32 p = 0; p < s->parts; ++p) parts = added(parts, s->cycles[p]);
     u32 rest = s->whole > parts ? s->whole - parts : 0u;
-    if (rest > sa.rest_most) sa.rest_most = rest;
+    two_most(&sa.rest_most, &sa.rest_second, rest);
     u32 window = s->block >> WINDOW_SHIFT;
     if (window != sa.window) {
         if (sa.top_n == (u32)TOP && sa.windows >= START_WINDOWS) {
@@ -449,6 +473,7 @@ extern "C" void op1f_usage_block(u32 live, u32 n, const u32* sounds, const u32* 
     Split* s = &sa.pending;
     if (sa.begun && s->block + 1u == count) {
         s->whole = busy - sa.busy_at;
+        if (op1f_usage_watch[0] == count) op1f_usage_watch[1] = s->whole;            // base 77: the block the guard watches
         completed(s);
     }
     s->block = count;
@@ -480,14 +505,18 @@ extern "C" void op1f_usage_block(u32 live, u32 n, const u32* sounds, const u32* 
         if (from != 0) *from = *from > sum ? *from - sum : 0u;                      // a part outside every record: off the rest
     }
     s->parts = got;
+    Op1fUsageRows* rows = &op1f_usage_rows[count & 1u];                             // base 77: for the guard's moment
+    rows->block = count;
+    rows->live = live;
     for (u32 r = 0; r < (u32)UNIT_ROWS; ++r) {
         sa.unit_cycles[r] += s->unit[r];
-        if (s->unit[r] > sa.unit_most[r]) sa.unit_most[r] = s->unit[r];
+        two_most(&sa.unit_most[r], &sa.unit_second[r], s->unit[r]);
+        rows->row[r] = s->unit[r];
     }
     for (u32 x = 0; x < n; ++x) {
         u32 sound = s->extra_sound[x];
         sa.extra_cycles[sound] += s->extra[x];
-        if (s->extra[x] > sa.extra_most[sound]) sa.extra_most[sound] = s->extra[x];
+        two_most(&sa.extra_most[sound], &sa.extra_second[sound], s->extra[x]);
     }
     sa.busy_at = busy;
     sa.begun = 1;
@@ -554,10 +583,17 @@ static Op1fStackRow* row_new(u32 unit, u32 pack, u32 now, u32 peak, u32 most) {
 
 static u32 held_over(u32 cycles) { return per_mille_over(cycles, BLOCK_CYCLES); }
 
-// A row in the moment replayed with what runs now: its share in the moment, or its heaviest block in the last period
-// (`most`, cycles) when that is more (a part that grew, an effect coupled after the moment).
-static u32 replayed(u32 peak, u32 most) {
-    u32 now = held_over(most);
+// The unit's own rows as shown. Base 77: the effect's record holds the sound's lane LFO too: FX AND LFO.
+static const char* const UNIT_NAME[UNIT_ROWS] = { "", "FX AND LFO", "MASTER EFFECT", "TAPE" };
+static const char* const UNIT_WHERE[UNIT_ROWS] = { "ENGINE", "FX", "MASTER", "" };
+static const char* unit_name(u32 r, u32 live) { return r == (u32)U_ENGINE ? (live >= 8u ? "DRUM ENGINE" : "SYNTH ENGINE") : UNIT_NAME[r]; }
+
+// A row in the moment replayed with what runs now: its share in the moment, or its second heaviest block in the last
+// period (`second`, cycles) when that is more (a part that grew, an effect coupled after the moment). Base 77: the
+// second, not the heaviest, so that one stray heavy block (a sound built when the owner switches sounds) does not
+// refuse the next wagon of fx train for a period.
+static u32 replayed(u32 peak, u32 second) {
+    u32 now = held_over(second);
     return now > peak ? now : peak;
 }
 
@@ -598,8 +634,8 @@ static void say_stack(u32 moment) {
 // Once a period, after the packs' records: the stack from the totals' growth (NOW), the moment's split (PEAK) and the
 // heaviest blocks (MOST); THE REST holds the whole less every other row; the rows sorted by their peak. FREE is the
 // line less the moment replayed with what runs now: over the rows that run (the unit's always, an extra or a pack's
-// part while it grew in the period), each the larger of its share in the moment and its heaviest block of the period,
-// so that a part added after the moment counts at once.
+// part while it grew in the period), each the larger of its share in the moment and its second heaviest block of the
+// period (base 77), so that a part added after the moment counts once it ran two blocks.
 static void stack_period(u32 elapsed, u32 fresh) {
     if (fresh) {
         sa.fresh_asked = sa.fresh_asked + 1u;
@@ -610,27 +646,31 @@ static void stack_period(u32 elapsed, u32 fresh) {
     }
     u32 mask;
     u32 unit_most[UNIT_ROWS], extra_most[SOUNDS], part_most[PARTS], part_key[PARTS], part_cycles[PARTS];
+    u32 unit_second[UNIT_ROWS], extra_second[SOUNDS], part_second[PARTS];          // base 77: FREE's
     MASK_OFF(mask);                                                                 // the sound's thread's words, read and
     for (u32 r = 0; r < (u32)UNIT_ROWS; ++r) {                                      // cleared in one masked instant
         unit_most[r] = sa.unit_most[r];
-        sa.unit_most[r] = 0;
+        unit_second[r] = sa.unit_second[r];
+        sa.unit_most[r] = sa.unit_second[r] = 0;
     }
     for (u32 x = 0; x < (u32)SOUNDS; ++x) {
         extra_most[x] = sa.extra_most[x];
-        sa.extra_most[x] = 0;
+        extra_second[x] = sa.extra_second[x];
+        sa.extra_most[x] = sa.extra_second[x] = 0;
     }
-    u32 rest_most = sa.rest_most;
-    sa.rest_most = 0;
+    u32 rest_most = sa.rest_most, rest_second = sa.rest_second;
+    sa.rest_most = sa.rest_second = 0;
     for (u32 p = 0; p < (u32)PARTS; ++p) {
         Op1fUsagePart* q = &op1f_usage_parts[p];
         part_key[p] = q->key;
         part_cycles[p] = q->cycles;
-        u32 sum = q->sum <= 0x7fffffffu ? q->sum : 0u;
+        u32 sum = q->sum <= 0x7fffffffu ? q->sum : 0u;                              // its last block, not folded yet
         part_most[p] = q->most > sum ? q->most : sum;
-        q->most = 0;
+        part_second[p] = sum > q->most ? q->most : sum > q->second ? sum : q->second;
+        q->most = q->second = 0;
         if (q->key != 0 && sd.part_key[p] == q->key && q->cycles == sd.part_at[p]) {   // ran in no block of the period:
             q->key = 0;                                                             // its place freed
-            q->cycles = q->sum = q->most = q->block = 0;
+            q->cycles = q->sum = q->most = q->second = q->block = 0;
         }
     }
     u32 moment = sa.peak_seq != sd.peak_seq;
@@ -651,16 +691,14 @@ static void stack_period(u32 elapsed, u32 fresh) {
     stack.line = SOUND_LINE;
     u32 sum_now = 0, sum_peak = 0;
     u32 replay = 0;                                                                 // the moment replayed with what runs now
-    static const char* const UNIT_NAME[UNIT_ROWS] = { "", "EFFECT", "MASTER EFFECT", "TAPE" };
-    static const char* const UNIT_WHERE[UNIT_ROWS] = { "ENGINE", "EFFECT", "MASTER", "" };
     for (u32 r = 0; r < (u32)UNIT_ROWS; ++r) {
         u32 grew = grown(sa.unit_cycles[r], &sd.unit_at[r], elapsed);
         if (held_over(unit_most[r]) > sd.unit_most[r]) sd.unit_most[r] = held_over(unit_most[r]);
         u32 peak = held_over(sd.peak.unit[r]);
-        replay = added(replay, replayed(peak, unit_most[r]));                       // the unit's rows always run
+        replay = added(replay, replayed(peak, unit_second[r]));                       // the unit's rows always run
         Op1fStackRow* row = row_new(1, 0xff, per_mille(grew, elapsed), peak, sd.unit_most[r]);
         if (row == 0) continue;
-        put_text(row->name, NAME, r == (u32)U_ENGINE ? (live >= 8u ? "DRUM ENGINE" : "SYNTH ENGINE") : UNIT_NAME[r]);
+        put_text(row->name, NAME, unit_name(r, live));
         put_text(row->where, WHERE, UNIT_WHERE[r]);
         sum_now += row->now;
         sum_peak += row->peak;
@@ -671,7 +709,7 @@ static void stack_period(u32 elapsed, u32 fresh) {
         u32 peak = 0;
         for (u32 k = 0; k < sd.peak.extras && k < (u32)EXTRAS; ++k)
             if (sd.peak.extra_sound[k] == x) peak = held_over(sd.peak.extra[k]);
-        if (grew != 0) replay = added(replay, replayed(peak, extra_most[x]));      // an extra let go drops out
+        if (grew != 0) replay = added(replay, replayed(peak, extra_second[x]));      // an extra let go drops out
         if (grew == 0 && peak == 0) continue;
         Op1fStackRow* row = row_new(1, 0xff, per_mille(grew, elapsed), peak, sd.extra_most[x]);
         if (row == 0) continue;
@@ -696,7 +734,7 @@ static void stack_period(u32 elapsed, u32 fresh) {
         u32 peak = 0;
         for (u32 k = 0; k < sd.peak.parts && k < (u32)PARTS; ++k)
             if (sd.peak.key[k] == key) peak = held_over(sd.peak.cycles[k]);
-        if (grew != 0) replay = added(replay, replayed(peak, part_most[p]));       // a part gone drops out
+        if (grew != 0) replay = added(replay, replayed(peak, part_second[p]));       // a part gone drops out
         Op1fStackRow* row = row_new(0, slot, per_mille(grew, elapsed), peak, sd.part_most[p]);
         if (row == 0) continue;
         for (u32 k = 0; k < (u32)NAME; ++k) row->name[k] = records[slot].name[k];
@@ -726,7 +764,7 @@ static void stack_period(u32 elapsed, u32 fresh) {
     rest->now = stack.total_now > sum_now ? stack.total_now - sum_now : 0u;
     rest->peak = stack.total_peak > sum_peak ? stack.total_peak - sum_peak : 0u;
     rest->most = sd.rest_most;
-    replay = added(replay, replayed(rest->peak, rest_most));                       // before the order moves the rows
+    replay = added(replay, replayed(rest->peak, rest_second));                       // before the order moves the rows
     put_text(rest->name, NAME, "THE REST");
     put_text(rest->where, WHERE, "");
     for (u32 i = 1; i < stack.count; ++i) {                                         // largest peak first, then largest now
@@ -836,14 +874,203 @@ static void begin(u32 now, u32 high) {
     stack_begin();                                                                  // base 77
 }
 
+// ---------------------------------------------------------------- base 77: the events, on the display thread
+
+enum { MOMENT_ROWS = OP1F_MOMENT_ROWS, CANDIDATES = UNIT_ROWS + OP1F_GUARD_MOMENT_PACKS + 1, NO_PACK = 0xff,
+       KIND_ENGINE = OP1F_USAGE_KIND_ENGINE, KIND_DRUM = OP1F_USAGE_KIND_DRUM, SHARE_MOST = 65535 };
+static_assert(((u32)OP1F_EVENTS & ((u32)OP1F_EVENTS - 1u)) == 0, "the events' ring by a mask");
+static Op1fUsageEvent events[OP1F_EVENTS];
+static u32 events_made;                                // since the start: event n (from 1) at (n - 1) & (OP1F_EVENTS - 1)
+
+extern "C" void op1f_usage_lost(unsigned slot, unsigned why, unsigned kind, unsigned ask) OP1F_NAMED("op1f_usage_lost");
+
+// Where a part ran, from the guard's place + 1 (0: not known) and the sound in play: "SYNTH 2", "DRUM", "MASTER", "".
+// Outside the live render and the extras is the master's: a pack's master effect before it, a stage at the master after
+// it (seen on an emulated unit: a stage "at the master after its effect" placed after the live render).
+static void where_of(char* to, u32 place, u32 live) {
+    put_text(to, WHERE, "");
+    if (place == 0) return;
+    u32 at = place - 1u, sound = live;
+    if (at >= (u32)OP1F_USAGE_AT_EXTRA) sound = (at - (u32)OP1F_USAGE_AT_EXTRA) & 15u;
+    else if (at == (u32)OP1F_USAGE_AT_MASTER || at == (u32)OP1F_USAGE_AT_MASTER_FX || at == (u32)OP1F_USAGE_AT_AFTER) {
+        put_text(to, WHERE, "MASTER");
+        return;
+    } else if (at != (u32)OP1F_USAGE_AT_ENGINE && at != (u32)OP1F_USAGE_AT_EFFECT) {
+        return;
+    }
+    if (sound >= 8u) {
+        put_text(to, WHERE, "DRUM");
+        return;
+    }
+    char t[WHERE];
+    Writer w = { t, t + sizeof(t) - 1 };
+    put(&w, "SYNTH ");
+    put_u32(&w, sound + 1u);
+    put_text(to, WHERE, t);
+}
+
+// A row of the moment: the unit's own (`pack` NO_PACK) or a pack's by its card's name.
+static void row_put(Op1fMomentRow* rows, u32* n, const char* name, u32 pack, u32 share) {
+    if (*n >= (u32)CANDIDATES) return;
+    Op1fMomentRow* r = &rows[(*n)++];
+    if (pack == (u32)NO_PACK) {
+        put_text(r->name, NAME, name);
+    } else {
+        const Op1fCard* card = pack < (u32)SLOTS ? op1f_cards_2.slots[pack].card : 0;
+        put_text(r->name, NAME, card != 0 && op1f_cards_verdict(pack) == 0 ? card->name : "?");
+    }
+    r->unit = pack == (u32)NO_PACK ? 1u : 0u;
+    r->pack = (unsigned char)pack;
+    r->share = (unsigned short)(share > (u32)SHARE_MOST ? (u32)SHARE_MOST : share);
+}
+
+// The rows into the event, largest first, at most MOMENT_ROWS; a row of pack `own` (NO_PACK: none) stays, in the last
+// place kept when it is not among the largest.
+static void rows_kept(Op1fUsageEvent* e, Op1fMomentRow* rows, u32 n, u32 own) {
+    for (u32 i = 1; i < n; ++i) {
+        Op1fMomentRow r = rows[i];
+        u32 j = i;
+        while (j > 0 && rows[j - 1u].share < r.share) {
+            rows[j] = rows[j - 1u];
+            --j;
+        }
+        rows[j] = r;
+    }
+    u32 keep = n < (u32)MOMENT_ROWS ? n : (u32)MOMENT_ROWS;
+    if (own != (u32)NO_PACK) {
+        u32 at = n;
+        for (u32 i = 0; i < n && at == n; ++i)
+            if (!rows[i].unit && rows[i].pack == own) at = i;
+        if (at >= keep && at < n) rows[keep - 1u] = rows[at];
+    }
+    for (u32 i = 0; i < keep; ++i) e->row[i] = rows[i];
+    e->count = keep;
+}
+
+// SOUND BUDGET FULL: the guard's moment.
+static void budget_event(Op1fUsageEvent* e, u32 slot) {
+    Op1fGuardMoment m;
+    if (!op1f_guard_moment(slot, &m)) return;
+    where_of(e->where, m.place, m.live);
+    e->total = held_over(m.total);
+    e->from = held_over(m.from);
+    e->to = held_over(m.to);
+    Op1fMomentRow rows[CANDIDATES];
+    u32 n = 0, parts = m.packs;
+    for (u32 r = 0; r < (u32)UNIT_ROWS; ++r) {
+        parts = added(parts, m.unit[r]);
+        u32 share = held_over(m.unit[r]);
+        if (share != 0) row_put(rows, &n, unit_name(r, m.live), NO_PACK, share);
+    }
+    u32 count = m.count < (u32)OP1F_GUARD_MOMENT_PACKS ? m.count : (u32)OP1F_GUARD_MOMENT_PACKS;
+    for (u32 j = 0; j < count; ++j) {
+        u32 share = held_over(m.held[j]);
+        if (share != 0 || m.slot[j] == slot) row_put(rows, &n, "", m.slot[j], share);
+    }
+    u32 rest = m.total > parts ? held_over(m.total - parts) : 0u;
+    if (rest != 0) row_put(rows, &n, "THE REST", NO_PACK, rest);
+    rows_kept(e, rows, n, slot);
+}
+
+// TOO SLOW: the one call past its unit's limit (an engine's render, else a stage's, an effect's or a wave's call).
+static void slow_event(Op1fUsageEvent* e, u32 slot, u32 kind) {
+    u32 least = kind == (u32)KIND_ENGINE || kind == (u32)KIND_DRUM || kind == 0 ? (u32)OP1F_ENGINE_OFF : (u32)OP1F_STAGE_CYCLES_OFF;
+    Op1fGuardSlow g;
+    if (!op1f_guard_slow(slot, least, &g)) return;
+    where_of(e->where, g.place, sa.pending.live);
+    e->total = held_over(g.whole);
+    e->from = held_over(g.from);
+    e->to = held_over(g.took);
+    Op1fMomentRow rows[CANDIDATES];
+    u32 n = 0;
+    row_put(rows, &n, "", slot, e->to);
+    rows_kept(e, rows, n, slot);
+}
+
+// The bytes the card's memory ask number `ask` asked for (its asks of memory counted in order), 0 when not known.
+static u32 asked_bytes(u32 slot, u32 ask) {
+    if (slot >= (u32)SLOTS || op1f_cards_verdict(slot) != 0) return 0;
+    const Op1fCard* card = op1f_cards_2.slots[slot].card;
+    if (card == 0 || card->bytes < (u32)OP1F_CARD_LEVEL_4_BYTES || card->level < 6u || card->asks == 0) return 0;
+    u32 asks = card->ask_count > (u32)OP1F_ASKS_MOST ? (u32)OP1F_ASKS_MOST : card->ask_count;
+    for (u32 k = 0; k < asks; ++k) {
+        const Op1fAsk* a = &card->asks[k];
+        if (a->kind != (u32)OP1F_ASK_MEMORY) continue;
+        if (ask-- != 0) continue;
+        return a->what != 0 ? ((const Op1fMemory*)a->what)->bytes : 0u;
+    }
+    return 0;
+}
+
+// NO MEMORY LEFT: what it asked, what was free, and who held the most, in KB.
+static void memory_event(Op1fUsageEvent* e, u32 slot, u32 kind, u32 ask) {
+    e->asked = kind == (u32)OP1F_LOST_KIND_MEMORY ? asked_bytes(slot, ask) : 0u;
+    e->free = op1f_memory_spare_bytes();
+    Op1fMomentRow rows[MOMENT_ROWS + 1];
+    u32 n = 0;
+    u32 count = op1f_cards_2.count > (u32)SLOTS ? (u32)SLOTS : op1f_cards_2.count;
+    for (u32 s = 0; s < count; ++s) {
+        u32 bytes = op1f_lost_bytes(s);
+        if (bytes == 0) continue;
+        u32 kb = bytes > 0xffffffffu - 1023u ? (u32)SHARE_MOST : (bytes + 1023u) >> 10;
+        if (n == (u32)MOMENT_ROWS + 1u) {                                           // full: the least of them gives way
+            u32 least = 0;
+            for (u32 i = 1; i < n; ++i)
+                if (rows[i].share < rows[least].share) least = i;
+            if ((kb > (u32)SHARE_MOST ? (u32)SHARE_MOST : kb) <= rows[least].share) continue;
+            rows[least] = rows[--n];
+        }
+        u32 at = n;
+        row_put(rows, &at, "", s, kb);
+        n = at;
+    }
+    rows_kept(e, rows, n, NO_PACK);
+}
+
+// ITS MEMORY: a stage left aside because its pack's memory was refused: that refusal's figures, when kept (the events
+// before this one, which is not counted yet and stands in the oldest's place).
+static void its_memory_event(Op1fUsageEvent* e, u32 slot) {
+    for (u32 back = 0; back + 1u < (u32)OP1F_EVENTS && back < events_made; ++back) {
+        const Op1fUsageEvent* m = &events[(events_made - 1u - back) & ((u32)OP1F_EVENTS - 1u)];
+        if (m->pack != slot || m->reason != (u32)OP1F_LOST_MEMORY) continue;
+        e->asked = m->asked;
+        e->free = m->free;
+        e->count = m->count;
+        for (u32 i = 0; i < (u32)MOMENT_ROWS; ++i) e->row[i] = m->row[i];
+        return;
+    }
+    memory_event(e, slot, 0, 0);
+}
+
+// From base 70 (op1f_lost_told), on the display thread: the event, its figures by reason.
+extern "C" void op1f_usage_lost(unsigned slot, unsigned why, unsigned kind, unsigned ask) {
+    if (slot >= (u32)SLOTS) return;
+    Op1fUsageEvent* e = &events[events_made & ((u32)OP1F_EVENTS - 1u)];
+    u32* word = (u32*)e;
+    for (u32 k = 0; k < (u32)(sizeof(Op1fUsageEvent) / 4u); ++k) word[k] = 0;
+    e->seq = events_made + 1u;
+    e->seconds = divided(op1f_ms(), 1000u);
+    e->reason = (unsigned short)why;
+    e->pack = (unsigned char)slot;
+    e->kind = (unsigned char)(kind <= 6u ? kind : 0u);
+    if (why == (u32)OP1F_LOST_BUDGET) budget_event(e, slot);
+    else if (why == (u32)OP1F_LOST_SLOW || why == (u32)OP1F_LOST_SLOW_PICK) slow_event(e, slot, kind);
+    else if (why == (u32)OP1F_LOST_MEMORY) memory_event(e, slot, kind, ask);
+    else if (why == (u32)OP1F_LOST_ITS_MEMORY) its_memory_event(e, slot);
+    events_made = events_made + 1u;                                                 // counted last: the event is whole
+}
+
 // ---------------------------------------------------------------- the names
 
 extern "C" const Op1fUsage* op1f_usage_of(unsigned slot) { return slot < all.count ? &records[slot] : 0; }
 extern "C" const Op1fUsageAll* op1f_usage_all() { return &all; }
 extern "C" void op1f_usage_new_peaks() { unit.fresh = 1; }
 extern "C" const Op1fStack* op1f_usage_stack() { return &stack; }
-extern "C" unsigned op1f_usage_events() { return 0; }
-extern "C" const Op1fUsageEvent* op1f_usage_event(unsigned) { return 0; }
+extern "C" unsigned op1f_usage_events() { return events_made; }
+extern "C" const Op1fUsageEvent* op1f_usage_event(unsigned back) {
+    if (back >= (u32)OP1F_EVENTS || back >= events_made) return 0;
+    return &events[(events_made - 1u - back) & ((u32)OP1F_EVENTS - 1u)];
+}
 extern "C" unsigned op1f_sound_free() { return stack.line != 0 ? stack.free : SOUND_LINE; }
 extern "C" const unsigned op1f_sound_free_1 OP1F_NAMED("op1f_sound_free_1");
 const unsigned op1f_sound_free_1 = 1;
