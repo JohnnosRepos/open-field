@@ -43,10 +43,10 @@ int main() {
     bytes_text(t, 63484672u); same("bytes 60.5 MB", t, "60.5 mb");
     bytes_text(t, 200u * 1048576u); same("bytes 200 MB", t, "200 mb");
     put_u(t, 4000000000u); same("a large number", t, "4000000000");
-    off_text(t, OP1F_LOST_BUDGET); same("off budget", t, "OFF: SOUND BUDGET FULL");
-    off_text(t, OP1F_LOST_SLOW); same("off slow", t, "OFF: TOO SLOW, UNTIL RESTART");
+    off_text(t, OP1F_LOST_BUDGET); same("off budget", t, "OFF: THE SOUND RAN OUT OF TIME");
+    off_text(t, OP1F_LOST_SLOW); same("off slow", t, "OFF: ONE CALL TOOK TOO LONG");
     off_text(t, OP1F_LOST_ITS_MEMORY); same("off its memory", t, "OFF: NO MEMORY LEFT");
-    off_text(t, OP1F_LOST_SLOW_PICK); same("off slow until a pick", t, "OFF: TOO SLOW");    // base 76
+    off_text(t, OP1F_LOST_SLOW_PICK); same("off slow until a pick", t, "OFF: ONE CALL TOOK TOO LONG");    // base 76; base 77 the plain words
     off_text(t, OP1F_LOST_SLOW_PICK + 1); same("off a reason it does not know", t, "OFF: ");
     rank_text(t, 2, 16, SORT_SOUND); same("rank", t, "2 OF 16 IN SOUND");
     rank_text(t, 5, 12, SORT_SCREEN); same("rank screen", t, "5 OF 12 IN SCREEN");

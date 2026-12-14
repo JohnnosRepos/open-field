@@ -87,19 +87,15 @@ static char* bytes_text(char* at, u32 bytes) {
     *at++ = (char)('0' + (tenths - whole * 10u));
     return put_s(at, " mb");
 }
-// Base 70's words for each reason (module/build_b70_lost.cpp), on the pack lists and a pack's page.
-static const char* const REASON[OP1F_LOST_SLOW_PICK + 1] = { "", "SOUND BUDGET FULL", "TOO MANY SOUND PACKS", "NO MEMORY LEFT",
-                                                            "ITS FILE IS NOT IN ORDER", "TOO SLOW, UNTIL RESTART", "NO MEMORY LEFT",
-                                                            "TOO SLOW" };                // base 76: SLOW_PICK, back at a pick
-static char* off_text(char* at, u32 off) {
-    at = put_s(at, "OFF: ");
-    return put_s(at, off <= (u32)OP1F_LOST_SLOW_PICK && off ? REASON[off] : "");
-}
-// Base 77: why, in plain words, on WHAT HAPPENED and YOUR SOUND.
+// Base 77: why, in plain words, on every view of the page (the red box keeps base 70's words).
 static const char* const WHY[OP1F_LOST_SLOW_PICK + 1] = { "", "THE SOUND RAN OUT OF TIME", "TOO MANY SOUND PACKS", "NO MEMORY LEFT",
                                                          "ITS FILE IS NOT IN ORDER", "ONE CALL TOOK TOO LONG", "NO MEMORY LEFT",
                                                          "ONE CALL TOOK TOO LONG" };
 static const char* why_text(u32 reason) { return reason <= (u32)OP1F_LOST_SLOW_PICK ? WHY[reason] : ""; }
+static char* off_text(char* at, u32 off) {
+    at = put_s(at, "OFF: ");
+    return put_s(at, off ? why_text(off) : "");
+}
 // An ask refused at the start (LEFT OUT), not a part switched off while it played (SWITCHED OFF).
 static u32 left_out(u32 reason) {
     return reason == (u32)OP1F_LOST_TOO_MANY || reason == (u32)OP1F_LOST_MEMORY || reason == (u32)OP1F_LOST_FORM

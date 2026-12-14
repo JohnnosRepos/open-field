@@ -66,7 +66,7 @@ enum { OP1F_STACK_ROWS = 24, OP1F_EVENTS = 4, OP1F_MOMENT_ROWS = 8 };
 struct Op1fStackRow {
     char name[16];             // as shown, upper case: "DSYNTH", "MOTHER", "CHROMA", "TAPE", "THE REST"; a pack's part
                                // carries its pack's card name
-    char where[12];            // what it is to the sound, upper case: "ENGINE", "EFFECT", "LFO", "STAGE", "EXTRA 6",
+    char where[12];            // what it is to the sound, upper case: "ENGINE", "FX", "LFO", "STAGE", "EXTRA 6",
                                // "MASTER", "" for the rest
     unsigned char unit;        // 1: one of the unit's own parts (drawn grey), 0: a pack's part (drawn blue)
     unsigned char pack;        // the card slot of its pack (op1f_usage_of) when unit is 0, else 0xff
@@ -84,7 +84,7 @@ struct Op1fStack {
     unsigned peak_age;         // seconds since the heaviest moment
     unsigned line;             // the guard's line (900): past it eight times in 512 blocks, a part is switched off
     unsigned free;             // line less the heaviest moment replayed with what runs now (each running row's larger
-                               // of its peak and its heaviest block in the last period), at least 0: op1f_sound_free's
+                               // of its peak and its second heaviest block in the last period), at least 0: op1f_sound_free's
     unsigned count;            // rows in use, largest `peak` first
     Op1fStackRow row[OP1F_STACK_ROWS];
 };
