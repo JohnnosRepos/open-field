@@ -708,7 +708,13 @@ int main() {
         const Op1fUsageEvent* e = op1f_usage_event(0);
         CHECK(mock_slow_least == (u32)OP1F_ENGINE_OFF);
         CHECK(strcmp(e->where, "DRUM") == 0 && e->total == held_over(700000u) && e->from == held_over(20000u) && e->to == held_over(300000u));
-        CHECK(e->count == 1u && strcmp(e->row[0].name, "maestro") == 0 && e->row[0].share == e->to && e->row[0].pack == 1u);
+        CHECK(e->count == 2u && strcmp(e->row[0].name, "THE REST") == 0 && e->row[0].unit == 1u
+              && e->row[0].share == e->total - e->to);                // the block's other work, largest first here
+        CHECK(strcmp(e->row[1].name, "maestro") == 0 && e->row[1].share == e->to && e->row[1].pack == 1u);
+        mock_slow.whole = 0;                                            // its block's whole not known: the pack's row alone
+        op1f_usage_lost(1, OP1F_LOST_SLOW, 3, 0, 0xffu);
+        CHECK(op1f_usage_event(0)->count == 1u && strcmp(op1f_usage_event(0)->row[0].name, "maestro") == 0);
+        mock_slow.whole = 700000u;
         mock_slow.place = (u32)OP1F_USAGE_AT_EXTRA + 1u + 1u;
         op1f_usage_lost(1, OP1F_LOST_SLOW_PICK, 2, 0, 0xffu);
         CHECK(mock_slow_least == (u32)OP1F_STAGE_CYCLES_OFF && strcmp(op1f_usage_event(0)->where, "SYNTH 2") == 0);
@@ -828,6 +834,46 @@ int main() {
         fx = pack_row("EFFECT");
         CHECK(fx != 0 && fx->now > 0u && fx->peak == 100u);
         CHECK(stack.free + 90u <= off);                                 // counted in FREE again
+    }
+    {
+        CASE("base 77, the unit's round: a pack's part that ran in a period and stopped before its close (a wagon walked "
+             "past) is not in FREE at that close; one still running is");
+        fresh_start();
+        busy = 0;
+        blocks(512, 512u * 3u + 2u, 3, 0, 0);                           // the moment, no effect
+        next_period(1600000000u);
+        u32 calm = stack.free;
+        CHECK(calm >= 380u && calm <= 386u);
+        blocks(512u * 3u + 2u, 1600, 3, 58050, 0);                      // the effect, 100 per mille, for 62 blocks
+        blocks(1600, 1700, 3, 0, 0);                                    // then stopped, 100 blocks before the close
+        next_period(1600000000u);
+        const Op1fStackRow* fx = pack_row("EFFECT");
+        CHECK(fx != 0 && fx->now > 0u);                                 // its row as before: it ran in the period
+        CHECK(stack.free == calm && op1f_sound_free() == calm);         // FREE: not in it
+        blocks(1700, 1800, 3, 58050, 0);                                // running at the close
+        next_period(1600000000u);
+        CHECK(stack.free + 90u <= calm && stack.free + 110u >= calm);
+        blocks(1800, 1890, 3, 58050, 0);                                // stopped 10 blocks before the close: within
+        blocks(1890, 1900, 3, 0, 0);                                    // STILL_BLOCKS, still counted
+        next_period(1600000000u);
+        CHECK(stack.free + 90u <= calm);
+        blocks(1900, 1980, 3, 58050, 0);                                // 17 blocks: past them
+        blocks(1980, 1997, 3, 0, 0);
+        next_period(1600000000u);
+        CHECK(stack.free == calm);
+        u32 none[1] = { 0 };
+        for (u32 b = 1997; b < 2100; ++b) {                             // a pack's engine resting between notes for
+            op1f_usage_audio[1] = b;                                    // the period's last 40 blocks: still counted
+            op1f_usage_live();
+            if (b < 2060) op1f_usage_part_add(0, 60000, OP1F_USAGE_KIND_ENGINE);
+            mock_record_last[0] = b < 2060 ? 160000u : 100000u;
+            mock_record_last[1] = 40000; mock_record_last[2] = 30000; mock_record_last[3] = 20000;
+            op1f_usage_block(3, 0, none, none);
+            busy += b < 2060 ? 300000u : 240000u;                       // the block lighter by the engine's part
+            op1f_usage_audio[0] = busy;
+        }
+        next_period(1600000000u);
+        CHECK(stack.free == calm);
     }
     {
         CASE("base 77 review: a master stage after the live render is in its block's split: its PEAK, off THE REST, "

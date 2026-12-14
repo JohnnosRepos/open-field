@@ -18,7 +18,7 @@ HOST = os.path.join(ROOT, "tools", "tests", "host")
 MODULE = os.path.join(ROOT, "module")
 HARNESS = os.path.join(HOST, "usage_test.cpp")
 VSWHERE = os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), "Microsoft Visual Studio", "Installer", "vswhere.exe")
-FEWEST_CASES = 24                                         # base 77: the events, FREE by the second heaviest, the review
+FEWEST_CASES = 25                                         # base 77: the events, FREE by the second heaviest, the review, a part stopped
 
 
 def vcvarsall():

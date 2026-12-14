@@ -30,7 +30,8 @@
 // part ran (the guard's place: SYNTH n, DRUM, MASTER), and by reason: SOUND BUDGET FULL, the guard's moment
 // (op1f_guard_moment: the blocks over's mean whole, the part's level before and in them, and the moment's split, the
 // unit's own rows and the packs that held the most, per mille of a block, largest first, the part's pack among them);
-// TOO SLOW, the one call (op1f_guard_slow: its block's whole, the part's level before, the call, and the pack's row);
+// TOO SLOW, the one call (op1f_guard_slow: its block's whole, the part's level before, the call, and the pack's row,
+// with THE REST of that block when its whole is known);
 // NO MEMORY LEFT, the bytes the card's ask asked for, the bytes free then and the packs that held the most, in KB (its
 // stage left aside for it, ITS MEMORY, the same as its pack's own event); the rest, nothing more.
 //
@@ -644,9 +645,13 @@ static void say_stack(u32 moment) {
 
 // Once a period, after the packs' records: the stack from the totals' growth (NOW), the moment's split (PEAK) and the
 // heaviest blocks (MOST); THE REST holds the whole less every other row; the rows sorted by their peak. FREE is the
-// line less the moment replayed with what runs now: over the rows that run (the unit's always, an extra or a pack's
-// part while it grew in the period), each the larger of its share in the moment and its second heaviest block of the
-// period (base 77), so that a part added after the moment counts once it ran two blocks.
+// line less the moment replayed with what runs now: over the rows that run (the unit's always, an extra while it grew
+// in the period, a pack's engine, which may rest between notes, while it grew in the period, and a pack's other part
+// while it grew in the period and still runs at its close: its last block within STILL_BLOCKS of the block count
+// then), each the larger of its share in the moment and its second heaviest block of the period (base 77), so that a
+// part added after the moment counts once it ran two blocks, and an effect passed over in the period (a wagon walked
+// past) counts no more once it stopped.
+static const u32 STILL_BLOCKS = 16;                   // about 23 ms: a part called each block is 0 or 1 behind
 static void stack_period(u32 elapsed, u32 fresh) {
     if (fresh) {
         sa.fresh_asked = sa.fresh_asked + 1u;
@@ -658,6 +663,7 @@ static void stack_period(u32 elapsed, u32 fresh) {
     u32 mask;
     u32 unit_most[UNIT_ROWS], extra_most[SOUNDS], part_most[PARTS], part_key[PARTS], part_cycles[PARTS];
     u32 unit_second[UNIT_ROWS], extra_second[SOUNDS], part_second[PARTS];          // base 77: FREE's
+    u32 part_block[PARTS];                                                          // each part's last block, FREE's
     MASK_OFF(mask);                                                                 // the sound's thread's words, read and
     for (u32 r = 0; r < (u32)UNIT_ROWS; ++r) {                                      // cleared in one masked instant
         unit_most[r] = sa.unit_most[r];
@@ -675,6 +681,7 @@ static void stack_period(u32 elapsed, u32 fresh) {
         Op1fUsagePart* q = &op1f_usage_parts[p];
         part_key[p] = q->key;
         part_cycles[p] = q->cycles;
+        part_block[p] = q->block;
         u32 sum = q->sum <= 0x7fffffffu ? q->sum : 0u;                              // its last block, not folded yet
         part_most[p] = q->most > sum ? q->most : sum;
         part_second[p] = sum > q->most ? q->most : sum > q->second ? sum : q->second;
@@ -748,7 +755,10 @@ static void stack_period(u32 elapsed, u32 fresh) {
         u32 peak = 0;
         for (u32 k = 0; k < sd.peak.parts && k < (u32)PARTS; ++k)
             if (sd.peak.key[k] == key) peak = held_over(sd.peak.cycles[k]);
-        if (grew != 0) replay = added(replay, replayed(peak, part_second[p]));       // a part gone drops out
+        u32 kind = (key >> 16) & 0xffu;
+        u32 rests = kind == (u32)OP1F_USAGE_KIND_ENGINE || kind == (u32)OP1F_USAGE_KIND_DRUM;   // between notes
+        if (grew != 0 && (rests || block_now - part_block[p] <= STILL_BLOCKS))      // a part gone or stopped drops out
+            replay = added(replay, replayed(peak, part_second[p]));
         Op1fStackRow* row = row_new(0, slot, per_mille(grew, elapsed), peak, sd.part_most[p]);
         if (row == 0) continue;
         for (u32 k = 0; k < (u32)NAME; ++k) row->name[k] = records[slot].name[k];
@@ -998,6 +1008,7 @@ static void slow_event(Op1fUsageEvent* e, u32 slot, u32 kind) {
     Op1fMomentRow rows[CANDIDATES];
     u32 n = 0;
     row_put(rows, &n, "", slot, e->to);
+    if (e->total > e->to) row_put(rows, &n, "THE REST", NO_PACK, e->total - e->to);     // the block's other work
     rows_kept(e, rows, n, slot);
 }
 
