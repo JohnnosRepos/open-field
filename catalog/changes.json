@@ -5,11 +5,11 @@
       "release": "0.51",
       "date": "2026-12-14",
       "items": [
-        "PERFS now opens on the peak, what things took at their heaviest, so it still tells you something when nothing is playing.",
-        "After a red box, PERFS opens on WHAT HAPPENED: what was switched off and where, why in plain words, how long ago, and who was taking the sound at that moment.",
-        "YOUR SOUND splits the sound you play into its parts: the synth's engine, its FX and LFO, each pack effect by name, the master FX, the tape and the rest, with how much is still free.",
-        "The ochre knob steps through WHAT HAPPENED, YOUR SOUND and the pack lists; a blue click on a pack opens its page, now with its parts; a red click starts the peaks over.",
-        "For pack makers: op1f_sound_free tells your pack how much of the sound's time the OP-1 has free, the same figure PERFS shows. fx train uses it to refuse only what the unit really cannot take."
+        "PERFS opens on the peak: what each part took at its heaviest, so it tells you something even when nothing is playing.",
+        "After a red box, PERFS opens on WHAT HAPPENED: what went off and where, why, how long ago, and what took the sound then.",
+        "YOUR SOUND splits the sound you play: the synth's engine, its FX and LFO, each pack effect, master FX, tape, the rest and what's free.",
+        "The ochre knob steps through the views, a blue click on a pack opens its page with its parts, and red starts the peaks over.",
+        "For pack makers: op1f_sound_free gives the free share PERFS shows, so a pack can refuse only what the unit can't take."
       ]
     },
     {
