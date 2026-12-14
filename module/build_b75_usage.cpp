@@ -650,7 +650,8 @@ static void say_stack(u32 moment) {
 // while it grew in the period and still runs at its close: its last block within STILL_BLOCKS of the block count
 // then), each the larger of its share in the moment and its second heaviest block of the period (base 77), so that a
 // part added after the moment counts once it ran two blocks, and an effect passed over in the period (a wagon walked
-// past) counts no more once it stopped.
+// past) counts no more once it stopped. A part is a pack's work of one kind at one place, not one effect: an effect
+// walked past while another of the same pack still runs at that place weighs in that part's blocks for the period.
 static const u32 STILL_BLOCKS = 16;                   // about 23 ms: a part called each block is 0 or 1 behind
 static void stack_period(u32 elapsed, u32 fresh) {
     if (fresh) {
