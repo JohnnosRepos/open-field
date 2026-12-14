@@ -160,6 +160,121 @@ int main() {
     counted -= 9u * 1024u;
     equal("nine more back: three steps back", (unsigned)steps(&raw, counted, &taken), (unsigned)-3);
 
+    // Base 77. The view it opens on: WHAT HAPPENED while there are more events than it last showed, else YOUR SOUND.
+    equal("opens on what happened at a new event", opening_view(1, 0), V_HAPPENED);
+    equal("opens on your sound when no event is new", opening_view(2, 2), V_SOUND);
+    equal("opens on your sound with no event", opening_view(0, 0), V_SOUND);
+    equal("a second new event opens on what happened again", opening_view(3, 2), V_HAPPENED);
+    // The ochre turn's views, held at both ends; WHAT HAPPENED only while an event exists.
+    equal("from your sound back to what happened", view_step(V_SOUND, -1, 1), V_HAPPENED);
+    equal("no what happened without an event", view_step(V_SOUND, -1, 0), V_SOUND);
+    equal("your sound on to packs by sound", view_step(V_SOUND, 1, 0), V_BY_SOUND);
+    equal("held at packs by memory", view_step(V_BY_MEMORY, 1, 1), V_BY_MEMORY);
+    equal("two steps", view_step(V_HAPPENED, 2, 1), V_BY_SOUND);
+    equal("a long turn back is held", view_step(V_BY_MEMORY, -9, 1), V_HAPPENED);
+    equal("by screen sorts by screen", sort_of(V_BY_SCREEN), SORT_SCREEN);
+    equal("by memory sorts by memory", sort_of(V_BY_MEMORY), SORT_MEMORY);
+    equal("a pack's page from your sound steps by sound", sort_of(V_SOUND), SORT_SOUND);
+    // The pack lists sort by the figure shown: with nothing playing (every NOW 0) PEAK still orders them.
+    Op1fUsage q[3] = { make("x", 0, 50, 0, 1, 1, 0), make("y", 0, 300, 0, 2, 1, 0), make("z", 0, 120, 0, 3, 1, 0) };
+    const Op1fUsage* qr[3] = { &q[0], &q[1], &q[2] };
+    m = sort_rows(qr, 3, SORT_SOUND, 1, order);
+    for (unsigned i = 0; i < m; ++i) got[i] = qr[order[i]]->name[0];
+    got[m] = 0;
+    same("silent unit, by sound peak: the heaviest first", got, "yzx");
+    m = sort_rows(qr, 3, SORT_SOUND, 0, order);
+    for (unsigned i = 0; i < m; ++i) got[i] = qr[order[i]]->name[0];
+    got[m] = 0;
+    same("silent unit, by sound now: slot order (all 0%)", got, "xyz");
+    m = sort_rows(qr, 3, SORT_SCREEN, 1, order);
+    for (unsigned i = 0; i < m; ++i) got[i] = qr[order[i]]->name[0];
+    got[m] = 0;
+    same("by screen peak", got, "zyx");
+    // A pack's page steps through the list by slot, held at both ends.
+    const u8 ord[4] = { 7, 2, 9, 4 };
+    equal("index of a slot", index_in(ord, 4, 9), 2);
+    equal("a slot not in the list", index_in(ord, 4, 5), 4);
+    equal("next pack", next_slot(ord, 4, 2, 1), 9);
+    equal("previous pack", next_slot(ord, 4, 2, -1), 7);
+    equal("held at the end", next_slot(ord, 4, 4, 3), 4);
+    equal("held at the start", next_slot(ord, 4, 7, -2), 7);
+    equal("a slot gone: the first", next_slot(ord, 4, 5, 1), 7);
+    // YOUR SOUND's rows: by the figure shown, largest first, equal ones in the stack's order.
+    Op1fStack st;
+    memset(&st, 0, sizeof st);
+    const char* nm[5] = { "A", "B", "C", "D", "E" };
+    const unsigned nw[5] = { 10, 300, 0, 40, 40 }, pk[5] = { 500, 200, 150, 90, 90 };
+    for (int i = 0; i < 5; ++i) { strcpy(st.row[i].name, nm[i]); st.row[i].now = nw[i]; st.row[i].peak = pk[i]; }
+    st.count = 5;
+    u8 so[OP1F_STACK_ROWS];
+    m = sort_stack(&st, 1, so);
+    for (unsigned i = 0; i < m; ++i) got[i] = st.row[so[i]].name[0];
+    got[m] = 0;
+    same("stack by peak", got, "ABCDE");
+    m = sort_stack(&st, 0, so);
+    for (unsigned i = 0; i < m; ++i) got[i] = st.row[so[i]].name[0];
+    got[m] = 0;
+    same("stack by now", got, "BDEAC");
+    st.count = 99;
+    equal("a stack's count held to its rows", sort_stack(&st, 1, so), OP1F_STACK_ROWS);
+    equal("no stack: no rows", sort_stack(0, 1, so), 0);
+    // The words.
+    equal("udiv", udiv(4000000000u, 60u), 66666666u);
+    equal("udiv small", udiv(59u, 60u), 0);
+    equal("udiv by nothing", udiv(5u, 0u), 0);
+    live_text(t, 1); same("synth 2", t, "SYNTH 2");
+    live_text(t, 7); same("synth 8", t, "SYNTH 8");
+    live_text(t, 8); same("the drum", t, "DRUM");
+    ago_text(t, 59); same("under a minute", t, "JUST NOW");
+    ago_text(t, 60); same("a minute", t, "1 MIN AGO");
+    ago_text(t, 200); same("three minutes", t, "3 MIN AGO");
+    same("why budget", why_text(OP1F_LOST_BUDGET), "THE SOUND RAN OUT OF TIME");
+    same("why slow", why_text(OP1F_LOST_SLOW), "ONE CALL TOOK TOO LONG");
+    same("why slow until a pick", why_text(OP1F_LOST_SLOW_PICK), "ONE CALL TOOK TOO LONG");
+    same("why memory", why_text(OP1F_LOST_MEMORY), "NO MEMORY LEFT");
+    same("why its memory", why_text(OP1F_LOST_ITS_MEMORY), "NO MEMORY LEFT");
+    same("why too many", why_text(OP1F_LOST_TOO_MANY), "TOO MANY SOUND PACKS");
+    same("why form", why_text(OP1F_LOST_FORM), "ITS FILE IS NOT IN ORDER");
+    same("why unknown", why_text(99), "");
+    headline_text(t, "FX_TRAIN", OP1F_LOST_BUDGET); same("switched off", t, "fx train switched off");
+    headline_text(t, "FX_TRAIN", OP1F_LOST_MEMORY); same("left out at the start", t, "fx train left out");
+    headline_text(t, "FX_TRAIN", OP1F_LOST_SLOW_PICK); same("slow: switched off", t, "fx train switched off");
+    part_text(t, 2, "SYNTH 2"); same("its effect on synth 2", t, "ITS EFFECT ON SYNTH 2");
+    part_text(t, 6, ""); same("its memory ask", t, "ITS MEMORY ASK");
+    part_text(t, 9, "DRUM"); same("an unknown kind", t, "A PART ON DRUM");
+    char where12[12]; memcpy(where12, "ABCDEFGHIJKL", 12);
+    part_text(t, 1, where12); same("a where of twelve letters, no zero", t, "ITS STAGE ON ABCDEFGHIJKL");
+    older_text(t, "pluck", OP1F_LOST_SLOW, 720); same("an older event's line", t, "PLUCK SWITCHED OFF, 12 MIN AGO: ONE CALL TOOK TOO LONG");
+    equal("budget is a sound reason", sound_reason(OP1F_LOST_BUDGET), 1);
+    equal("memory is not a sound reason", sound_reason(OP1F_LOST_MEMORY), 0);
+    equal("a memory ask's kind is memory", memory_reason(OP1F_LOST_FORM, 6), 1);
+    // The moment: the switched part is its pack's row with the share it had; WHAT HAPPENED's lines and their packs.
+    Op1fUsageEvent e0, e1;
+    memset(&e0, 0, sizeof e0);
+    memset(&e1, 0, sizeof e1);
+    e0.reason = OP1F_LOST_BUDGET; e0.pack = 5; e0.to = 190; e0.count = 4;
+    e0.row[0].unit = 1; e0.row[0].pack = 0xff; e0.row[0].share = 380;
+    e0.row[1].unit = 0; e0.row[1].pack = 5; e0.row[1].share = 60;
+    e0.row[2].unit = 0; e0.row[2].pack = 5; e0.row[2].share = 190;
+    e0.row[3].unit = 0; e0.row[3].pack = 3; e0.row[3].share = 120;
+    equal("the switched part: its share", switched_row(&e0), 2);
+    e0.to = 1;
+    equal("the switched part: else its pack's first row", switched_row(&e0), 1);
+    e0.pack = 8;
+    equal("no row of its pack", switched_row(&e0), 4);
+    e0.pack = 5;
+    e1.reason = OP1F_LOST_MEMORY; e1.pack = 3; e1.count = 0;
+    const Op1fUsageEvent* evs[2] = { &e0, &e1 };
+    equal("lines: the event, its 4 rows, 1 older", happened_lines(evs, 2), 6);
+    equal("no events, no lines", happened_lines(evs, 0), 0);
+    equal("line 0 opens the event's pack", happened_pack(evs, 2, 0), 5);
+    equal("the unit's row opens nothing", happened_pack(evs, 2, 1), NO_PACK);
+    equal("a pack's row opens its pack", happened_pack(evs, 2, 4), 3);
+    equal("an older event opens its pack", happened_pack(evs, 2, 5), 3);
+    equal("past the lines", happened_pack(evs, 2, 6), NO_PACK);
+    e0.count = 40;
+    equal("a moment's count held to its rows", moment_rows(&e0), OP1F_MOMENT_ROWS);
+
     if (failed) { printf("perfs host test: %d FAILED\n", failed); return 1; }
     printf("perfs host test: ok\n");
     return 0;
