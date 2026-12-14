@@ -218,6 +218,17 @@ int main() {
     st.count = 99;
     equal("a stack's count held to its rows", sort_stack(&st, 1, so), OP1F_STACK_ROWS);
     equal("no stack: no rows", sort_stack(0, 1, so), 0);
+    // Base 77: at PEAK the title and the unit's engine row are the moment's sound; at NOW the sound in play.
+    st.live = 2; st.peak_live = 8;
+    strcpy(st.row[0].name, "SYNTH ENGINE"); strcpy(st.row[0].where, "ENGINE"); st.row[0].unit = 1;
+    strcpy(st.row[1].name, "fx train"); strcpy(st.row[1].where, "ENGINE"); st.row[1].unit = 0;
+    strcpy(st.row[2].name, "EXTRA 3"); strcpy(st.row[2].where, "ENGINES"); st.row[2].unit = 1;
+    equal("the title at peak: the moment's sound", shown_live(&st, 1), 8);
+    equal("the title at now: the sound in play", shown_live(&st, 0), 2);
+    same("the engine row at peak", stack_row_name(&st, &st.row[0], 1), "DRUM ENGINE");
+    same("the engine row at now", stack_row_name(&st, &st.row[0], 0), "SYNTH ENGINE");
+    same("a pack's engine part keeps its name", stack_row_name(&st, &st.row[1], 1), "fx train");
+    same("a unit's row of another where keeps its name", stack_row_name(&st, &st.row[2], 1), "EXTRA 3");
     // The words.
     equal("udiv", udiv(4000000000u, 60u), 66666666u);
     equal("udiv small", udiv(59u, 60u), 0);
@@ -247,7 +258,10 @@ int main() {
     older_text(t, "pluck", OP1F_LOST_SLOW, 720); same("an older event's line", t, "PLUCK SWITCHED OFF, 12 MIN AGO: ONE CALL TOOK TOO LONG");
     equal("budget is a sound reason", sound_reason(OP1F_LOST_BUDGET), 1);
     equal("memory is not a sound reason", sound_reason(OP1F_LOST_MEMORY), 0);
-    equal("a memory ask's kind is memory", memory_reason(OP1F_LOST_FORM, 6), 1);
+    equal("a memory ask not in order: no memory lines", memory_reason(OP1F_LOST_FORM, 4096), 0);       // base 77
+    equal("no memory left, what it asked known: memory lines", memory_reason(OP1F_LOST_MEMORY, 4096), 1);
+    equal("no memory left, what it asked not known: none", memory_reason(OP1F_LOST_MEMORY, 0), 0);
+    equal("its stage left aside: none", memory_reason(OP1F_LOST_ITS_MEMORY, 4096), 0);
     // The moment: the switched part is its pack's row with the share it had; WHAT HAPPENED's lines and their packs.
     Op1fUsageEvent e0, e1;
     memset(&e0, 0, sizeof e0);

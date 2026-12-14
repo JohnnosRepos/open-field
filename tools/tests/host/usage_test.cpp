@@ -80,8 +80,8 @@ extern "C" unsigned op1f_guard_slow(unsigned slot, unsigned least, Op1fGuardSlow
 volatile unsigned op1f_usage_audio[3];                  // op1f_audio: the audio handler's cycles, blocks and longest block
 u32 op1f_measure_block_most;
 extern "C" {
-u32 mock_record_start[2];                               // base 77: records 3 and 5's start words
-u32 mock_record_last[4];                                // the engine's, the effect's, the master's and the tape's last durations
+u32 mock_record_start[2];                               // base 77: the start words of the ENGINE and FX AND LFO rows
+u32 mock_record_last[4];                                // the four rows' duration words: ENGINE, FX AND LFO, MASTER EFFECT, TAPE
 volatile unsigned op1f_usage_extra_now;                 // base 59's extra sound + 1 while it renders
 }
 
@@ -497,9 +497,9 @@ int main() {
         op1f_usage_extra_now = 0;
         op1f_usage_live();
         op1f_usage_part_add(1, 30000, OP1F_USAGE_KIND_ENGINE);          // the live engine
-        mock_record_start[0] = 1000; mock_record_start[1] = 900;        // record 5 not yet begun: an LFO in the voice loop
+        mock_record_start[0] = 1000; mock_record_start[1] = 900;        // FX AND LFO's word began first: a wave to ENGINE
         op1f_usage_part_add(2, 1000, OP1F_USAGE_KIND_LFO);
-        mock_record_start[1] = 1100;                                    // record 5 begun: the lane LFO
+        mock_record_start[1] = 1100;                                    // FX AND LFO's word began later: a wave to FX AND LFO
         op1f_usage_part_add(2, 500, OP1F_USAGE_KIND_LFO);
         op1f_usage_part_add(0, 20000, OP1F_USAGE_KIND_EFFECT);          // fx train's train in the sound's effect
         op1f_usage_sub(0, 4000);                                        // kind 0 here: the same pack's run inside it
@@ -779,6 +779,92 @@ int main() {
         op1f_usage_audio[1] = 42u;
         op1f_usage_block(5, 0, sounds, costs);
         CHECK(op1f_usage_watch[1] == 650000u && op1f_usage_rows[0].block == 42u && op1f_usage_rows[1].block == 41u);
+    }
+    // The blocks of the cases below: the live engine (fx train's part) in each, a pack's effect inside the sound's effect
+    // and a master stage after the live render when asked; 300,000 cycles a block, the effect's on top.
+    u32 busy = 0;
+    auto blocks = [&](u32 from, u32 to, u32 live, u32 effect, u32 after) {
+        u32 sounds[1] = { 0 }, costs[1] = { 0 };
+        for (u32 b = from; b < to; ++b) {
+            op1f_usage_audio[1] = b;
+            op1f_usage_live();
+            op1f_usage_part_add(0, 60000, OP1F_USAGE_KIND_ENGINE);
+            if (effect) op1f_usage_part_add(1, effect, OP1F_USAGE_KIND_EFFECT);
+            mock_record_last[0] = 160000; mock_record_last[1] = 40000u + effect; mock_record_last[2] = 30000; mock_record_last[3] = 20000;
+            op1f_usage_block(live, 0, sounds, costs);
+            if (after) op1f_usage_part_add(2, after, OP1F_USAGE_KIND_STAGE);
+            busy += 300000u + effect;
+            op1f_usage_audio[0] = busy;
+        }
+    };
+    auto pack_row = [&](const char* where) -> const Op1fStackRow* {
+        for (u32 i = 0; i < stack.count; ++i)
+            if (!stack.row[i].unit && strcmp(stack.row[i].where, where) == 0) return &stack.row[i];
+        return 0;
+    };
+    {
+        CASE("base 77 review: a pack's effect off for a period, then back in the same place: it counts from 0 again "
+             "(NOW and FREE), not from its old total");
+        fresh_start();
+        busy = 0;
+        blocks(512, 512u * 3u + 2u, 3, 58050, 0);                      // the effect in the moment: 100 per mille
+        next_period(1600000000u);
+        const Op1fStackRow* fx = pack_row("EFFECT");
+        CHECK(fx != 0 && fx->now > 0u && fx->peak == 100u);
+        blocks(512u * 3u + 2u, 1700, 3, 0, 0);                          // off for a period: its place freed
+        next_period(1600000000u);
+        u32 keys = 0;
+        for (u32 k = 0; k < (u32)OP1F_USAGE_PARTS; ++k)
+            if (((op1f_usage_parts[k].key >> 16) & 0xffu) == (u32)OP1F_USAGE_KIND_EFFECT) ++keys;
+        CHECK(keys == 0);
+        fx = pack_row("EFFECT");
+        CHECK(fx != 0 && fx->now == 0u && fx->peak == 100u);           // the moment's part, gone since
+        u32 off = stack.free;
+        blocks(1700, 1800, 3, 58050, 0);                                // back, fewer blocks than its old total
+        next_period(1600000000u);
+        fx = pack_row("EFFECT");
+        CHECK(fx != 0 && fx->now > 0u && fx->peak == 100u);
+        CHECK(stack.free + 90u <= off);                                 // counted in FREE again
+    }
+    {
+        CASE("base 77 review: a master stage after the live render is in its block's split: its PEAK, off THE REST, "
+             "counted once in FREE, its where MASTER");
+        fresh_start();
+        busy = 0;
+        blocks(512, 512u * 3u + 2u, 3, 0, 29025);                       // 50 per mille, after the live render
+        next_period(1600000000u);
+        const Op1fStackRow* stage = pack_row("MASTER");
+        CHECK(stage != 0 && stage->peak == 50u && stage->now > 0u);
+        u32 sum = 0;
+        for (u32 i = 0; i < stack.count; ++i) sum += stack.row[i].peak;
+        CHECK(sum == stack.total_peak && stack.total_peak == 517u);
+        CHECK(stack.free >= 380u && stack.free <= 386u);                // as with no stage: inside the same 300,000
+        CHECK(sa.rest_most == 0u);                                      // read at the period; the last block's rest:
+        blocks(512u * 3u + 2u, 512u * 3u + 4u, 3, 0, 29025);
+        CHECK(sa.rest_most == 300000u - (100000u + 40000u + 30000u + 20000u + 60000u + 29025u));
+    }
+    {
+        CASE("base 77 review: PEAK's sound is the moment's (peak_live), NOW's the sound in play; the moment's age in "
+             "seconds holds past 2^32 / 1522 blocks");
+        fresh_start();
+        busy = 0;
+        CHECK(stack.peak_live == 0u);
+        blocks(512, 512u * 3u + 2u, 3, 0, 0);                           // the moment on synth 4
+        next_period(1600000000u);
+        CHECK(stack.live == 3u && stack.peak_live == 3u);
+        blocks(512u * 3u + 2u, 1700, 8, 0, 0);                          // the drum, no new moment
+        next_period(1600000000u);
+        CHECK(stack.live == 8u && stack.peak_live == 3u);
+        u32 at = sd.peak.block;
+        op1f_usage_audio[1] = at + 689u;                                // a second
+        next_period(1600000000u);
+        CHECK(stack.peak_age == 1u);
+        op1f_usage_audio[1] = at + 0x40000000u;                         // about 18 days
+        next_period(1600000000u);
+        CHECK(stack.peak_age >= 1558000u && stack.peak_age <= 1559300u);
+        op1f_usage_audio[1] = at + 0xffffffffu;
+        next_period(1600000000u);
+        CHECK(stack.peak_age >= 6233000u && stack.peak_age <= 6235000u);
     }
     if (failures == 0) printf("usage host test: ok, %d cases\n", cases);
     else printf("usage host test: %d failure(s)\n", failures);

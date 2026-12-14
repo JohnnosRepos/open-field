@@ -18,7 +18,7 @@ HOST = os.path.join(ROOT, "tools", "tests", "host")
 MODULE = os.path.join(ROOT, "module")
 HARNESS = os.path.join(HOST, "usage_test.cpp")
 VSWHERE = os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), "Microsoft Visual Studio", "Installer", "vswhere.exe")
-FEWEST_CASES = 21                                         # base 77: the events, FREE by the second heaviest
+FEWEST_CASES = 24                                         # base 77: the events, FREE by the second heaviest, the review
 
 
 def vcvarsall():
@@ -109,6 +109,20 @@ class Usage(unittest.TestCase):
         self.assertLess(body.index("live_render(r0, r1, r2)"), body.index("USAGE_BLOCK("))
         self.assertIn("| 77 |", load("docs", "base.md"))
         self.assertIn("`op1f_sound_free_1`", load("docs", "base.md"))
+
+    def test_base_77_each_kind_named_by_a_unit_of_the_base(self):
+        # The kind of a part comes from its unit's own source name (__BASE_FILE__): a unit renamed would give kind 0.
+        sources = load("packs", "base.json")["sources"]
+        for header, start, least in (("build_b75_usage_add.h", "constexpr unsigned op1f_usage_kind(", 5),
+                                     ("build_b70_lost.h", "constexpr unsigned op1f_lost_kind(", 6)):
+            text = load("module", header)
+            body = text[text.index(start):]
+            body = body[:body.index("\n}\n")]
+            names = re.findall(r'"(build_\w+)"', body)
+            self.assertGreaterEqual(len(set(names)), least, (header, names))
+            for name in names:
+                self.assertEqual(sources.count("module/%s.cpp" % name), 1, (header, name))
+                self.assertTrue(os.path.exists(os.path.join(MODULE, name + ".cpp")), (header, name))
 
 if __name__ == "__main__":
     unittest.main()

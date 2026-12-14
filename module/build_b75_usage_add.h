@@ -33,12 +33,12 @@ static inline Op1fUsageSound* op1f_usage_at(unsigned slot) {
 }
 
 // Base 77: the same call by its place in the block, for PERFS's stack (module/build_b75_usage.cpp). A part is a pack's
-// slot, the kind of the unit that times it and its place: before the live render (the master's stages and a pack's
-// master effect), inside an extra sound's render (op1f_extra_now not 0), in the live render's part the base reads for
-// the engine's row (record 3: engines, drum engines) or in its part read for the effect's row (record 5: effects,
-// stages), or after the live render. Module/build_b59_extra.cpp writes the phase word around the live render,
-// (count << 2) | phase, so that a word of another block reads as "before the live render". An LFO's wave, the one kind
-// found in both records, is placed by which of the two began last in this block (their start words). The kind comes
+// slot, the kind of the unit that times it and its place: inside an extra sound's render (op1f_extra_now not 0), inside
+// the live render (an engine or a drum engine in the ENGINE row, an effect or a stage in the FX AND LFO row), or before
+// or after it (the master's parts: a pack's master effect, a stage at the master). Module/build_b59_extra.cpp
+// writes the phase word around the live render, (count << 2) | phase, so that a word of another block reads as "before
+// the live render". An LFO's wave inside the live render goes to the row whose duration word began later in this block
+// (the start words our code reads at OP1F_USAGE_RECORDS for the two rows). The kind comes
 // from the unit's own source name (__BASE_FILE__), so that the five units take this header in unchanged. Up to
 // OP1F_USAGE_PARTS parts; a part past them counts in its pack's total alone. The measuring unit frees, on the display
 // thread and masked, a part that ran in no block of a period. Each part keeps its heaviest block and its second
@@ -59,10 +59,11 @@ extern "C" volatile unsigned op1f_usage_extra_now;      // the PC's tests set it
 #else
 extern "C" const volatile unsigned op1f_usage_extra_now OP1F_NAMED("op1f_extra_now");   // module/build_b59_extra.cpp
 #endif
-// The firmware's timing records the base reads (each a 64-bit start word first): record n at its table + n x 0x2c.
+// The words our code reads for the unit's own rows: at OP1F_USAGE_RECORDS + n x OP1F_USAGE_RECORD a start word, and
+// RECORD_LAST bytes on (module/build_b75_usage.cpp) a duration in cycles; n = 3 the ENGINE row, 5 FX AND LFO.
 static const unsigned OP1F_USAGE_RECORDS = 0x0801b240u, OP1F_USAGE_RECORD = 0x2cu;
 #ifdef OP1F_HOST
-extern "C" unsigned mock_record_start[2];               // records 3 and 5's start words, for the PC
+extern "C" unsigned mock_record_start[2];               // the start words for n = 3 and 5, for the PC
 #define OP1F_USAGE_STARTED(n) (mock_record_start[(n) == 3u ? 0 : 1])
 #else
 #define OP1F_USAGE_STARTED(n) (*(volatile unsigned*)(OP1F_USAGE_RECORDS + (n) * OP1F_USAGE_RECORD))

@@ -359,13 +359,13 @@ static u32 grown(u32 total, u32* at, u32 most);       // the period (below)
 
 // ---------------------------------------------------------------- base 77: the stack, on the sound's thread
 
-// The unit's own rows: the live render's two records the base reads (its engine's, its effect's), the master effect's,
-// the tape's (each the firmware's last duration of that record, its low word), and each extra sound's last block
-// (module/build_b59_extra.cpp's own count). A pack's part placed inside one of these is taken off it, so that the rows
-// add up to the block. THE REST is the block less every other row.
+// The unit's own rows: ENGINE, FX AND LFO, MASTER EFFECT and TAPE, each the duration word our code reads at
+// OP1F_USAGE_RECORDS + n x OP1F_USAGE_RECORD + RECORD_LAST (n = UNIT_RECORD, its low word), and each extra sound's last
+// block (module/build_b59_extra.cpp's own count). A pack's part placed inside one of these is taken off it, so that the
+// rows add up to the block. THE REST is the block less every other row.
 enum { U_ENGINE = 0, U_EFFECT = 1, U_MASTER = 2, U_TAPE = 3, UNIT_ROWS = 4, EXTRAS = OP1F_EXTRAS, SOUNDS = 16,
        PARTS = OP1F_USAGE_PARTS, TOP = 8, WINDOW_SHIFT = 9, ROWS = OP1F_STACK_ROWS, WHERE = 12 };
-static const u32 RECORD_LAST = 8u;                    // a record's last duration, after its start
+static const u32 RECORD_LAST = 8u;                    // the duration word's offset from the start word
 static const u32 UNIT_RECORD[UNIT_ROWS] = { 3u, 5u, 10u, 7u };
 static const u32 SOUND_LINE = 900;                    // the guard's line, per mille (module/build_b76_guard.cpp)
 static const u32 START_WINDOWS = 0;                   // windows from the start that give no moment
@@ -472,6 +472,15 @@ extern "C" void op1f_usage_block(u32 live, u32 n, const u32* sounds, const u32* 
     op1f_usage_phase = count << 2 | (u32)OP1F_USAGE_PHASE_AFTER;
     Split* s = &sa.pending;
     if (sa.begun && s->block + 1u == count) {
+        for (u32 k = 0; k < (u32)PARTS && s->parts < (u32)PARTS; ++k) {             // the parts after the live render of
+            const Op1fUsagePart* p = &op1f_usage_parts[k];                          // that block, timed once its split was
+            if (p->key == 0 || p->block != s->block || ((p->key >> 8) & 0xffu) != (u32)OP1F_USAGE_AT_AFTER) continue;   // taken:
+            u32 sum = p->sum;                                                       // in it now, off the rest (no row of
+            if (sum == 0 || sum > 0x7fffffffu) continue;                            // the unit's holds them)
+            s->key[s->parts] = p->key;
+            s->cycles[s->parts] = sum;
+            ++s->parts;
+        }
         s->whole = busy - sa.busy_at;
         if (op1f_usage_watch[0] == count) op1f_usage_watch[1] = s->whole;            // base 77: the block the guard watches
         completed(s);
@@ -559,12 +568,14 @@ static void extra_text(char* to, u32 room, u32 sound) {
     put_text(to, room, t);
 }
 
-// A pack's part's `where`, by its place and its unit's kind.
+// A pack's part's `where`, by its place and its unit's kind; before or after the live render, the master's (as an
+// event's where says it).
 static void part_where(char* to, u32 key) {
     u32 place = (key >> 8) & 0xffu, kind = (key >> 16) & 0xffu;
     static const char* const KIND[6] = { "", "STAGE", "EFFECT", "ENGINE", "ENGINE", "LFO" };
     if (place >= (u32)OP1F_USAGE_AT_EXTRA) extra_text(to, WHERE, place - (u32)OP1F_USAGE_AT_EXTRA);
-    else if (place == (u32)OP1F_USAGE_AT_MASTER || place == (u32)OP1F_USAGE_AT_MASTER_FX) put_text(to, WHERE, "MASTER");
+    else if (place == (u32)OP1F_USAGE_AT_MASTER || place == (u32)OP1F_USAGE_AT_MASTER_FX || place == (u32)OP1F_USAGE_AT_AFTER)
+        put_text(to, WHERE, "MASTER");
     else if (kind != 0 && kind < 6u) put_text(to, WHERE, KIND[kind]);
     else put_text(to, WHERE, place == (u32)OP1F_USAGE_AT_ENGINE ? "ENGINE" : place == (u32)OP1F_USAGE_AT_EFFECT ? "EFFECT" : "");
 }
@@ -583,7 +594,7 @@ static Op1fStackRow* row_new(u32 unit, u32 pack, u32 now, u32 peak, u32 most) {
 
 static u32 held_over(u32 cycles) { return per_mille_over(cycles, BLOCK_CYCLES); }
 
-// The unit's own rows as shown. Base 77: the effect's record holds the sound's lane LFO too: FX AND LFO.
+// The unit's own rows as shown (base 77: the second is FX AND LFO).
 static const char* const UNIT_NAME[UNIT_ROWS] = { "", "FX AND LFO", "MASTER EFFECT", "TAPE" };
 static const char* const UNIT_WHERE[UNIT_ROWS] = { "ENGINE", "FX", "MASTER", "" };
 static const char* unit_name(u32 r, u32 live) { return r == (u32)U_ENGINE ? (live >= 8u ? "DRUM ENGINE" : "SYNTH ENGINE") : UNIT_NAME[r]; }
@@ -669,9 +680,10 @@ static void stack_period(u32 elapsed, u32 fresh) {
         part_second[p] = sum > q->most ? q->most : sum > q->second ? sum : q->second;
         q->most = q->second = 0;
         if (q->key != 0 && sd.part_key[p] == q->key && q->cycles == sd.part_at[p]) {   // ran in no block of the period:
-            q->key = 0;                                                             // its place freed
-            q->cycles = q->sum = q->most = q->second = q->block = 0;
-        }
+            q->key = 0;                                                             // its place freed, and read as free, so
+            q->cycles = q->sum = q->most = q->second = q->block = 0;               // that the display thread's start of it
+            part_key[p] = part_cycles[p] = 0;                                       // begins again (a key back there counts
+        }                                                                           // from 0, as its total does)
     }
     u32 moment = sa.peak_seq != sd.peak_seq;
     if (moment) {
@@ -684,10 +696,12 @@ static void stack_period(u32 elapsed, u32 fresh) {
 
     stack.count = 0;
     stack.live = live;
+    stack.peak_live = sd.peak_seq != 0 ? sd.peak.live : live;
     stack.total_now = all.sound_now;
     stack.total_peak = held_over(sd.peak.whole);
     u32 age = block_now - sd.peak.block;
-    stack.peak_age = sd.peak_seq != 0 ? ((age >> 4) * 1522u) >> 16 : 0u;              // 689 blocks a second
+    u32 seconds = age < (1u << 21) ? (age * 1522u) >> 20 : ((age >> 12) * 1522u) >> 8;    // 689 blocks a second: x
+    stack.peak_age = sd.peak_seq != 0 ? seconds : 0u;                                    // 1522 / 2^20, held in 32 bits
     stack.line = SOUND_LINE;
     u32 sum_now = 0, sum_peak = 0;
     u32 replay = 0;                                                                 // the moment replayed with what runs now

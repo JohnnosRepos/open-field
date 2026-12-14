@@ -87,6 +87,8 @@ struct Op1fStack {
                                // of its peak and its second heaviest block in the last period), at least 0: op1f_sound_free's
     unsigned count;            // rows in use, largest `peak` first
     Op1fStackRow row[OP1F_STACK_ROWS];
+    unsigned peak_live;        // the sound in play at the heaviest moment (as `live`; `live` before any moment): PEAK's
+                               // title and its engine row's name (the rows' names are NOW's)
 };
 
 // A switch-off (or a refused ask) and the moment that caused it, kept until the next start.

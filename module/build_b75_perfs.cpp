@@ -103,7 +103,7 @@ static u32 left_out(u32 reason) {
 }
 // A reason of the sound's time (the moment's bar and its shares), or of memory (what it asked, who held it).
 static u32 sound_reason(u32 reason) { return reason == (u32)OP1F_LOST_BUDGET || reason == (u32)OP1F_LOST_SLOW || reason == (u32)OP1F_LOST_SLOW_PICK; }
-static u32 memory_reason(u32 reason, u32 kind) { return reason == (u32)OP1F_LOST_MEMORY || reason == (u32)OP1F_LOST_ITS_MEMORY || kind == 6u; }
+static u32 memory_reason(u32 reason, u32 asked) { return reason == (u32)OP1F_LOST_MEMORY && asked != 0; }   // base 77: with what it asked
 static const char* const SORT_NAME[SORTS] = { "SOUND", "SCREEN", "MEMORY" };
 // "2 OF 16 IN SOUND"
 static char* rank_text(char* at, u32 rank, u32 of, u32 sort) {
@@ -216,6 +216,16 @@ static u32 next_slot(const u8* order, u32 m, u32 slot, int by) {
 }
 // The stack's rows by the figure shown, largest first; equal figures in the stack's order.
 static u32 figure_of(const Op1fStackRow* r, u32 peak) { return peak ? r->peak : r->now; }
+// Base 77. The sound a figure belongs to: at PEAK the sound in play at the heaviest moment, else the sound in play now.
+static u32 shown_live(const Op1fStack* st, u32 peak) { return peak ? st->peak_live : st->live; }
+// A row's name as shown: the unit's engine row at PEAK named by the moment's sound (the rows' names are NOW's).
+static const char* stack_row_name(const Op1fStack* st, const Op1fStackRow* r, u32 peak) {
+    static const char ENGINE[] = "ENGINE";
+    u32 k = 0;
+    while (k < 7u && r->where[k] == ENGINE[k] && ENGINE[k]) ++k;
+    if (!peak || !r->unit || k != 6u || r->where[6] != 0) return r->name;
+    return st->peak_live >= 8u ? "DRUM ENGINE" : "SYNTH ENGINE";
+}
 static u32 sort_stack(const Op1fStack* st, u32 peak, u8* order) {
     u32 n = st ? (st->count < (u32)OP1F_STACK_ROWS ? st->count : (u32)OP1F_STACK_ROWS) : 0u;
     for (u32 i = 0; i < n; ++i) {
@@ -718,13 +728,13 @@ static void paint_sound(u16* fb) {
     scroll(n, ROWS);
     say_none(P_SL, P_ROW);
     say_none(P_PSL, PLACES);
-    if (st) { live_text(t, st->live); lower(t); say(P_T, t); } else say(P_T, "your sound");
+    if (st) { live_text(t, shown_live(st, s.peak)); lower(t); say(P_T, t); } else say(P_T, "your sound");
     for (u32 r = 0; r < (u32)ROWS; ++r) {
         u32 line = s.first + r, p = (u32)P_ROW + (r << 2);
         say(p + 1, ""); say(p + 2, "");
         if (line >= n) { say(p, ""); say(p + 3, ""); continue; }
         const Op1fStackRow* row = &st->row[sorder[line]];
-        name_text(t, row->name); say(p, t);
+        name_text(t, stack_row_name(st, row, s.peak)); say(p, t);
         u32 f = figure_of(row, s.peak);
         if (row->off && !f) t[0] = 0; else percent_text(t, f);
         say(p + 3, t);
@@ -780,7 +790,7 @@ static void paint_happened(u16* fb, u32 kept) {
     char t[WORD];
     const Op1fUsageEvent* e = ev[0];
     s.shown_events = events_now();
-    u32 rows = moment_rows(e), lines = happened_lines(ev, kept), sound = sound_reason(e->reason), memory = memory_reason(e->reason, e->kind);
+    u32 rows = moment_rows(e), lines = happened_lines(ev, kept), sound = sound_reason(e->reason), memory = memory_reason(e->reason, e->asked);
     if (s.chosen >= lines) s.chosen = lines - 1u;
     say_none(P_SL, P_T);
     say_none(P_PSL, P_WP);
