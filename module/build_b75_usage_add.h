@@ -32,18 +32,111 @@ static inline Op1fUsageSound* op1f_usage_at(unsigned slot) {
     return u;
 }
 
+// Base 77: the same call by its place in the block, for PERFS's stack (module/build_b75_usage.cpp). A part is a pack's
+// slot, the kind of the unit that times it and its place: before the live render (the master's stages and a pack's
+// master effect), inside an extra sound's render (op1f_extra_now not 0), in the live render's part the base reads for
+// the engine's row (record 3: engines, drum engines) or in its part read for the effect's row (record 5: effects,
+// stages), or after the live render. Module/build_b59_extra.cpp writes the phase word around the live render,
+// (count << 2) | phase, so that a word of another block reads as "before the live render". An LFO's wave, the one kind
+// found in both records, is placed by which of the two began last in this block (their start words). The kind comes
+// from the unit's own source name (__BASE_FILE__), so that the five units take this header in unchanged. Up to
+// OP1F_USAGE_PARTS parts; a part past them counts in its pack's total alone. The measuring unit frees, on the display
+// thread and masked, a part that ran in no block of a period.
+enum { OP1F_USAGE_PARTS = 16 };
+enum { OP1F_USAGE_KIND_NONE = 0, OP1F_USAGE_KIND_STAGE = 1, OP1F_USAGE_KIND_EFFECT = 2, OP1F_USAGE_KIND_ENGINE = 3, OP1F_USAGE_KIND_DRUM = 4,
+       OP1F_USAGE_KIND_LFO = 5 };
+enum { OP1F_USAGE_PHASE_BEFORE = 0, OP1F_USAGE_PHASE_LIVE = 1, OP1F_USAGE_PHASE_AFTER = 2 };
+// A part's place: OP1F_USAGE_AT_EXTRA + the extra's sound (0 to 15) inside an extra's render.
+enum { OP1F_USAGE_AT_MASTER = 0, OP1F_USAGE_AT_MASTER_FX = 1, OP1F_USAGE_AT_ENGINE = 2, OP1F_USAGE_AT_EFFECT = 3,
+       OP1F_USAGE_AT_AFTER = 4, OP1F_USAGE_AT_EXTRA = 5 };
+struct Op1fUsagePart { unsigned key, cycles, block, sum, most; };   // key: slot | place << 8 | kind << 16 | 1 << 31
+extern "C" Op1fUsagePart op1f_usage_parts[OP1F_USAGE_PARTS] OP1F_NAMED("op1f_usage_parts");
+extern "C" volatile unsigned op1f_usage_phase OP1F_NAMED("op1f_usage_phase");
+#ifdef OP1F_HOST
+extern "C" volatile unsigned op1f_usage_extra_now;      // the PC's tests set it
+#else
+extern "C" const volatile unsigned op1f_usage_extra_now OP1F_NAMED("op1f_extra_now");   // module/build_b59_extra.cpp
+#endif
+// The firmware's timing records the base reads (each a 64-bit start word first): record n at its table + n x 0x2c.
+static const unsigned OP1F_USAGE_RECORDS = 0x0801b240u, OP1F_USAGE_RECORD = 0x2cu;
+#ifdef OP1F_HOST
+extern "C" unsigned mock_record_start[2];               // records 3 and 5's start words, for the PC
+#define OP1F_USAGE_STARTED(n) (mock_record_start[(n) == 3u ? 0 : 1])
+#else
+#define OP1F_USAGE_STARTED(n) (*(volatile unsigned*)(OP1F_USAGE_RECORDS + (n) * OP1F_USAGE_RECORD))
+#endif
+
+#ifdef __BASE_FILE__
+#define OP1F_USAGE_FILE __BASE_FILE__
+#else
+#define OP1F_USAGE_FILE ""                              // a compiler without it (the PC's tests): kind 0
+#endif
+constexpr bool op1f_usage_starts(const char* s, const char* w) { return *w == 0 || (*s == *w && op1f_usage_starts(s + 1, w + 1)); }
+constexpr bool op1f_usage_has(const char* s, const char* w) { return op1f_usage_starts(s, w) || (*s != 0 && op1f_usage_has(s + 1, w)); }
+constexpr unsigned op1f_usage_kind(const char* f) {
+    return op1f_usage_has(f, "build_r5_stages") ? (unsigned)OP1F_USAGE_KIND_STAGE
+         : op1f_usage_has(f, "build_r6d_effects") ? (unsigned)OP1F_USAGE_KIND_EFFECT
+         : op1f_usage_has(f, "build_r6d_engines") ? (unsigned)OP1F_USAGE_KIND_ENGINE
+         : op1f_usage_has(f, "build_b63_drum_voices") ? (unsigned)OP1F_USAGE_KIND_DRUM
+         : op1f_usage_has(f, "build_r11_lfos") ? (unsigned)OP1F_USAGE_KIND_LFO : (unsigned)OP1F_USAGE_KIND_NONE;
+}
+
+// The place of a call of `kind` now, in the block whose count is `count`.
+static inline unsigned op1f_usage_place(unsigned kind, unsigned count) {
+    unsigned extra = op1f_usage_extra_now;
+    if (extra != 0) return (unsigned)OP1F_USAGE_AT_EXTRA + ((extra - 1u) & 15u);
+    unsigned word = op1f_usage_phase;
+    unsigned phase = ((word ^ (count << 2)) >> 2) == 0 ? (word & 3u) : (unsigned)OP1F_USAGE_PHASE_BEFORE;
+    if (phase == (unsigned)OP1F_USAGE_PHASE_BEFORE)
+        return kind == (unsigned)OP1F_USAGE_KIND_EFFECT ? (unsigned)OP1F_USAGE_AT_MASTER_FX : (unsigned)OP1F_USAGE_AT_MASTER;
+    if (phase != (unsigned)OP1F_USAGE_PHASE_LIVE) return (unsigned)OP1F_USAGE_AT_AFTER;
+    if (kind == (unsigned)OP1F_USAGE_KIND_ENGINE || kind == (unsigned)OP1F_USAGE_KIND_DRUM) return (unsigned)OP1F_USAGE_AT_ENGINE;
+    if (kind == (unsigned)OP1F_USAGE_KIND_STAGE || kind == (unsigned)OP1F_USAGE_KIND_EFFECT) return (unsigned)OP1F_USAGE_AT_EFFECT;
+    return (int)(OP1F_USAGE_STARTED(5u) - OP1F_USAGE_STARTED(3u)) > 0 ? (unsigned)OP1F_USAGE_AT_EFFECT
+                                                                      : (unsigned)OP1F_USAGE_AT_ENGINE;
+}
+
+static inline void op1f_usage_part_add(unsigned slot, unsigned took, unsigned kind) {
+    unsigned count = op1f_usage_audio[OP1F_AUDIO_COUNT];
+    unsigned key = (slot & 0xffu) | op1f_usage_place(kind, count) << 8 | kind << 16 | 0x80000000u;
+    Op1fUsagePart* p = op1f_usage_parts;
+    Op1fUsagePart* spare = 0;
+    for (unsigned k = 0; k < (unsigned)OP1F_USAGE_PARTS; ++k, ++p) {
+        if (p->key == key) break;
+        if (p->key == 0 && spare == 0) spare = p;
+    }
+    if (p == op1f_usage_parts + OP1F_USAGE_PARTS) {
+        if (spare == 0) return;
+        p = spare;
+        p->key = key;
+        p->block = count;
+        p->sum = 0;
+    }
+    if (p->block != count) {
+        if (p->sum > p->most && p->sum <= 0x7fffffffu) p->most = p->sum;
+        p->block = count;
+        p->sum = 0;
+    }
+    p->sum += took;
+    p->cycles += took;
+}
+
 static inline void op1f_usage_add(unsigned slot, unsigned took) {
+    enum : unsigned { HERE = op1f_usage_kind(OP1F_USAGE_FILE) };
     Op1fUsageSound* u = op1f_usage_at(slot);
     u->sum += took;
     u->cycles += took;
+    op1f_usage_part_add(slot, took, HERE);
 }
 
 // A call inside one of the slot's own, counted to another pack: taken off within the same block, before the add of the
 // call around it (the block's sum may stand below 0 between the two).
 static inline void op1f_usage_sub(unsigned slot, unsigned took) {
+    enum : unsigned { HERE = op1f_usage_kind(OP1F_USAGE_FILE) };
     Op1fUsageSound* u = op1f_usage_at(slot);
     u->sum -= took;
     u->cycles -= took;
+    op1f_usage_part_add(slot, 0u - took, HERE);
 }
 
 #endif

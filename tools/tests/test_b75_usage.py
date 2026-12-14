@@ -93,5 +93,22 @@ class Usage(unittest.TestCase):
             self.assertEqual(text.count(add), 1, (source, add))
 
 
+    def test_base_77_free_for_packs_and_the_live_render_marked(self):
+        recipe = load("packs", "base.json")
+        for name in ("op1f_sound_free", "op1f_sound_free_1"):
+            self.assertEqual(recipe["exports"].count(name), 1, name)
+        for name in ("op1f_usage_stack", "op1f_usage_block", "op1f_usage_live", "op1f_usage_parts"):
+            self.assertNotIn(name, recipe["exports"], name)       # the page's and the units', no pack's
+        source = load("module", "build_b75_usage.cpp")
+        self.assertIn('extern "C" const unsigned op1f_sound_free_1 OP1F_NAMED("op1f_sound_free_1");', source)
+        self.assertIn("const unsigned op1f_sound_free_1 = 1;", source)
+        extra = load("module", "build_b59_extra.cpp")
+        body = extra[extra.index("static u32 live_timed("):]
+        body = body[:body.index("\n}\n")]
+        self.assertLess(body.index("USAGE_LIVE();"), body.index("live_render(r0, r1, r2)"))
+        self.assertLess(body.index("live_render(r0, r1, r2)"), body.index("USAGE_BLOCK("))
+        self.assertIn("| 77 |", load("docs", "base.md"))
+        self.assertIn("`op1f_sound_free_1`", load("docs", "base.md"))
+
 if __name__ == "__main__":
     unittest.main()

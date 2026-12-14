@@ -31,10 +31,18 @@ static int line_count;
 Op1fCards2 op1f_cards_2;
 extern "C" int op1f_cards_verdict(unsigned slot) { return (int)verdicts[slot]; }
 extern "C" void op1f_cards_lists() {}
+static char stack_line[400];                     // base 77: the stack's line, kept apart from the packs' lines
+static int stack_lines;
 extern "C" void op1f_log(int level, const char* file, int line, const char* format, ...) {
-    (void)level; (void)file; (void)line;
+    (void)level; (void)file;
     va_list a;
     va_start(a, format);
+    if (line == 4) {
+        vsnprintf(stack_line, sizeof stack_line, format, a);
+        ++stack_lines;
+        va_end(a);
+        return;
+    }
     if (line_count < 16) vsnprintf(lines[line_count], sizeof lines[0], format, a);
     va_end(a);
     ++line_count;
@@ -53,6 +61,11 @@ extern "C" void op1f_guard_frame() {}                   // base 76: the guard's 
 
 volatile unsigned op1f_usage_audio[3];                  // op1f_audio: the audio handler's cycles, blocks and longest block
 u32 op1f_measure_block_most;
+extern "C" {
+u32 mock_record_start[2];                               // base 77: records 3 and 5's start words
+u32 mock_record_last[4];                                // the engine's, the effect's, the master's and the tape's last durations
+volatile unsigned op1f_usage_extra_now;                 // base 59's extra sound + 1 while it renders
+}
 
 static int failures, cases;
 #define CHECK(c) do { if (!(c)) { ++failures; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
@@ -95,6 +108,13 @@ static void fresh_start() {
         op1f_cards_2.slots[i].first = 0x10000000u + i * 0x100000u;
         op1f_cards_2.slots[i].end = op1f_cards_2.slots[i].first + 1000u * (i + 1u);
     }
+    memset(&sa, 0, sizeof sa);                          // base 77: the stack
+    memset(&sd, 0, sizeof sd);
+    memset(&stack, 0, sizeof stack);
+    memset(op1f_usage_parts, 0, sizeof op1f_usage_parts);
+    op1f_usage_phase = 0;
+    op1f_usage_extra_now = 0;
+    stack_lines = 0;
     mock_cycles = 0xfff00000u;                          // the counter wraps inside the first period
     op1f_usage_frame();                                 // the first frame: the start
 }
@@ -438,6 +458,115 @@ int main() {
         put(&v, " ");
         put_u32(&v, 4294967295u);
         CHECK(strcmp(line, "0 4294967295") == 0);
+    }
+    {
+        CASE("base 77: a pack's part is placed by its kind and the phase, and taken off the unit's row it ran in");
+        fresh_start();
+        op1f_usage_audio[1] = 100;                                      // block 100
+        op1f_usage_part_add(0, 5000, OP1F_USAGE_KIND_STAGE);            // before the live render: the master's stage
+        op1f_usage_part_add(0, 7000, OP1F_USAGE_KIND_EFFECT);           // the master's effect, a pack's
+        op1f_usage_extra_now = 3;                                       // an extra on synth 3
+        op1f_usage_part_add(1, 2000, OP1F_USAGE_KIND_ENGINE);
+        op1f_usage_extra_now = 0;
+        op1f_usage_live();
+        op1f_usage_part_add(1, 30000, OP1F_USAGE_KIND_ENGINE);          // the live engine
+        mock_record_start[0] = 1000; mock_record_start[1] = 900;        // record 5 not yet begun: an LFO in the voice loop
+        op1f_usage_part_add(2, 1000, OP1F_USAGE_KIND_LFO);
+        mock_record_start[1] = 1100;                                    // record 5 begun: the lane LFO
+        op1f_usage_part_add(2, 500, OP1F_USAGE_KIND_LFO);
+        op1f_usage_part_add(0, 20000, OP1F_USAGE_KIND_EFFECT);          // fx train's train in the sound's effect
+        op1f_usage_sub(0, 4000);                                        // kind 0 here: the same pack's run inside it
+        u32 keys = 0;
+        for (u32 k = 0; k < (u32)OP1F_USAGE_PARTS; ++k) if (op1f_usage_parts[k].key) ++keys;
+        CHECK(keys == 8);                                               // the sub of kind 0 a part of its own
+        mock_record_last[0] = 100000; mock_record_last[1] = 40000; mock_record_last[2] = 30000; mock_record_last[3] = 8000;
+        u32 sounds[1] = { 2 }, costs[1] = { 50000 };
+        op1f_usage_audio[0] = 1000000;
+        op1f_usage_block(1, 1, sounds, costs);
+        CHECK(sa.pending.unit[U_ENGINE] == 100000u - 30000u - 1000u);
+        CHECK(sa.pending.unit[U_EFFECT] == 40000u - 500u - 20000u);
+        CHECK(sa.pending.unit[U_MASTER] == 30000u - 7000u);
+        CHECK(sa.pending.unit[U_TAPE] == 8000u);
+        CHECK(sa.pending.extra[0] == 48000u);
+        CHECK(sa.pending.parts == 7u);                                  // the kind-0 sub alone stands below 0: left out
+        op1f_usage_audio[1] = 101;                                      // the next block: the one before gets its whole
+        op1f_usage_audio[0] = 1000000 + 400000;
+        op1f_usage_block(1, 0, sounds, costs);
+        CHECK(sa.top_n == 1 && sa.top[0].whole == 400000u && sa.top[0].block == 100u);
+        CHECK(sa.rest_most == 400000u - (69000u + 19500u + 23000u + 8000u + 48000u + 5000u + 7000u + 2000u + 30000u + 1000u + 500u + 20000u));
+    }
+    {
+        CASE("base 77: the moment is a window's eighth heaviest block; the stack adds up; FREE; the line");
+        fresh_start();
+        u32 busy = 0, sounds[1] = { 0 }, costs[1] = { 0 };
+        for (u32 b = 512; b < 512u * 3u + 2u; ++b) {                     // two windows whole, of blocks 300,000 cycles
+            op1f_usage_audio[1] = b;
+            op1f_usage_live();
+            op1f_usage_part_add(0, 60000, OP1F_USAGE_KIND_ENGINE);
+            mock_record_last[0] = 160000; mock_record_last[1] = 40000; mock_record_last[2] = 30000; mock_record_last[3] = 20000;
+            op1f_usage_block(3, 0, sounds, costs);
+            busy += (b == 600u || b == 700u) ? 560000u : 300000u;       // two heavy blocks in the first window: no moment
+            op1f_usage_audio[0] = busy;
+        }
+        CHECK(sa.peak_seq >= 1u && sa.peak.whole == 300000u);
+        op1f_usage_audio[0] += 0;
+        next_period(1600000000u);
+        CHECK(stack.total_peak == 517u);                                // 300,000 of 580,498
+        CHECK(stack.free == 0u);                                        // the period's two heavy blocks in the replay: the
+        CHECK(op1f_sound_free() == 0u);                                 // rest's heaviest block 534 + the other rows' 430
+        u32 sum = 0, found = 0;
+        for (u32 i = 0; i < stack.count; ++i) {
+            sum += stack.row[i].peak;
+            if (strcmp(stack.row[i].name, "fx train") == 0 && strcmp(stack.row[i].where, "ENGINE") == 0 && stack.row[i].unit == 0) found = 1;
+            if (i > 0) CHECK(stack.row[i - 1u].peak >= stack.row[i].peak);
+        }
+        CHECK(found);
+        CHECK(sum == stack.total_peak);
+        CHECK(strcmp(stack.row[stack.count - 1u].name, "THE REST") == 0 || stack.row[stack.count - 1u].peak <= stack.row[0].peak);
+        CHECK(stack.live == 3u);
+        CHECK(stack_lines == 1 && strncmp(stack_line, "usage: stack synth 4: ", 22) == 0 && strlen(stack_line) < 260u);
+        printf("  %s\n", stack_line);
+        // A pack's effect coupled after the moment, in the same window (no new moment): its heaviest block counts at once.
+        for (u32 b = 512u * 3u + 2u; b < 1900u; ++b) {
+            op1f_usage_audio[1] = b;
+            op1f_usage_live();
+            op1f_usage_part_add(0, 60000, OP1F_USAGE_KIND_ENGINE);
+            op1f_usage_part_add(1, 58050, OP1F_USAGE_KIND_EFFECT);      // 100 per mille, inside the effect's record
+            mock_record_last[1] = 40000u + 58050u;
+            op1f_usage_block(3, 0, sounds, costs);
+            busy += 300000u + 58050u;
+            op1f_usage_audio[0] = busy;
+        }
+        u32 seq = sa.peak_seq;
+        next_period(1600000000u);
+        CHECK(sa.peak_seq == seq && stack.total_peak == 517u);          // the moment as it was
+        CHECK(stack.free == 900u - (430u + 87u + 100u));                 // the replay: 617
+        CHECK(op1f_sound_free() == 283u);
+        for (u32 b = 1900u; b < 2000u; ++b) {                           // the effect taken off again
+            op1f_usage_audio[1] = b;
+            op1f_usage_live();
+            op1f_usage_part_add(0, 60000, OP1F_USAGE_KIND_ENGINE);
+            mock_record_last[1] = 40000u;
+            op1f_usage_block(3, 0, sounds, costs);
+            busy += 300000u;
+            op1f_usage_audio[0] = busy;
+        }
+        next_period(1600000000u);
+        CHECK(stack.free == 900u - 517u);                               // a part gone drops out
+    }
+    {
+        CASE("base 77: the widest stack line stays under 260 characters with its prefix");
+        fresh_start();
+        stack.count = OP1F_STACK_ROWS;
+        stack.live = 8;
+        stack.total_now = 65535; stack.total_peak = 65535;
+        for (u32 i = 0; i < stack.count; ++i) {
+            memcpy(stack.row[i].name, "ABCDEFGHIJKLMNO", 16);
+            memcpy(stack.row[i].where, "EXTRA 16", 9);
+            stack.row[i].now = 65535; stack.row[i].peak = 65535;
+        }
+        say_stack(1);
+        CHECK(stack_lines == 1 && strlen(stack_line) + 36u <= 260u + 36u && strlen(stack_line) == 259u);
     }
     if (failures == 0) printf("usage host test: ok, %d cases\n", cases);
     else printf("usage host test: %d failure(s)\n", failures);
