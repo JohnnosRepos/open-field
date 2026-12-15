@@ -186,6 +186,7 @@ CHECKS = [
     "give, base 79: the slot's type by a scan of the slots file's bytes (texts, escapes, nesting, the element's own member), read once a frame, no parse; no list: not now",
     "set save, base 79: a hold at any step drops the work (its list and text freed, its temporary file removed), the save begins again from the read",
     "set save, base 79: a drop while the disk mode is open leaves the temporary file (no file work), removed at the first frame outside the disk mode",
+    "set save, base 79: a slot's type changed between two steps with no hold seen: the last step drops the work (nothing renamed, the set file as it was) and the save begins anew",
     "set save, base 79: another save answers 0 while one is under way, one with no call at the last frame dropped and the new one begun",
     "set save, base 79: a sound's save between two steps leaves the set's temporary file alone",
     "set save, base 79: a rename not made answers OP1F_FAILED, the temporary file removed, the next call begins anew",

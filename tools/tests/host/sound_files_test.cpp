@@ -318,19 +318,24 @@ extern "C" int op1f_keeps_sound_set(u32 host, void* json, char* types, u32 room)
     if (json) json_texts[json] = text + "]";
     return (int)stock_slots[host].size();
 }
-// Base 79: the same in parts, the read of the file's bytes (one read counted; the text the stock slots joined, with white
-// space around each element, or `set_text_given` when a case gives one; a list made when one is given) and one element
+// Base 79: the same in parts, the read of the file's bytes (one read counted, a read with no list, for the types, in
+// types_read; the text the stock slots joined, with white space around each element, or `set_text_given` when a case
+// gives one; a list made when one is given) and one element
 // a call (one parse counted, its text trimmed and given "+m" below eight; a text holding BAD does not parse); the
 // list's text kept as json_texts.
 static std::map<const void*, std::vector<std::string>> set_lists;
 static unsigned sets_put;
 static std::string set_text_given;
+static unsigned types_read;
 extern "C" int op1f_keeps_set_text(u32 host, void* list, void* text) {
-    ++sets_read;
-    events.push_back(format("set read %u", host));
     if (list) {
+        ++sets_read;
+        events.push_back(format("set read %u", host));
         set_lists[list].clear();
         json_texts[list] = "[]";
+    } else {
+        ++types_read;
+        events.push_back(format("types read %u", host));
     }
     if (stock_unread || host > 1) return -1;
     std::string t = set_text_given;
@@ -523,6 +528,7 @@ static void fresh(const char* name) {
     stock_unread = false;
     sets_read = 0;
     sets_parsed_whole = 0;
+    types_read = 0;
     sets_put = 0;
     set_lists.clear();
     set_text_given.clear();
@@ -1471,17 +1477,6 @@ static int set_save_frames(const char* name, unsigned kind, unsigned most = 16, 
     return a;
 }
 
-static void set_slots_made() {
-    for (unsigned k = 0; k < 2; ++k) {
-        stock_slots[k].clear();
-        stock_types[k].clear();
-        for (unsigned i = 0; i < 8; ++i) {
-            stock_slots[k].push_back(format("{%s %u}", k ? "kit" : "patch", i));
-            stock_types[k].push_back(k ? (i < 6 ? "drum" : "dbox") : (i % 2 ? "fm" : "sampler"));
-        }
-    }
-}
-
 // The stock slots files' elements as the unit writes them, each its type (`stock_types`, none when empty) and a name.
 static void typed_slots() {
     for (unsigned k = 0; k < 2; ++k) {
@@ -1490,6 +1485,21 @@ static void typed_slots() {
             stock_slots[k].push_back(stock_types[k][i].empty() ? format("{\"name\": \"sound %zu\"}", i)
                                                                : format("{\"type\": \"%s\", \"name\": \"sound %zu\"}", stock_types[k][i].c_str(), i));
     }
+}
+
+static void set_slots_made() {
+    for (unsigned k = 0; k < 2; ++k) {
+        stock_types[k].clear();
+        for (unsigned i = 0; i < 8; ++i) stock_types[k].push_back(k ? (i < 6 ? "drum" : "dbox") : (i % 2 ? "fm" : "sampler"));
+    }
+    typed_slots();
+}
+
+// The set file a save writes of a kind's stock slots: each element with the base's members.
+static std::string set_written(unsigned k) {
+    std::string t = "[";
+    for (size_t i = 0; i < stock_slots[k].size(); ++i) t += (i ? "," : "") + stock_slots[k][i] + "+m";
+    return t + "]";
 }
 
 static void set_save_cases() {
@@ -1501,7 +1511,7 @@ static void set_save_cases() {
     events.clear();
     unsigned taken = 0;
     int a = set_save_frames("t1/synth_slots", OP1F_KEEP_SYNTH, 16, &taken);
-    std::string want = "[{patch 0}+m,{patch 1}+m,{patch 2}+m,{patch 3}+m,{patch 4}+m,{patch 5}+m,{patch 6}+m,{patch 7}+m]";
+    std::string want = set_written(0), last_kit = stock_slots[1][7] + "+m]";
     check("set save: written, answers 1, the stock slots file read once", a == 1 && sets_read == 1, format("%d %u ", a, sets_read) + joined(events));
     check("set save: the file is the stock file's eight documents, each with the base's members", contents["user/pf/tp/t1/synth_slots.json"] == want,
           contents["user/pf/tp/t1/synth_slots.json"]);
@@ -1511,7 +1521,7 @@ static void set_save_cases() {
     for (const std::string& e : events) raw = raw || e.find(".raw") != std::string::npos;
     check("set save: touches no recording", !raw && contents["user/audio/synth/synth_0.raw"] == "rec0", joined(events));
     a = set_save_frames("t1/drum_slots", OP1F_KEEP_DRUM);
-    check("set save: the drum's set from the drum's slots file", a == 1 && contents["user/pf/tp/t1/drum_slots.json"].find("{kit 7}+m]") != std::string::npos,
+    check("set save: the drum's set from the drum's slots file", a == 1 && contents["user/pf/tp/t1/drum_slots.json"].find(last_kit) != std::string::npos,
           contents["user/pf/tp/t1/drum_slots.json"]);
     // Not now.
     frames(1);
@@ -1564,13 +1574,13 @@ static void set_save_cases() {
     bool steps = per_frame[0] == "set read 0" && per_frame[9].find("json write tmp/op1f_set.json") != std::string::npos
                  && per_frame[9].find("rename") == std::string::npos
                  && per_frame[10].find("rename tmp/op1f_set.json user/pf/tp/t1/synth_slots.json") != std::string::npos;
-    for (unsigned i = 0; i < 8; ++i) steps = steps && per_frame[1 + i] == format("set element 0 %u {patch %u}", i, i);
+    for (unsigned i = 0; i < 8; ++i) steps = steps && per_frame[1 + i] == format("set element 0 %u ", i) + stock_slots[0][i];
     for (unsigned i = 0; i < 10; ++i) steps = steps && answers[i] == 0;
     std::string order;
     for (const std::string& p : per_frame) order += p + " / ";
     check("set save, base 79: one step a frame (the file's bytes, each element, the write, the rename), 0 until the file landed, a second call in a frame moves nothing",
           steps && answers[10] == 1 && !again_moves && contents["user/pf/tp/t1/synth_slots.json"] == want && documents_freed == 1 && sets_read == 1
-          && sets_put == 8 && frees == 2, format("%d %d freed %u frees %u ", answers[10], again_moves, documents_freed, frees) + order);
+          && types_read == 1 && sets_put == 8 && frees == 11, format("%d %d freed %u frees %u ", answers[10], again_moves, documents_freed, frees) + order);
     // The elements found by a scan that respects texts, escapes and the elements' own brackets.
     fresh("set save, the scan");
     calling = 1;
@@ -1601,7 +1611,7 @@ static void set_save_cases() {
     set_slots_made();
     set_text_given = "[{}, {}";
     int open_list = set_save_frames("t1/synth_slots", OP1F_KEEP_SYNTH, 3);
-    bool open = open_list == 0 && sets_read == 1 && sets_put == 1 && sounds.sets_dropped == 1 && picked("json write").empty();
+    bool open = open_list == 0 && sets_read == 3 && sets_put == 0 && sounds.sets_dropped == 0 && picked("json write").empty() && lines.size() == 1;
     check("set save, base 79: an element that does not parse, a file that is no list or a list not closed: not now, nothing written, said once",
           bad && none && open, bad_said + format("%d %d %d %u %u", none, open, open_list, sets_read, sets_put));
     // A slot's type changed between two frames with no hold seen (a write of its element begun and ended between two
@@ -1618,7 +1628,7 @@ static void set_save_cases() {
     typed_slots();
     op1f_sounds_frame();
     int after_give = op1f_sound_give(CARD, 0, "t1/synth_2", OP1F_KEEP_SYNTH, 2);
-    unsigned reads_gives = sets_read;
+    unsigned reads_gives = types_read;
     stock_types[0][2] = "sampler";
     typed_slots();
     a = set_save_frames("t1/synth_slots", OP1F_KEEP_SYNTH, 16);
@@ -1628,8 +1638,8 @@ static void set_save_cases() {
     int after_set = op1f_sound_give(CARD, 0, "t1/synth_2", OP1F_KEEP_SYNTH, 2);
     check("set save, base 79: a slot's type changed between two frames with no hold seen: the next frame's give finds the new type (after a give, after a set save), the file stays",
           gave == 1 && after_give == OP1F_NO_FILE && reads_gives == 2 && a == 1 && after_set == OP1F_NO_FILE && sizes.count("user/audio/synth/synth_2.raw")
-          && !sizes.count("user/pf/tp/t1/synth_2.raw") && sets_read == 4 && sets_parsed_whole == 0,
-          format("%d %d %u %d %d %u %u ", gave, after_give, reads_gives, a, after_set, sets_read, sets_parsed_whole) + joined(events));
+          && !sizes.count("user/pf/tp/t1/synth_2.raw") && sets_read == 1 && types_read == 4 && sets_parsed_whole == 0,
+          format("%d %d %u %d %d %u %u %u ", gave, after_give, reads_gives, a, after_set, sets_read, types_read, sets_parsed_whole) + joined(events));
     // The give's types found by a scan of the bytes that respects texts, escapes and nesting: element [slot]'s own "type".
     fresh("give, the types' scan");
     calling = 1;
@@ -1648,7 +1658,7 @@ static void set_save_cases() {
     int scan_answers[8];
     for (unsigned i = 0; i < 8; ++i) scan_answers[i] = op1f_sound_give(CARD, 0, format("t1/synth_%u", i).c_str(), OP1F_KEEP_SYNTH, i);
     int want_scan[8] = { OP1F_NO_FILE, 1, OP1F_NO_FILE, 1, OP1F_NO_FILE, 1, 1, OP1F_NO_FILE };
-    bool scan_ok = sets_read == 1 && sets_parsed_whole == 0;
+    bool scan_ok = types_read == 1 && sets_parsed_whole == 0;
     std::string scan_said;
     for (unsigned i = 0; i < 8; ++i) {
         scan_ok = scan_ok && scan_answers[i] == want_scan[i] && sizes.count(format("user/audio/synth/synth_%u.raw", i)) == (want_scan[i] == 1 ? 0u : 1u);
@@ -1658,9 +1668,9 @@ static void set_save_cases() {
     op1f_sounds_frame();
     sizes["user/audio/synth/synth_1.raw"] = 4;
     bool no_list = op1f_sound_give(CARD, 0, "t1/synth_1", OP1F_KEEP_SYNTH, 1) == 0 && op1f_sound_give(CARD, 0, "t1/synth_1", OP1F_KEEP_SYNTH, 1) == 0
-                    && sets_read == 2 && sizes.count("user/audio/synth/synth_1.raw");
+                    && types_read == 2 && sizes.count("user/audio/synth/synth_1.raw");
     check("give, base 79: the slot's type by a scan of the slots file's bytes (texts, escapes, nesting, the element's own member), read once a frame, no parse; no list: not now",
-          scan_ok && no_list, scan_said + format("%d %u %u", no_list, sets_read, sets_parsed_whole));
+          scan_ok && no_list, scan_said + format("%d %u %u", no_list, types_read, sets_parsed_whole));
     // A hold seen at a step drops the work; it begins again from the read.
     fresh("set save, a hold at a step");
     calling = 1;
@@ -1673,7 +1683,7 @@ static void set_save_cases() {
     words[A_DISK] = 1;
     a = op1f_sound_set_save(CARD, 0, "t1/drum_slots", OP1F_KEEP_DRUM);
     words[A_DISK] = 0;
-    bool text_dropped = a == 0 && documents_freed == 1 && frees == 1;
+    bool text_dropped = a == 0 && documents_freed == 1 && frees == 4;     // the text and three elements' strings
     for (unsigned f = 0; f < 10; ++f) {                                // the bytes, eight elements, written
         op1f_sounds_frame();
         op1f_sound_set_save(CARD, 0, "t1/drum_slots", OP1F_KEEP_DRUM);
@@ -1691,7 +1701,7 @@ static void set_save_cases() {
     a = set_save_frames("t1/drum_slots", OP1F_KEEP_DRUM, 16, &taken);
     check("set save, base 79: a hold at any step drops the work (its list and text freed, its temporary file removed), the save begins again from the read",
           text_dropped && written && dropped && a == 1 && taken == 11 && sets_read == 3 && picked("set read").size() == 1
-          && contents["user/pf/tp/t1/drum_slots.json"].find("{kit 7}+m]") != std::string::npos,
+          && contents["user/pf/tp/t1/drum_slots.json"].find(last_kit) != std::string::npos,
           format("%d %d %d %d %u %u ", text_dropped, written, dropped, a, taken, sets_read) + joined(events));
     // The disk mode open at a drop: no file work then; the temporary file removed at the first frame outside it.
     fresh("set save, the disk mode at a drop");
@@ -1726,6 +1736,42 @@ static void set_save_cases() {
     check("set save, base 79: a drop while the disk mode is open leaves the temporary file (no file work), removed at the first frame outside the disk mode",
           made && left && removed_after && made_again && left_again && anew,
           format("%d %d %d %d %d %d ", made, left, removed_after, made_again, left_again, anew) + joined(events));
+    // A slot's type changed between two steps with no hold seen (a write of its element begun and ended between them):
+    // the last step's read again finds it, drops the work with nothing renamed, and the save begins anew.
+    {
+        fresh("set save, a type changed between two steps");
+        calling = 1;
+        set_slots_made();
+        a = set_save_frames("t1/synth_slots", OP1F_KEEP_SYNTH, 16);
+        std::string before = contents["user/pf/tp/t1/synth_slots.json"];
+        for (unsigned f = 0; f < 4; ++f) {                             // the bytes, three elements
+            op1f_sounds_frame();
+            op1f_sound_set_save(CARD, 0, "t1/synth_slots", OP1F_KEEP_SYNTH);
+        }
+        stock_types[0][2] = "fm";                                        // a sampler at the save's read
+        typed_slots();
+        events.clear();
+        int answered = 0;
+        for (unsigned f = 0; f < 7; ++f) {                             // five elements, the write, the last step
+            op1f_sounds_frame();
+            answered |= op1f_sound_set_save(CARD, 0, "t1/synth_slots", OP1F_KEEP_SYNTH);
+        }
+        bool restarted = a == 1 && answered == 0 && sounds.sets_dropped == 1 && contents["user/pf/tp/t1/synth_slots.json"] == before
+                         && picked("rename").empty() && !sizes.count("tmp/op1f_set.json") && picked("remove tmp/op1f_set.json").size() == 1;
+        std::string restarted_said = format("%d %d %u ", a, answered, sounds.sets_dropped) + joined(events);
+        for (unsigned f = 0; f < 10; ++f) {                            // anew: the bytes, eight elements, the write
+            op1f_sounds_frame();
+            op1f_sound_set_save(CARD, 0, "t1/synth_slots", OP1F_KEEP_SYNTH);
+        }
+        op1f_sounds_frame();
+        unsigned types_before = types_read;
+        int give = op1f_sound_give(CARD, 0, "t1/synth_0", OP1F_KEEP_SYNTH, 0);   // a give of the frame reads the types
+        int landed = op1f_sound_set_save(CARD, 0, "t1/synth_slots", OP1F_KEEP_SYNTH);
+        bool shared = give == OP1F_NO_FILE && types_read == types_before + 1u;
+        check("set save, base 79: a slot's type changed between two steps with no hold seen: the last step drops the work (nothing renamed, the set file as it was) and the save begins anew",
+              restarted && shared && landed == 1 && contents["user/pf/tp/t1/synth_slots.json"] == set_written(0) && set_written(0) != before,
+              restarted_said + format(" / %d %d %d", shared, landed, give));
+    }
     // One save under way: another answers 0 while it is called each frame; dropped once a frame passes with no call.
     fresh("set save, one under way");
     calling = 1;
@@ -1742,7 +1788,7 @@ static void set_save_cases() {
     a = set_save_frames("t1/drum_slots", OP1F_KEEP_DRUM, 16);
     check("set save, base 79: another save answers 0 while one is under way, one with no call at the last frame dropped and the new one begun",
           first == 0 && other_same_frame == 0 && other == 0 && reads_before == 1 && gone && fresh_one == 0 && sets_read == 2 && a == 1
-          && contents["user/pf/tp/t1/drum_slots.json"].find("{kit 7}+m]") != std::string::npos && !sizes.count("user/pf/tp/t1/synth_slots.json"),
+          && contents["user/pf/tp/t1/drum_slots.json"].find(last_kit) != std::string::npos && !sizes.count("user/pf/tp/t1/synth_slots.json"),
           format("%d %d %d %u %d %d %d %u", first, other_same_frame, other, reads_before, gone, fresh_one, a, sets_read));
     // A sound's save between two steps leaves the set's temporary file alone.
     fresh("set save, a sound's save between");
@@ -1827,7 +1873,8 @@ static void give_cases() {
               format("%d %d %d %d %d ", none[0], none[1], none[2], none[3], none[4]) + joined(events));
         sizes["user/audio/synth/synth_2.raw"] = 4;
         check("give: a slot whose type is not said gives the file it has", op1f_sound_give(CARD, 0, "t1/synth_2", OP1F_KEEP_SYNTH, 2) == 1);
-        check("give: the slots file read once a frame a kind for the types", sets_read == 2 && sets_parsed_whole == 0, format("%u %u", sets_read, sets_parsed_whole));
+        check("give: the slots file read once a frame a kind for the types", types_read == 2 && sets_read == 0 && sets_parsed_whole == 0,
+              format("%u %u %u", types_read, sets_read, sets_parsed_whole));
         frames(1);
         sizes["user/audio/synth/synth_6.raw"] = 4;
         bytes[0x08023214u + 0xeu + 6u] = 1;

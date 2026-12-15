@@ -43,7 +43,8 @@
 //     slots file (the keeps unit's op1f_keeps_sound_set: that file read once). Base 79: in steps, one a frame, each
 //     with one of the firmware's heavy calls (the file's bytes read, one element parsed, the write, the rename), answering 0
 //     until the file has landed: a drum set in one call took up to 135 ms of a frame on an emulated unit with the unit's
-//     timing.
+//     timing. Before the rename the slots file's types are read again (as a give's): a change since the save's read
+//     (a write of a slot between two steps, no hold seen) begins the save anew.
 //   - op1f_sound_give: the slot's own recording file renamed into the pack's folder. Base 79: the slot's type from the
 //     slots file's bytes read in that frame (once a frame a kind for all of the frame's gives) and scanned, no parse.
 //   - op1f_sound_set_load: element [slot] of a set (taken at the list job's read, module/build_b55_folder.h, the slot
@@ -244,7 +245,7 @@ struct Mark { u32 valid, flags; char path[PATH]; };
 // Base 79: a set save under way, keyed by its card, folder, path and kind: its step (SET_NONE: none), the frame of its
 // last call; the list it writes (a JSON value of the firmware's, sixteen bytes), the slots file's text (a firmware
 // string) and the scan's place in it, the elements parsed, the members put; the cycles of the read, of the costliest
-// element, of the write and of the end.
+// element, of the write and of the end; the eight types of the text it read (types_scan), for the end's comparison.
 struct SetSave {
     u32 step, kind, folder, last;
     const Op1fCard* card;
@@ -254,6 +255,7 @@ struct SetSave {
     u32 at, elements;
     int members;
     u32 took[4];
+    char types[SLOTS][TYPE_ROOM];
 };
 
 static struct {
@@ -1242,6 +1244,16 @@ static int types_of(u32 k) {
     return got;
 }
 
+// Whether two rooms of eight types (TYPE_ROOM bytes each) hold the same texts.
+static int types_same(const char* a, const char* b) {
+    for (u32 s = 0; s < (u32)SLOTS * (u32)TYPE_ROOM; s += (u32)TYPE_ROOM)
+        for (u32 c = s; c < s + (u32)TYPE_ROOM; ++c) {
+            if (a[c] != b[c]) return 0;
+            if (!a[c]) break;
+        }
+    return 1;
+}
+
 // The list's end reached: the text freed. Its types serve no give: read at an earlier frame.
 static void set_parsed() {
     string_done(sounds.set.text);
@@ -1290,7 +1302,8 @@ static int set_none(u32 k) {
 // one step a frame (and no step of any set save twice in a frame). A call for another save answers 0 while it is under
 // way; one that had no call at the last frame was dropped at this frame's start (op1f_sounds_frame), and the call begins
 // anew. Every hold of the save's (kind_held), seen at any step, drops the work, so that the file written is the slots as
-// read.
+// read; and so does, at the last step before the rename, a slot's type in the slots file read again that is not the
+// one the save read (a write of a slot begun and ended between two steps, no hold seen), or a read again that fails.
 extern "C" int op1f_sound_set_save(const Op1fCard* card, unsigned folder, const char* name, unsigned kind) {
     if (kind != (unsigned)OP1F_KEEP_SYNTH && kind != (unsigned)OP1F_KEEP_DRUM) return OP1F_BAD_VALUE;
     char json_path[PATH];
@@ -1316,7 +1329,7 @@ extern "C" int op1f_sound_set_save(const Op1fCard* card, unsigned folder, const 
         u32 n = bytes > 0 ? (u32)bytes : 0u, at = 0;
         const char* t = set_chars();
         if (n) at = set_skip(t, 0, n);
-        if (at >= n || t[at] != '[') {
+        if (at >= n || t[at] != '[' || !types_scan(t, n, job->types)) {
             STOCK_JSON_DESTROY(job->document);
             string_done(job->text);
             return set_none(k);
@@ -1374,6 +1387,12 @@ extern "C" int op1f_sound_set_save(const Op1fCard* card, unsigned folder, const 
         sounds.set_left = 0;                                         // a file left by a drop: this write's now
         job->step = SET_WRITTEN;
         job->took[2] = CYCLES_NOW() - began;
+        return 0;
+    }
+    // The slots file read again (this frame's read of the gives' when one was made), its types scanned as the save's
+    // were: another type, or no read, drops the work with nothing renamed; the next call begins anew.
+    if (!types_of(k) || !types_same(&job->types[0][0], &sounds.types[k][0][0])) {
+        set_drop();
         return 0;
     }
     STOCK_JSON_DESTROY(job->document);
