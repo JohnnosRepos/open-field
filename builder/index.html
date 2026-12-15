@@ -3113,7 +3113,8 @@
   function packUpdate(r, v) {
     if (!r || !v || v.picked || !r.unit || !P.updateOffered(r) || v.action === P.ACTION.remove || v.moving) return null;
     const queued = v.action === P.ACTION.update;
-    return { queued, disabled: v.locked && queued, title: v.locked ? v.why : "", press: () => choose(() => { if (choices.updates.has(r.key)) choices.updates.delete(r.key); else choices.updates.add(r.key); }) };
+    // disabled only where the new base moves it (rule 3): a pack locked as another's need (rule 5) still takes its update back
+    return { queued, disabled: !!v.forced && queued, title: v.forced ? v.why : "", press: () => choose(() => { if (choices.updates.has(r.key)) choices.updates.delete(r.key); else choices.updates.add(r.key); }) };
   }
   // A row's update by its key, the base's or a listed pack's, when the unit is live.
   function updateOf(key) {

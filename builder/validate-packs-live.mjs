@@ -6,9 +6,10 @@
 // sizes and SHA-256 of real pack files: the page's own base.pack beside this file, read from its header, and our
 // packs as the listing names them (the set of OS 1.7.3's first release, and a later set of the same four). Held here:
 // every state a row can have; the eight rules (a tick is "on the unit after the change"; an update only when its
-// button is pressed; a new base brings every listed pack on the unit to the listing's file, ticked and locked; the base
-// never comes off; a pack another needs is ticked with it; 32 packs at most and no name the loader would not take; the
-// plan's order, removals first and base.pack last; the way back for one pack is to untick it), and rule 8, the pack
+// button is pressed; a new base brings each listed pack on the unit that is older than the listing's, or another file
+// of its version, to the listing's file, ticked and locked, and keeps a newer one or one of a version it can't read; the
+// base never comes off; a pack another needs is ticked with it; 32 packs at most and no name the loader would not take;
+// the plan's order, removals first and base.pack last; the way back for one pack is to untick it), and rule 8, the pack
 // files picked on the computer with the + tile. Exit 0 when every check passes.
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -168,10 +169,11 @@ const row = (rows, key) => [rows.base, ...rows.listed, ...rows.others].find((r) 
 
 // ---------- 3. rule 3: a new base brings the listed packs it needs (the first release's set, a listing of the later set) ----------
 
+// a door older than build 5 (its hello says no protocol nor build): no file's header, so no version read but by a SHA-256
 {
   const data = listingOf(R2, LATER);
   const { listing, rows } = rowsFor(data, n1Unit(), { baseVersion: 17, release: "0.3" }, pageBase(R2));
-  check("every listed pack of the first set: a different file against the later listing", rows.listed.every((r) => r.state === P.STATE.different));
+  check("every listed pack of the first set: a different file against the later listing, on a door that gives no header", rows.listed.every((r) => r.state === P.STATE.different) && !rows.headers);
   const choices = P.initialChoices(rows);
   choices.ticked.delete("lfo.pack");                                                       // the owner had unticked one
   choices.updates.add("base.pack");
@@ -194,6 +196,81 @@ const row = (rows, key) => [rows.base, ...rows.listed, ...rows.others].find((r) 
   const c3 = P.initialChoices(rows);
   const r3 = P.resolve(rows, c3, listing, pageBase(R2));
   check("rule 3 only with the base's update: nothing forced otherwise", !r3.baseComes && r3.plan.send.length === 0 && [...r3.view.values()].every((v) => v.why !== "comes with the new base"));
+  // each door, the same files of a version the page can't read: kept where the door gives headers, moved where it doesn't
+  const withBase = (hello, extraKnown = [], files = n1Unit()) => {
+    const u = rowsFor(data, files, hello, pageBase(R2), extraKnown);
+    const c = P.initialChoices(u.rows);
+    c.updates.add("base.pack");
+    return { rows: u.rows, r: P.resolve(u.rows, c, u.listing, pageBase(R2)) };
+  };
+  const keptAll = (x) => x.r.baseComes && x.r.plan.send.map((s) => s.key).join() === "base.pack" &&
+    x.rows.listed.every((y) => { const v = x.r.view.get(y.key); return v.ticked && !v.locked && v.why === "" && v.action === P.ACTION.keep && !v.forced; });
+  const movedAll = (x) => x.r.baseComes && x.rows.listed.every((y) => { const v = x.r.view.get(y.key); return v.locked && v.why === "comes with the new base" && v.action === P.ACTION.update && v.forced; });
+  const build5 = withBase({ baseVersion: 17, release: "0.3", protocol: 3, maxRemovals: 32, build: 5 });
+  check("rule 3, a door of build 5 (headers): files whose version the page can't read stay, ticked and free; the base alone goes", build5.rows.headers && keptAll(build5));
+  const build4 = withBase({ baseVersion: 17, release: "0.3", protocol: 3, maxRemovals: 32, build: 4 });
+  check("rule 3, a door of build 4 (no headers): the same files move with the new base, as before", !build4.rows.headers && movedAll(build4));
+  check("rule 3, a door with no protocol said: the same", !rows.headers && movedAll({ rows, r }));
+  // a file the page's own record knows as newer (by its SHA-256) stays on any door
+  const recorded = withBase({ baseVersion: 17, release: "0.3" }, [["cc".repeat(32), { id: "lfo", version: 10 }]],
+    n1Unit().map((f) => (f.name === "lfo.pack" ? Object.assign({}, f, { sha256: "cc".repeat(32) }) : f)));
+  check("rule 3, a door with no headers: lfo known as v10 by its SHA-256 stays, the others move", !recorded.rows.headers && row(recorded.rows, "lfo.pack").unitVersion === 10 &&
+    recorded.r.view.get("lfo.pack").action === P.ACTION.keep && !recorded.r.view.get("lfo.pack").locked && !recorded.r.view.get("lfo.pack").forced &&
+    ["8 tracks.pack", "fx train.pack", "sidechain.pack"].every((k) => recorded.r.view.get(k).forced && recorded.r.view.get(k).action === P.ACTION.update));
+}
+
+// rule 3 and a file newer than the listing's (open-field issue 274): a maker's lfo v10 on the unit, the listing's v9
+{
+  const OS_ID = 0x1AEB34D1, OTHER_OS = 0xD67577F9;
+  // a door of build 5: each file's own header, the first set's at their versions
+  const hello = { baseVersion: 17, release: "0.3", osId: OS_ID, protocol: 3, maxRemovals: 32, build: 5 };
+  const headed = () => n1Unit().map((f) => {
+    const id = f.name.replace(/\.pack$/, "");
+    return FEATURES.some(([x]) => x === id) ? Object.assign({}, f, { headerVersion: N1[id].version, headerName: id, headerOsId: OS_ID }) : f;
+  });
+  const lfoFile = (sha, header) => Object.assign({ name: "lfo.pack", size: 431000, sha256: sha, isPack: true, sizeUnknown: false, nameCut: false },
+    header ? { headerVersion: header.version, headerName: "lfo", headerOsId: header.os ?? OS_ID } : {});
+  // a listed pack that needs lfo, on the unit at v1 (by its header) while the listing has v2: the new base moves it
+  const rider = { id: "rider", author: "someone", status: "listed", categories: ["modulation"], description: "rides lfo", repository: "https://github.com/someone/rider", commit: LATER,
+    path: "rider.pack", sha256: "71".repeat(32), bytes: 5000, version: 2, firmware: OS, places: 0, needs: ["base", "lfo"], folders: [] };
+  const riderFile = { name: "rider.pack", size: 4900, sha256: "72".repeat(32), isPack: true, sizeUnknown: false, nameCut: false, headerVersion: 1, headerName: "rider", headerOsId: OS_ID };
+  // only the base's update chosen (and lfo's own, when asked)
+  const run = (lfo, updates = [], extra = []) => {
+    const { listing, rows } = rowsFor(listingOf(R2, LATER, extra), headed().map((f) => (f.name === "lfo.pack" ? lfo : f)).concat(extra.length ? [riderFile] : []), hello, pageBase(R2));
+    const choices = P.initialChoices(rows);
+    for (const k of ["base.pack", ...updates]) choices.updates.add(k);
+    const r = P.resolve(rows, choices, listing, pageBase(R2));
+    return { r, row: row(rows, "lfo.pack"), v: r.view.get("lfo.pack"), sent: P.wholePlan(r.plan).send.filter((s) => s.key === "lfo.pack") };
+  };
+  const kept = (c) => c.v.ticked && !c.v.locked && c.v.why === "" && c.v.action === P.ACTION.keep && c.sent.length === 0 && P.updateOffered(c.row);
+  const moved = (c) => c.v.ticked && c.v.locked && c.v.why === "comes with the new base" && c.v.action === P.ACTION.update &&
+    c.sent.length === 1 && c.sent[0].sha256 === R2.lfo.sha256 && c.sent[0].version === 9;
+  const newer = run(lfoFile("cc".repeat(32), { version: 10 }));
+  check("issue 274: lfo v10 by its header against the list's v9: a different file, newer", newer.row.state === P.STATE.different && newer.row.unitVersion === 10 && newer.row.offerVersion === 9 &&
+    P.stateWords(newer.row, newer.v) === "v10 on your OP-1 · the list has an older v9", P.stateWords(newer.row, newer.v));
+  check("issue 274: a new base keeps it: ticked, not locked, kept, nothing sent for it", newer.r.baseComes && kept(newer), JSON.stringify(newer.v));
+  check("issue 274: its button still goes back to the list's file", P.updateWords(newer.row).label === "go back to v9 ↓", P.updateWords(newer.row).label);
+  check("issue 274: the other listed packs, older, still move with the base, base.pack last", ["8 tracks.pack", "fx train.pack", "sidechain.pack"].every((k) => newer.r.view.get(k).why === "comes with the new base" && newer.r.view.get(k).action === P.ACTION.update) &&
+    newer.r.plan.send.length === 4 && newer.r.plan.send[3].name === "base.pack");
+  const back = run(lfoFile("cc".repeat(32), { version: 10 }), ["lfo.pack"]);
+  check("issue 274: its update asked: it goes back to the list's v9 with the base, free", back.v.action === P.ACTION.update && !back.v.locked && back.v.why === "" &&
+    back.sent.length === 1 && back.sent[0].sha256 === R2.lfo.sha256 && back.sent[0].version === 9 && back.sent[0].from === 10 && back.r.plan.send[back.r.plan.send.length - 1].name === "base.pack");
+  const unread = run(lfoFile("dd".repeat(32), null));
+  check("rule 3: a different file with no header and an unknown SHA-256 stays the same way", unread.row.state === P.STATE.different && unread.row.unitVersion === null && kept(unread) &&
+    P.updateWords(unread.row).label === "use the list's v9", JSON.stringify(unread.v));
+  check("rule 3: an older file by its header (v8) still moves with the new base", run(lfoFile("ee".repeat(32), { version: 8 })).row.state === P.STATE.update && moved(run(lfoFile("ee".repeat(32), { version: 8 }))));
+  check("rule 3: the list's version in another file (v9) still moves with the new base", moved(run(lfoFile("ff".repeat(32), { version: 9 }))));
+  const elsewhere = run(lfoFile("cc".repeat(32), { version: 10, os: OTHER_OS }));
+  check("rule 3: a file made for another OS version still moves with the new base", elsewhere.row.otherFirmware && moved(elsewhere), JSON.stringify(elsewhere.v));
+  // the view's flag for rule 3's moves (the page's update button is held only by it): on a moved pack, never on a kept
+  // one, even when rule 5 locks it, nor once its own update is pressed
+  check("rule 3's flag: on the packs the base moves, absent on the kept lfo", ["8 tracks.pack", "fx train.pack", "sidechain.pack"].every((k) => newer.r.view.get(k).forced === true) && !("forced" in newer.v) && !("forced" in back.v));
+  const ridden = run(lfoFile("cc".repeat(32), { version: 10 }), [], [rider]);
+  const riddenBack = run(lfoFile("cc".repeat(32), { version: 10 }), ["lfo.pack"], [rider]);
+  check("rule 3's flag: rider moved by the base; lfo kept, locked as rider's need, its flag absent", ridden.r.view.get("rider.pack").forced === true && ridden.r.view.get("rider.pack").action === P.ACTION.update &&
+    ridden.v.locked && ridden.v.why === "rider needs it" && ridden.v.action === P.ACTION.keep && !("forced" in ridden.v), JSON.stringify(ridden.v));
+  check("rule 3's flag: lfo's update pressed while rider needs it: an update, locked by rule 5 alone, its flag absent", riddenBack.v.action === P.ACTION.update && riddenBack.v.locked && riddenBack.v.why === "rider needs it" &&
+    !("forced" in riddenBack.v) && riddenBack.sent.length === 1 && riddenBack.sent[0].version === 9, JSON.stringify(riddenBack.v));
 }
 
 // ---------- 4. rule 5: a pack another needs; rule 6: 32 at most, no name the loader would not take ----------
@@ -398,7 +475,7 @@ const row = (rows, key) => [rows.base, ...rows.listed, ...rows.others].find((r) 
     path: "felt.pack", sha256: "ef".repeat(32), bytes: 30000, version: 3, firmware: OS, places: 0, needs: ["base"], folders: [{ name: "felt", place: "felt" }],
     files: [{ path: "felt.msb", sha256: MSB, bytes: 721356, to: "felt/felt.msb" }] }, more);
   const feltFile = { name: "felt.pack", size: 30000, sha256: "ef".repeat(32), isPack: true };
-  const place9 = { baseVersion: 17, release: "0.3", canPlace: true };
+  const place9 = { baseVersion: 17, release: "0.3", canPlace: true, protocol: 3, maxRemovals: 32, build: 9 };   // a door of build 9: it places files and gives headers
   const rowsWith = (files, hello, placed, base = pageBase(N1), extra = [feltEntry()]) => {
     const data = listingOf(N1, FIRST, extra);
     const listing = readListing(data, OS);
@@ -456,6 +533,34 @@ const row = (rows, key) => [rows.base, ...rows.listed, ...rows.others].find((r) 
   const pickedFelt = { name: "felt", file: "felt.pack", version: 4, needs: [], level: null, size: 31000, sha256: "12".repeat(32), data: new Uint8Array(1), from: "felt-mine.pack" };
   const rp = P.resolve(missing.rows, P.initialChoices(missing.rows), missing.listing, pageBase(N1), [pickedFelt]);
   check("rule 8: a picked file taking felt's place brings no files for a folder", rp.plan.place.length === 0 && rp.plan.send.some((s) => s.kind === P.ACTION.picked));
+  // rule 10 with rule 3's test: a felt of its own (v4 by its header, the list's v3) keeps its folder's files as they are
+  const twoFiles = feltEntry({ files: [{ path: "felt.msb", sha256: MSB, bytes: 721356, to: "felt/felt.msb" }, { path: "keys.msb", sha256: "bc".repeat(32), bytes: 5000, to: "felt/keys.msb" }] });
+  const feltAt = (version) => ({ name: "felt.pack", size: 31000, sha256: "99".repeat(32), isPack: true, headerVersion: version, headerName: "felt", headerOsId: null });
+  const feltPlaced = [{ path: "felt/felt.msb", size: 721356, sha256: "cd".repeat(32) }, { path: "felt/keys.msb", missing: true }];
+  const ownCase = (felt, base = pageBase(N1), updates = [], hello = place9) => {
+    const { listing, rows } = rowsWith(n1Unit().concat([felt]), hello, feltPlaced, base, [twoFiles]);
+    const c = P.initialChoices(rows);
+    for (const k of updates) c.updates.add(k);
+    const r = P.resolve(rows, c, listing, base);
+    const f = row(rows, "felt.pack");
+    return { r, f, v: r.view.get("felt.pack"), placed: P.wholePlan(r.plan).place.filter((p) => p.id === "felt"), words: P.filesWords(f, r) };
+  };
+  const own = ownCase(feltAt(4));
+  check("rule 10: a felt newer than the list's, one file different and one missing: no repair, nothing said", own.f.state === P.STATE.different && own.f.unitVersion === 4 &&
+    own.f.files.map((x) => x.state).join() === "different,missing" && own.v.action === P.ACTION.keep && own.placed.length === 0 && own.words === "" && !P.planWaits(own.r), own.words);
+  const ownBase = ownCase(feltAt(4), pageBase(R2), ["base.pack"]);
+  check("rule 10: with a new base, still no repair, and the pack kept, free", ownBase.r.baseComes && ownBase.v.action === P.ACTION.keep && !ownBase.v.locked && ownBase.placed.length === 0 && ownBase.words === "" &&
+    !ownBase.r.plan.send.some((s) => s.key === "felt.pack"), ownBase.words);
+  const ownBack = ownCase(feltAt(4), pageBase(N1), ["felt.pack"]);
+  check("rule 10: its update pressed: the pack goes back to the list's v3 with both files, not as repairs", ownBack.v.action === P.ACTION.update && ownBack.r.plan.send.some((s) => s.key === "felt.pack" && s.version === 3) &&
+    ownBack.placed.map((p) => p.to).join() === "felt/felt.msb,felt/keys.msb" && ownBack.placed.every((p) => !p.repair) && ownBack.placed[0].replaces && !ownBack.placed[1].replaces);
+  const unread = ownCase({ name: "felt.pack", size: 31000, sha256: "98".repeat(32), isPack: true });
+  check("rule 10: a felt whose version the page can't read: no repair either", unread.f.unitVersion === null && unread.v.action === P.ACTION.keep && unread.placed.length === 0 && unread.words === "");
+  const unreadOld = ownCase({ name: "felt.pack", size: 31000, sha256: "98".repeat(32), isPack: true }, pageBase(N1), [], { baseVersion: 17, release: "0.3", canPlace: true });
+  check("rule 10: the same felt on a door said to give no header: repaired as before", unreadOld.v.action === P.ACTION.keep && unreadOld.placed.length === 2 && unreadOld.placed.every((p) => p.repair));
+  const older = ownCase(feltAt(2));
+  check("rule 10: the same felt at an older version (v2) still gets its repair", older.f.state === P.STATE.update && older.v.action === P.ACTION.keep && older.placed.length === 2 && older.placed.every((p) => p.repair) &&
+    older.words === "keys.msb isn't on your OP-1, and felt.msb on your OP-1 isn't the list's: your next send puts them there", older.words);
   // rule 11: a door that can't place, the page's newer base comes when its door places files (PLACE_BASE or later)
   const oldDoor = { baseVersion: 17, release: "0.3", canPlace: false };
   const placing = Object.assign(pageBase(R2), { version: P.PLACE_BASE }), notPlacing = Object.assign(pageBase(R2), { version: P.PLACE_BASE - 1 });
