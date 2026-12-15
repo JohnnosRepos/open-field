@@ -21,5 +21,8 @@
   ],
   "picture": {
     "path": "packs/punch/picture.png"
+  },
+  "manual": {
+    "path": "packs/punch/README.md"
   }
 }

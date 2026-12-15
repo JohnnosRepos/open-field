@@ -15,10 +15,25 @@
 // more. With no wave registered every word, every call and every line is base 46's.
 //
 // Base 70: where a line says that a stage is left aside or switched off, the lost-place unit is told which pack and why
-// (op1f_lost_add), and each stage taken in tells it what its pack holds of the budget (op1f_lost_hold), so that the
-// screen names the pack (module/build_b70_lost.cpp). Every line is as before.
+// (op1f_lost_add), so that the screen names the pack (module/build_b70_lost.cpp). Until base 76 each stage taken in
+// told it too what its pack held of the budget of declared costs. Every line is as before.
 //
-// What base 24's unit said of itself follows and holds:
+// Base 76: nothing is left aside or switched off for what a stage declares (the owner's rule, 2026-12-13). Every stage
+// whose ask is in order is taken in, up to the sixteenth, whatever the declared costs add up to: their sum is held to
+// no limit any more, and what a stage declares is said in its registration line as information only (a cost of 1 to
+// OP1F_STAGE_CYCLES_MOST a call is still part of an ask's form). A stage is switched off, until the next start, for
+// two things alone. One call of more than OP1F_STAGE_CYCLES_OFF, half a block: at once, as before. Or the guard of the
+// unit's whole sound (module/build_b76_guard.h): each stage holds an Op1fGuardPart, its pack's slot set at the
+// registration, and adds the cycles of each of its calls to it, beside the measuring unit's add; when the unit's sound
+// runs out of time while it plays and this stage's cost grew or took the most, the guard marks it `tripped`, and at its next
+// call the stage is switched off instead of called. Each says its line at the next frame and names its pack in the red
+// box: the one call as before, the guard's with the figures the guard measured (its mean cycles a block in the blocks
+// that ran over, and before them) and the reason OP1F_LOST_BUDGET, the unit's sound having run out of time. The rule of
+// OP1F_STAGE_OVER_CALLS calls in a second over twice the declared cost and OP1F_STAGE_CYCLES_SPARE is gone, and with it
+// the period line's count of calls over the declared cost; the red box is no longer told what a pack declared (the
+// guard tells it what each pack held of the blocks that ran over).
+//
+// What base 24's unit said of itself follows and holds, made true where base 76 changed it:
 //
 // Step R4, the base pack (base.pack 24): the sound stages, level 6's first kind of ask (OS 1.7.0+0). A unit of its own,
 // new at R4.
@@ -39,9 +54,9 @@
 // bytes at least an Op1fStage's and the same as its head says, its name one to fifteen characters of a-z, 0-9, '-'
 // and '_' with its end, no flag but OP1F_STAGE_LISTENS, no `shown`, a point this base knows, `process` a function of
 // its own pack (inside the pack, on two bytes), and `memory` 0 or naming an ask of kind OP1F_ASK_MEMORY of the same
-// card. Then its cost: 1 to OP1F_STAGE_CYCLES_MOST a call, and all stages' together at most OP1F_STAGE_CYCLES_ALL a
-// block, a stage at the instrument counted twice (it is called for the synth and for the drum). An ask not in order,
-// or beyond a limit, or the seventeenth, is left aside with a line, and its card is still used. A stage that names a
+// card. Then its cost: 1 to OP1F_STAGE_CYCLES_MOST a call (base 76: its form alone; the stages' costs together are held
+// to nothing). An ask not in order, or beyond that limit, or the seventeenth, is left aside with a line, and its card
+// is still used. A stage that names a
 // memory waits for it: the memory unit says when it is handed over (op1f_memory_state), and a stage whose memory was
 // refused is left aside with a line, at the frame the refusal is known.
 //
@@ -53,19 +68,18 @@
 // frames, the two buffers; for a stage that listens, a copy of the two made just before its call, so that nothing it
 // writes is heard; the clock's period word and the transport word as the firmware has them now; the stage's count of
 // calls at that host), and is timed by the processor's cycle counter. Its counts of the period (calls, cycles in all,
-// the most, the calls over what it declared) are kept in words only the audio thread writes and the display thread
-// reads and clears with interrupts masked. A stage is switched off, until the next start, when one call takes more
-// than OP1F_STAGE_CYCLES_OFF, or when OP1F_STAGE_OVER_CALLS of its calls within one second (by the cycle counter, at
-// 400,000,000 a second) go over: take more than twice what it declared and more than what it declared and
-// OP1F_STAGE_CYCLES_SPARE (the time measured includes the interrupts served during the call, and the allowance keeps
-// a light stage from being blamed for them); from that call on it is passed by, and the display thread says one line
-// at its next frame, which says which of the two rules switched it off. Nothing on this way says a line, waits, allocates, masks, divides or calls
-// anything of the firmware's.
+// the most; base 76: no more the calls over what it declared, which judges nothing) are kept in words only the audio
+// thread writes and the display thread reads and clears with interrupts masked. A stage is switched off, until the
+// next start, when one call takes more than OP1F_STAGE_CYCLES_OFF, or (base 76) at its first call after the guard
+// marked it tripped, a call it is then not given; from then on it is passed by, and the display thread says one line
+// at its next frame, which says which of the two switched it off. Nothing on this way says a line, waits, allocates,
+// masks, divides or calls anything of the firmware's.
 //
 // The display thread, once a frame: a stage waiting for its memory begins when the memory is handed over; a stage
-// switched off has its line; and each period of 256 frames one line for each stage that was called, through a quiet
-// gate of this unit's own: the gate's signature is what the lines state (each stage's state and whether any call went
-// over), so that a unit whose stages keep to their costs says the lines at the gate's slow pace.
+// switched off has its line, and its pack is named in the red box; and each period of 256 frames one line for each
+// stage that was called, through a quiet gate of this unit's own: the gate's signature is what the lines state (each
+// stage's state; base 76: no more whether a call went over what it declared), so that a unit whose stages keep
+// running says the lines at the gate's slow pace.
 //
 // op1f_stage(card, ask) answers from any thread whether the base calls that stage.
 //
@@ -75,6 +89,9 @@
 
 #include "build_r5_base.h"
 #include "build_b70_lost.h"                              // base 70: a stage that loses its place, named on the screen
+// Base 76: the guard of the unit's whole sound; here, before the base 75 add below, because each stage holds a part of
+// it. On the PC (OP1F_HOST) the header's stand-ins.
+#include "build_b76_guard.h"
 #ifdef __GNUC__
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"     // the gate's half for the power popup: this unit is handed no frame to see it by
@@ -129,10 +146,8 @@ static const u32 MASTER_LEFT = 0x119027a0u;            // the master's two, befo
 static const u32 MASTER_RIGHT = 0x119028a0u;
 
 enum { MOST = OP1F_STAGES_MOST, PLACES = 4, CARDS = OP1F_SLOTS_MOST, NAME = OP1F_KIND_NAME, TABLE_BYTES = 44, BLOCK_BYTES = 36,
-       CARD_4_BYTES = OP1F_CARD_LEVEL_4_BYTES, FRAMES = 64, CYCLES_MOST = OP1F_STAGE_CYCLES_MOST, CYCLES_ALL = OP1F_STAGE_CYCLES_ALL,
-       PERIOD_FRAMES = 256 };
-static const u32 CYCLES_OFF = (u32)OP1F_STAGE_CYCLES_OFF, OVER_CALLS = (u32)OP1F_STAGE_OVER_CALLS, SPARE = (u32)OP1F_STAGE_CYCLES_SPARE;
-static const u32 SECOND = 400000000u;                  // the processor's cycles in a second
+       CARD_4_BYTES = OP1F_CARD_LEVEL_4_BYTES, FRAMES = 64, CYCLES_MOST = OP1F_STAGE_CYCLES_MOST, PERIOD_FRAMES = 256 };
+static const u32 CYCLES_OFF = (u32)OP1F_STAGE_CYCLES_OFF;   // half a block: one call over it switches its stage off
 static_assert(sizeof(Op1fStage) == TABLE_BYTES && sizeof(Op1fBlock) == BLOCK_BYTES, "a stage's table is 44 bytes and its block 36 at level 6");
 
 static const char LOG_FILE[] = "../src/main/op1f_stages.cpp";
@@ -143,15 +158,15 @@ enum { RUNNING = 1, WAITING = 2, OFF = 3, ASIDE = 4 };
 struct Stage {
     void (*process)(const Op1fBlock* now);
     u32 slot, ask;                                     // the card's slot in op1f_cards_2, the ask's number in its list
-    u32 point, cycles, listens;
+    u32 point, cycles, listens;                        // `cycles` what it declared: base 76, for its lines only
     u32 memory;                                        // the memory ask's number + 1, 0 for none
     volatile u32 state;
     u32 calls_at[2];                                   // its calls at each host (the synth and the drum at the instrument; 0 at the master)
-    u32 window_start, window_over, window_most;        // the second in which calls over twice its cost are counted
-    volatile u32 off_cycles;                           // the call (or the second's most) that switched it off
-    volatile u32 off_overs;                            // 0 when one call switched it off, else the calls over in its second
+    volatile u32 off_cycles;                           // the one call that switched it off
+    volatile u32 off_guard;                            // Base 76: 0 when one call switched it off, 1 when the guard did
     u32 off_said;
-    volatile u32 calls, sum, most, over;               // this period's, written by the audio thread, read and cleared masked
+    volatile u32 calls, sum, most;                     // this period's, written by the audio thread, read and cleared masked
+    Op1fGuardPart guard;                               // Base 76: its part of the guard, its pack's slot set at the registration
     char name[NAME];
 };
 
@@ -185,31 +200,16 @@ static struct {
 
 // ---------------------------------------------------------------- a block, on the audio thread
 
-// One call's cycles counted, and the stage switched off when it went too far.
-static inline void account(Stage* s, u32 began, u32 took) {
+// One call's cycles counted, and the stage switched off when that one call took more than half a block. Base 76: that
+// alone here; what the stage declared judges nothing (the guard judges the unit's whole sound).
+static inline void account(Stage* s, u32 took) {
     u32 sum = s->sum + took;
     s->sum = sum < took ? 0xffffffffu : sum;                                        // held at the top, never wrapped
     ++s->calls;
     if (took > s->most) s->most = took;
-    if (took > s->cycles) ++s->over;
-    if (began - s->window_start >= SECOND) {                                        // a new second
-        s->window_start = began;
-        s->window_over = 0;
-        s->window_most = 0;
-    }
     if (took > CYCLES_OFF) {
-        s->off_overs = 0;
         s->off_cycles = took;
-        s->state = OFF;
-        return;
-    }
-    if (took > (s->cycles << 1) && took - s->cycles > SPARE) {                      // over: twice its cost, and its allowance
-        if (took > s->window_most) s->window_most = took;
-        if (++s->window_over >= OVER_CALLS) {
-            s->off_overs = s->window_over;
-            s->off_cycles = s->window_most;
-            s->state = OFF;
-        }
+        s->state = OFF;                                                             // off_guard stays 0: the one call's
     }
 }
 
@@ -223,6 +223,17 @@ extern "C" volatile u32 op1f_extra_now OP1F_NAMED("op1f_extra_now");
 // extra's render too). Audio thread; no line. And its frame work, once a frame, from op1f_stages_frame.
 extern "C" void op1f_tape_capture_place(u32 place, int* left, int* right) OP1F_NAMED("op1f_tape_capture_place");
 extern "C" void op1f_tape_capture_frame(void) OP1F_NAMED("op1f_tape_capture_frame");
+
+// Base 75: each pack's cycles on the sound's thread, a running total by its card's slot, the measuring unit's to read
+// (module/build_b75_usage.cpp): one add a call, after the count above.
+#ifndef OP1F_HOST
+#include "build_b75_usage_add.h"                    // the slot's total and its heaviest block
+#define USAGE_ADD(slot, took) op1f_usage_add(slot, took)
+#define USAGE_SUB(slot, took) op1f_usage_sub(slot, took)
+#else
+#define USAGE_ADD(slot, took) ((void)0)
+#define USAGE_SUB(slot, took) ((void)0)
+#endif
 
 // From the stubs: the stages of one place, once a block.
 extern "C" void op1f_stages_run(u32 place) OP1F_NAMED("op1f_stages_run");
@@ -249,6 +260,11 @@ extern "C" void op1f_stages_run(u32 place) {
     for (u32 i = 0; i < count; ++i) {
         Stage* s = &stages[order[place][i]];
         if (s->state != (u32)RUNNING) continue;
+        if (s->guard.tripped != 0) {                                                // Base 76: the guard took it: switched off, not called
+            s->off_guard = 1;                                                       // before the state, which the display thread reads first
+            s->state = OFF;
+            continue;
+        }
         Op1fBlock block;                                                            // each stage its own: none sees what another did to it
         block.bytes = BLOCK_BYTES;
         block.point = point;
@@ -272,9 +288,21 @@ extern "C" void op1f_stages_run(u32 place) {
         *calls = block.block + 1u;
         u32 began = cycles_now();
         s->process(&block);
-        account(s, began, cycles_now() - began);
+        u32 took = cycles_now() - began;
+        account(s, took);
+        USAGE_ADD(s->slot, took);                                                   // base 75
+        op1f_guard_add(&s->guard, took);                                            // Base 76: the guard of the unit's whole sound
     }
     op1f_tape_capture_place(place, left, right);                                    // Base 71: after every stage
+}
+
+// Base 75: how many stages a slot has in the table, whatever their state, for the measuring unit (module/build_b75_usage.cpp). The display thread.
+extern "C" u32 op1f_stages_usage(u32 slot) OP1F_NAMED("op1f_stages_usage");
+extern "C" u32 op1f_stages_usage(u32 slot) {
+    u32 parts = 0, count = unit.count;
+    for (u32 i = 0; i < count && i < (u32)MOST; ++i)
+        if (stages[i].slot == slot) ++parts;                                        // switched off, waiting or aside too: its parts
+    return parts;
 }
 
 // ---------------------------------------------------------------- the helper, from any thread
@@ -372,7 +400,7 @@ static int refused(const Op1fAsk* ask, const Op1fCard* card, const Op1fCardSlot*
 static void enrol() {
     op1f_cards_lists();                                                             // R20 (base 42)
     u32 seen = op1f_cards_2.count > (u32)CARDS ? (u32)CARDS : op1f_cards_2.count;
-    u32 n = 0, declared = 0;
+    u32 n = 0;
     for (u32 i = 0; i < seen; ++i) {
         if (op1f_cards_verdict(i) != 0) continue;                                   // a card the base does not use
         const Op1fCardSlot* slot = &op1f_cards_2.slots[i];
@@ -396,15 +424,9 @@ static void enrol() {
                 op1f_lost_add(i, card->name, OP1F_LOST_FORM);
                 continue;
             }
-            if (table->cycles < 1u || table->cycles > (u32)CYCLES_MOST) {
+            if (table->cycles < 1u || table->cycles > (u32)CYCLES_MOST) {           // its form: what the declared costs add up to is held to nothing (base 76)
                 op1f_log(2, LOG_FILE, 2, "stage: '%s' of '%s' is left aside: %s", name, card->name, "its cost is not between 1 and 116000");
                 op1f_lost_add(i, card->name, OP1F_LOST_FORM);
-                continue;
-            }
-            u32 cost = table->point == (u32)OP1F_AT_INSTRUMENT ? table->cycles << 1 : table->cycles;   // the instrument's: the synth's call and the drum's
-            if (declared + cost > (u32)CYCLES_ALL) {
-                op1f_log(2, LOG_FILE, 2, "stage: '%s' of '%s' is left aside: %s", name, card->name, "the stages would take more than 174000 cycles a block");
-                op1f_lost_add(i, card->name, OP1F_LOST_BUDGET);
                 continue;
             }
             if (n == (u32)MOST) {
@@ -412,11 +434,10 @@ static void enrol() {
                 op1f_lost_add(i, card->name, OP1F_LOST_TOO_MANY);
                 continue;
             }
-            declared += cost;
-            op1f_lost_hold(i, card->name, cost, 0);                                 // base 70: what its pack holds of the budget
             Stage* s = &stages[n++];
             s->process = table->process;
             s->slot = i;
+            s->guard.slot = i;                                                      // Base 76: before its first call, which the word below lets come
             s->ask = k;
             s->point = table->point;
             s->cycles = table->cycles;
@@ -424,7 +445,7 @@ static void enrol() {
             s->memory = table->memory;
             for (u32 c = 0; c < (u32)NAME; ++c) s->name[c] = table->head.name[c];
             s->state = s->memory != 0 ? (u32)WAITING : (u32)RUNNING;
-            op1f_log(3, LOG_FILE, 1, "stage: '%s' of '%s' at %s, %u cycles a block declared", s->name, card->name, point_words(s->point), s->cycles);
+            op1f_log(3, LOG_FILE, 1, "stage: '%s' of '%s' at %s, %u cycles a block declared", s->name, card->name, point_words(s->point), s->cycles);   // information only
         }
     }
     u32 at[PLACES] = {0, 0, 0, 0};
@@ -496,20 +517,21 @@ extern "C" void op1f_stages_frame() {
             }
         } else if (s->state == (u32)OFF && !s->off_said) {
             s->off_said = 1;
-            if (s->off_overs == 0)
+            if (s->off_guard == 0) {                                                // one call over half a block
                 op1f_log(1, LOG_FILE, 5, "stage: '%s' of '%s' is switched off until the next start: %u cycles in one call, %u declared", s->name, pack_name(s->slot),
                          s->off_cycles, s->cycles);
-            else
-                op1f_log(1, LOG_FILE, 6, "stage: '%s' of '%s' is switched off until the next start: %u calls in one second over twice its cost and its allowance, the most %u cycles, %u declared",
-                         s->name, pack_name(s->slot), s->off_overs, s->off_cycles, s->cycles);
-            op1f_lost_add(s->slot, pack_name(s->slot), OP1F_LOST_SLOW);
+                op1f_lost_add(s->slot, pack_name(s->slot), OP1F_LOST_SLOW);
+            } else {                                                                // Base 76: the guard's, with what it measured
+                op1f_log(1, LOG_FILE, 6, "stage: '%s' of '%s' is switched off until the next start: the sound ran out of time and it grew or took the most, %u cycles a block in the blocks over, %u before",
+                         s->name, pack_name(s->slot), s->guard.tripped, s->guard.from);
+                op1f_lost_add(s->slot, pack_name(s->slot), OP1F_LOST_BUDGET);
+            }
         }
     }
     if (count == 0 || --unit.countdown > 0) return;
     unit.countdown = PERIOD_FRAMES;
-    u32 calls[MOST], sum[MOST], most[MOST], over[MOST];
+    u32 calls[MOST], sum[MOST], most[MOST];
     u32 signature = quiet_mix(quiet_start(), count);
-    int activity = 0;
     for (u32 i = 0; i < count; ++i) {                                               // read and cleared, whatever the gate says
         Stage* s = &stages[i];
         u32 mask;
@@ -517,20 +539,16 @@ extern "C" void op1f_stages_frame() {
         calls[i] = s->calls;
         sum[i] = s->sum;
         most[i] = s->most;
-        over[i] = s->over;
         s->calls = 0;
         s->sum = 0;
         s->most = 0;
-        s->over = 0;
         MASK_ON(mask);
-        signature = quiet_mix(signature, s->state);
-        signature = quiet_mix(signature, over[i] != 0 ? 1u : 0u);
-        if (over[i] != 0) activity = 1;
+        signature = quiet_mix(signature, s->state);                                 // base 76: its state alone
     }
-    if (!quiet_period(&unit.gate, signature, activity)) return;
+    if (!quiet_period(&unit.gate, signature, 0)) return;                            // base 76: no call over what it declared counts as activity
     for (u32 i = 0; i < count; ++i) {
         if (calls[i] == 0) continue;
-        op1f_log(3, LOG_FILE, 4, "stage: '%s' this period: %u call(s), %u cycles at most, %u on average, %u over", stages[i].name, calls[i], most[i],
-                 divided(sum[i], calls[i]), over[i]);
+        op1f_log(3, LOG_FILE, 4, "stage: '%s' this period: %u call(s), %u cycles at most, %u on average", stages[i].name, calls[i], most[i],
+                 divided(sum[i], calls[i]));
     }
 }

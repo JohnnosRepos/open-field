@@ -2,6 +2,7 @@
   "id": "syrup",
   "author": "midnightops94",
   "status": "listed",
+  "manual": {"path": "manuals/syrup/manual.md"},
   "categories": [
     "effects"
   ],

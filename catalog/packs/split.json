@@ -2,6 +2,7 @@
   "id": "split",
   "author": "midnightops94",
   "status": "listed",
+  "manual": {"path": "manuals/split/manual.md"},
   "categories": [
     "effects"
   ],

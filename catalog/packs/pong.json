@@ -2,6 +2,7 @@
   "id": "pong",
   "author": "midnightops94",
   "status": "listed",
+  "manual": {"path": "manuals/pong/manual.md"},
   "categories": [
     "effects"
   ],

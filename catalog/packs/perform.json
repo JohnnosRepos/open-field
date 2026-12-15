@@ -22,5 +22,8 @@
   ],
   "picture": {
     "path": "packs/perform/picture.png"
+  },
+  "manual": {
+    "path": "packs/perform/README.md"
   }
 }

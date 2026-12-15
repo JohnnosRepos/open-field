@@ -438,7 +438,8 @@
 //   is taken off, the document and the word of before go back and the firmware is asked again. While it is up a
 //   pack's page waits under it (page_frame returns at its first line: what a pack asked for is kept). From the moment
 //   it is asked for until it is taken off, every key down and every turn goes to its key function and to nothing
-//   else (top_input, the first line of the three input functions after their counts); an up goes where its down
+//   else (top_input, the first line of the three input functions after their counts; base 75: but a down or a turn
+//   the key function answers 0 for, which goes on as if no top page stood: the PERFS page's screen keys); an up goes where its down
 //   went, and the up of a down the top page took is taken too. The door (the door's unit of base 18) is its first user.
 //   The door's frame work. op1f_door_frame(ms), once a frame, before the top page is placed and before the early
 //   return for "no card asks for anything".
@@ -1301,7 +1302,35 @@ unsigned op1f_cards_stand_in_shown;
 enum { RECORDS_MOST = 8 };
 static struct {
     volatile u32 kind, who, sp, thread;
+    u32 began, busy;                                                                // base 75: the cycles and the audio's at the call's start
 } records[RECORDS_MOST];
+
+// Base 75: running totals by card slot for the measuring unit (module/build_b75_usage.cpp): the cycles of the calls
+// through op1f_cards_call_in and _out (every kind but a `shown`), added in call_out's masked instant, and the
+// microseconds of each card's frame, late and under functions, added once a frame on the display thread.
+#ifndef OP1F_HOST
+extern "C" volatile u32 op1f_usage_calls[] OP1F_NAMED("op1f_usage_calls");
+extern "C" u32 op1f_usage_screen[] OP1F_NAMED("op1f_usage_screen");
+// The audio handler's cycles so far (module/m2_measure.s, module/build_r2_measure.cpp): their growth during a call on
+// another thread is the audio's, not the pack's, and comes off it.
+struct UsageAudio { u32 busy, count, peak; };
+extern "C" volatile UsageAudio op1f_audio OP1F_NAMED("op1f_audio");
+#define AUDIO_BUSY() (op1f_audio.busy)
+#define USAGE_CALLS_ADD(slot, took) ((void)(op1f_usage_calls[slot] += (took)))
+#define USAGE_CALLS_SUB(slot, took) ((void)(op1f_usage_calls[slot] -= (took)))
+// And each slot's heaviest frame since the measuring unit last read it, in microseconds (the display thread's alone).
+extern "C" u32 op1f_usage_screen_most[] OP1F_NAMED("op1f_usage_screen_most");
+static inline void usage_screen_add(u32 slot, u32 us) {
+    op1f_usage_screen[slot] += us;
+    if (us > op1f_usage_screen_most[slot]) op1f_usage_screen_most[slot] = us;
+}
+#define USAGE_SCREEN_ADD(slot, took) usage_screen_add(slot, took)
+#else
+#define AUDIO_BUSY() 0u
+#define USAGE_CALLS_ADD(slot, took) ((void)0)
+#define USAGE_CALLS_SUB(slot, took) ((void)0)
+#define USAGE_SCREEN_ADD(slot, took) ((void)0)
+#endif
 static volatile u32 records_missed;
 
 // M3: a count made with interrupts masked for its instant, so that two threads that count at once lose nothing.
@@ -1833,6 +1862,8 @@ static inline void hold_changed_by() {
     if (page != 0 && op1f_cards_calling() == page) parts.own = parts.own + 1u;
 }
 
+static inline int around(u32 at, u32 here);                                       // base 75: below
+
 // R3: the records of the calls into packs. Around each call: a free place of the table taken, then given back, each in
 // one masked instant; what is kept is the place + 1 (0: none taken) and the stack pointer written. Calls on other
 // threads may begin and end in any order between the two. Out of line: the place recorded is the one inside
@@ -1849,6 +1880,8 @@ extern "C" OP1F_APART void op1f_cards_call_in(unsigned kind, unsigned slot, Op1f
         records[i].sp = sp;
         records[i].thread = 0;                                                      // R17: the dispatch writes an input call's
         records[i].who = slot + 1u;
+        records[i].busy = AUDIO_BUSY();                                             // base 75
+        records[i].began = stamp();
         place = i + 1u;
         break;
     }
@@ -1862,6 +1895,20 @@ extern "C" OP1F_APART void op1f_cards_call_out(unsigned kind, const Op1fCallKept
     (void)kind;
     if (place == 0 || place > (u32)RECORDS_MOST) return;
     MASK_OFF(mask);
+    u32 who = records[place - 1u].who;                                              // base 75: the call's cycles to its pack, less
+    if (who - 1u < (u32)OP1F_SLOTS_MOST && records[place - 1u].kind != (u32)OP1F_CALL_SHOWN) {   // the audio's meanwhile
+        u32 took = stamp() - records[place - 1u].began, audio = AUDIO_BUSY() - records[place - 1u].busy;
+        took = took > audio ? took - audio : 0u;
+        USAGE_CALLS_ADD(who - 1u, took);
+        u32 sp = records[place - 1u].sp, nearest = 0xffffffffu, outer = 0;         // a call inside another (a note heard inside a
+        for (u32 i = 0; i < (u32)RECORDS_MOST; ++i) {                               // tick): off the nearest one around it
+            u32 w = records[i].who, at = records[i].sp;
+            if (i == place - 1u || w == 0 || records[i].kind == (u32)OP1F_CALL_SHOWN || at < sp || !around(at, sp) || at >= nearest) continue;
+            nearest = at;
+            outer = w;
+        }
+        if (outer - 1u < (u32)OP1F_SLOTS_MOST) USAGE_CALLS_SUB(outer - 1u, took);
+    }
     records[place - 1u].thread = 0;                                                 // R17: the input call's mark cleared with it
     records[place - 1u].who = 0;                                                    // exactly the place this call took
     MASK_ON(mask);
@@ -2027,6 +2074,7 @@ static struct {
     void* kept;                                         // the document that stood under 77 before
     u32 kept_mode;                                      // op1f_page_screen_mode before
     u32 opened, closed;
+    u32 steady;                                         // base 75: frames in a row whose work ended with this document up
 } top;
 
 extern "C" void op1f_top_open(void* document, int (*keys)(const Op1fInput* e)) OP1F_NAMED("op1f_top_open");
@@ -2043,6 +2091,21 @@ extern "C" void op1f_top_close() {
     top.wanted = 0;
 }
 
+// Base 75: for a unit of the base that shares the top page with the door (the PERFS page, module/build_b75_perfs.cpp).
+// Whether the top page is `document`: 0 when it is another's or none (the door took it, or it was taken off); 1 while
+// it is asked for or up; 2 when it is up and was up at the end of this frame's work and the one before, so that this
+// frame's picture is drawn from it, and no power popup is on the screen: a frame the unit may paint. The display thread.
+extern "C" unsigned op1f_top_is(void* document) OP1F_NAMED("op1f_top_is");
+extern "C" unsigned op1f_top_is(void* document) {
+    if (document == 0 || top.document != document || !top.wanted) return 0;
+    return top.shown && top.steady >= 2u && RD8(POWER_POPUP_SHOWN) == 0 ? 2u : 1u;
+}
+// Base 75: the top page taken off only while it is `document`, so that a unit never takes down another's.
+extern "C" void op1f_top_close_of(void* document) OP1F_NAMED("op1f_top_close_of");
+extern "C" void op1f_top_close_of(void* document) {
+    if (document != 0 && top.document == document) top.wanted = 0;
+}
+
 // Once a frame on the display thread, before page_frame and before the cards' frame functions.
 static OP1F_APART void top_frame(u32 frame, u32 mode) {
     if (top.wanted) {
@@ -2054,6 +2117,7 @@ static OP1F_APART void top_frame(u32 frame, u32 mode) {
             top.kept_mode = op1f_page_screen_mode;
             screen[SCREEN_DOCUMENT] = (u32)top.document;
             top.shown = 1;
+            top.steady = 0;                                                         // base 75: up from this frame's work
             ++top.opened;
             BARRIER();                                                              // the document is in place before our call answers 77
             op1f_page_screen_mode = mode + 1u;
@@ -2062,13 +2126,17 @@ static OP1F_APART void top_frame(u32 frame, u32 mode) {
                       mode, (u32)top.document, (u32)PAGE_SCREEN, state.own_made ? "the base's own" : "another unit's", top.opened);
             return;
         }
-        if ((void*)top.screen[SCREEN_DOCUMENT] != top.document) top.screen[SCREEN_DOCUMENT] = (u32)top.document;
+        u32 still = 1;                                                              // base 75: the same document, the same mode
+        if ((void*)top.screen[SCREEN_DOCUMENT] != top.document) { top.screen[SCREEN_DOCUMENT] = (u32)top.document; still = 0; }
         if (op1f_page_screen_mode != mode + 1u) {                                   // the mode changed under it: the page stays
             op1f_page_screen_mode = mode + 1u;
             request_screen();
+            still = 0;
         }
+        top.steady = still ? (top.steady < 255u ? top.steady + 1u : top.steady) : 0u;
         return;
     }
+    top.steady = 0;                                                                 // base 75
     if (!top.shown) return;
     op1f_page_screen_mode = top.kept_mode;                                          // our call answers what it answered before
     BARRIER();
@@ -2086,16 +2154,14 @@ static OP1F_APART int top_input(u32 what, u32 key, int turn, const u32* record) 
     if (what == OP1F_UP) {
         if (key >= (u32)HELD_KEYS || input.held[key] != (u8)TOP_HELD) return 0;    // the up goes where its down went
         input.held[key] = (u8)0;
-    } else {
-        if (!top.wanted && !top.shown) return 0;
-        if ((what == OP1F_DOWN || what == OP1F_DOWN_SHIFT) && key < (u32)HELD_KEYS) input.held[key] = (u8)TOP_HELD;
-    }
+    } else if (!top.wanted && !top.shown) return 0;
     int (*keys)(const Op1fInput*) = top.keys;
     if (keys != 0) {
         Op1fInput e;
         event_of(&e, what, key, turn, record);
-        keys(&e);
-    }
+        if (keys(&e) == 0 && what != OP1F_UP) return 0;                            // base 75: a down or a turn its key function
+    }                                                                               // answers 0 for goes on (PERFS's screen keys)
+    if ((what == OP1F_DOWN || what == OP1F_DOWN_SHIFT) && key < (u32)HELD_KEYS) input.held[key] = (u8)TOP_HELD;
     return 1;
 }
 
@@ -4212,6 +4278,7 @@ static OP1F_APART void release_left_77() {
 // into its measure after them (base 73: its under functions' first, then its frame function's added). The display
 // thread's; only a slot whose frame function was called in this frame is read.
 static u32 frame_took[MOST];
+static u32 frame_audio[MOST];                           // base 75: the audio's cycles during those calls, for the measuring unit alone
 
 // Base 61: from the late paint unit (module/build_b61_late.cpp), once a frame, after every frame function and before
 // the paint helpers' canvas is taken away: a card's late function called as its frame function is (whose call it
@@ -4221,12 +4288,14 @@ static u32 frame_took[MOST];
 extern "C" void op1f_cards_late_call(unsigned slot, LateFn fn, const Op1fFrame* now) OP1F_NAMED("op1f_cards_late_call");
 extern "C" void op1f_cards_late_call(unsigned slot, LateFn fn, const Op1fFrame* now) {
     if (fn == 0 || now == 0 || slot >= state.seen || !op1f_slot_test(&state.framed, slot) || state.calling != 0) return;
+    u32 busy = AUDIO_BUSY();                            // base 75
     u32 before = stamp();
     state.calling_sp = stack_here();                    // M3: as for the frame function
     state.calling = slot + 1u;
     fn(now);
     state.calling = 0;
     frame_took[slot] += microseconds(stamp() - before);
+    frame_audio[slot] += AUDIO_BUSY() - busy;           // base 75
 }
 
 // From the measuring unit's frame function, once a frame, after our own features' frame work and before the shared
@@ -4331,7 +4400,7 @@ extern "C" void op1f_cards_frame() {
     if (shows.named && shows.up) paint_name(now.canvas, shows.placed - 1u, shows.ask, shows.how, 1u);         // base 57: and while the hosted page anywhere is
     away_paint(now.screen);                                                   // R6b: the base's page for an engine away
     for (u32 i = 0; i < state.seen; ++i) {                  // base 73: this frame's call of each card begins at 0: its under functions' time first
-        if (op1f_slot_test(&state.framed, i)) frame_took[i] = 0;
+        if (op1f_slot_test(&state.framed, i)) { frame_took[i] = 0; frame_audio[i] = 0; }
     }
     // Base 73: the under functions, in the order they joined, of the cards called below, then the unit's popups the
     // loop held back on a screen other than 77 for them (the stock hold), over their paint and under the frame functions.
@@ -4340,12 +4409,14 @@ extern "C" void op1f_cards_frame() {
     for (u32 i = 0; i < state.seen; ++i) {
         if (!op1f_slot_test(&state.framed, i)) continue;
         const Op1fCard* card = op1f_cards_2.slots[i].card;
+        u32 busy = AUDIO_BUSY();                            // base 75
         u32 before = stamp();
         state.calling_sp = stack_here();                    // M3: where this thread's stack stands at the call
         state.calling = i + 1;                              // M3: whose frame function runs, for the files and the text
         card->frame(&now);
         state.calling = 0;
         frame_took[i] += microseconds(stamp() - before);
+        frame_audio[i] += AUDIO_BUSY() - busy;              // base 75
     }
     // Base 61: the late functions, in the order they joined, of the cards called above: state.framed is set once, at
     // the check, and every slot in it had its frame function called by the loop above.
@@ -4354,6 +4425,8 @@ extern "C" void op1f_cards_frame() {
         if (!op1f_slot_test(&state.framed, i)) continue;
         Measure* m = &state.measure[i];
         u32 took = frame_took[i];
+        u32 audio = microseconds(frame_audio[i]);                                   // base 75: the pack's own, less the audio's
+        USAGE_SCREEN_ADD(i, took > audio ? took - audio : 0u);
         ++m->calls;
         m->sum += took;
         if (took < m->least) m->least = took;

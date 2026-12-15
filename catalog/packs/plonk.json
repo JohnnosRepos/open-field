@@ -2,6 +2,7 @@
   "id": "plonk",
   "author": "midnightops94",
   "status": "listed",
+  "manual": {"path": "manuals/plonk/manual.md"},
   "categories": [
     "synths"
   ],

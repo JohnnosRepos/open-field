@@ -1,6 +1,33 @@
 {
   "changes": [
     {
+      "version": 77,
+      "release": "0.51",
+      "date": "2026-12-14",
+      "items": [
+        "PERFS opens on the peak: what each part took at its heaviest, so it tells you something even when nothing is playing.",
+        "After a red box, PERFS opens on WHAT HAPPENED: what went off and where, why, how long ago, and what took the sound then.",
+        "YOUR SOUND splits the sound you play: the synth's engine, its FX and LFO, each pack effect, master FX, tape, the rest and what's free.",
+        "The ochre knob steps through the views, a blue click on a pack opens its page with its parts, and red starts the peaks over.",
+        "For pack makers: op1f_sound_free gives the free share PERFS shows, so a pack can refuse only what the unit can't take."
+      ]
+    },
+    {
+      "version": 76,
+      "release": "0.50",
+      "date": "2026-12-13",
+      "items": [
+        "Settings has a new entry, PERFS, under PACKS (shift + COM, then T1).",
+        "It lists your packs costliest first, with what each one really takes of the sound, the screen and the memory, measured while the OP-1 runs.",
+        "On that page the ochre knob sorts, the grey knob shows now or peak, a blue click opens one pack and a red click starts the peaks over.",
+        "T1, or any screen key such as synth or tape, leaves it.",
+        "Every pack now starts: none is left out at startup because of what packs say they might cost.",
+        "A pack's sound part is switched off only when the sound really runs out of time while you play: the part that just got heavier, or else the heaviest.",
+        "The red box names it, with the same figures PERFS shows.",
+        "For pack makers: the cycles your card declares no longer decide whether your part runs. The base measures what it takes."
+      ]
+    },
+    {
       "version": 74,
       "release": "0.49",
       "date": "2026-12-12",

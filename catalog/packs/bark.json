@@ -2,6 +2,7 @@
   "id": "bark",
   "author": "midnightops94",
   "status": "listed",
+  "manual": {"path": "manuals/bark/manual.md"},
   "categories": [
     "synths"
   ],

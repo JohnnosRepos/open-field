@@ -2,6 +2,7 @@
   "id": "squash",
   "author": "midnightops94",
   "status": "listed",
+  "manual": {"path": "manuals/squash/manual.md"},
   "categories": [
     "effects"
   ],

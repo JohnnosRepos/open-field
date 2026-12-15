@@ -2,6 +2,7 @@
   "id": "cube",
   "author": "midnightops94",
   "status": "listed",
+  "manual": {"path": "manuals/cube/manual.md"},
   "categories": [
     "effects"
   ],

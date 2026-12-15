@@ -2,6 +2,7 @@
   "id": "virus",
   "author": "midnightops94",
   "status": "listed",
+  "manual": {"path": "manuals/virus/manual.md"},
   "categories": [
     "synths"
   ],

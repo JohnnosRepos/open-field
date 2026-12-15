@@ -2,6 +2,7 @@
   "id": "ayahuasca",
   "author": "midnightops94",
   "status": "listed",
+  "manual": {"path": "manuals/ayahuasca/manual.md"},
   "categories": [
     "effects"
   ],

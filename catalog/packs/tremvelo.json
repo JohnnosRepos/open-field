@@ -2,6 +2,7 @@
   "id": "tremvelo",
   "author": "midnightops94",
   "status": "listed",
+  "manual": {"path": "manuals/tremvelo/manual.md"},
   "categories": [
     "effects"
   ],
