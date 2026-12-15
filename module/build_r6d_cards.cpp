@@ -157,7 +157,8 @@
 //   blank page with its name and `switched off` or `no room`, as an effect's. A sound that names an engine whose pack is
 //   away has no pack whose page could stand in: the engines unit answers it with no card, and no page stands in for it
 //   (the firmware's own engine page shows; the sound stays silent). One entry is kept ready at a time: where a synth
-//   sound rides both a pack's effect and a pack's engine, the effect's page is the one kept ready.
+//   sound rides both a pack's effect and a pack's engine, the effect's page is the one kept ready. (Open-field 315:
+//   while one of them stands in at the top, the other's entry is written beside it: beside_frame.)
 //
 // The engines unit's names are weak: away, this unit is base 28's in all it does. What base 28's unit said follows and
 // holds.
@@ -1170,6 +1171,20 @@ static struct {
     volatile u32 hosted_up;                             // R22 (base 44): op1f_effects_hosted_up was told 1 (the key thread reads it)
     u32 followed;                                       // the entry held ready is an LFO layer's that followed its moved screen by the LFO unit's own answer (effect_off_top)
 } fx;
+
+// Open-field 315: the entries written beside the page up (beside_frame), the display thread's.
+enum { BESIDE_SET = 30 };                               // the frames a page stays up before its document counts as set on the screen
+static struct {
+    u32 pairs;                                          // a bit a pair of the table this unit wrote beside the page up
+    u32 mode1[OP1F_STAND_ENTRIES];                      // what it wrote there: the mode + 1
+    u32 screen[OP1F_STAND_ENTRIES];                     // and the screen
+    u32 slot[OP1F_STAND_ENTRIES];                       // and the card whose page it is
+    const void* set_document[MOST];                     // a card's document set on the screen (its page up BESIDE_SET frames), not released since
+    u32 up_slot;                                        // the page up at the top: its slot + 1, 0 for none counted
+    const void* up_document;                            // and its document
+    u32 up_frames;                                      // the frames it has been up
+    void* kept[OP1F_STAND_ENTRIES];                     // a document that left 77 while its page was kept beside by that pair: released once it no longer is
+} beside;
 
 // R6d: the base's own page for an engine away, of its picture away.svg. The display thread's.
 static struct {
@@ -2245,9 +2260,26 @@ static OP1F_APART void entry_drop() {
 // The entry of `mode` written for `screen`, from the display thread, once the page's document is under 77: the screen,
 // then the mode + 1, in one masked instant; from then on our call answers 77 for that screen of that mode. An entry
 // this unit held for the other pair is taken back first: one document stands under 77.
+// Open-field 315: one held for another pair of the same mode is not taken back here but handed to the pairs beside the
+// page up as it stands, so that our call never stops answering 77 for it; beside_frame keeps it, at the end of this
+// frame's work, only where it still holds (a page of the other kind of the place the owner sees), else takes it back
+// there. A pair written beside is this entry's from now on.
 static OP1F_APART void entry_write(u32 mode, u32 screen, u32 engine) {
     u32 pair = pair_for(mode, engine), mask;                                        // R6: an engine's page has its own entry
-    if (fx.held != 0 && fx.held != pair + 1u) entry_drop();
+    beside.pairs &= ~(1u << pair);                                                  // open-field 315: the pair is held now, no longer beside
+    if (fx.held != 0 && fx.held != pair + 1u) {
+        if (fx.held_mode1 == mode + 1u) {                                           // open-field 315: handed beside the page that takes its place
+            u32 was = fx.held - 1u;
+            beside.pairs |= 1u << was;
+            beside.mode1[was] = fx.held_mode1;
+            beside.screen[was] = fx.held_screen;
+            fx.held = 0;                                                            // as entry_drop leaves it, the table but untouched
+            fx.ready = 0;
+            fx.followed = 0;
+        } else {
+            entry_drop();
+        }
+    }
     volatile unsigned* at = &op1f_stand_screens[2u * pair];                          // the pair: {mode + 1, screen}
     PINNED(at);                                                                     // R6: one register holds the pair for both stores
     MASK_OFF(mask);
@@ -3065,6 +3097,25 @@ static OP1F_APART void* away_page() {
     return awaypage.document != 0 ? awaypage.document : blank_page();
 }
 
+// Open-field 315: is the entry held an engine's (a card's, or the drum engine's), kept ready in its own mode for the
+// card and ask the place the owner sees there still rides, at the same screen? ahead_of answers a place's effect first,
+// so a place that rides an effect as well would have its engine's entry taken back for the effect's: coming back to a
+// mode left on the engine's page (T1), the firmware's request of that screen comes some frames after the mode changed,
+// and found no entry for it.
+static OP1F_APART int engine_kept(u32 mode) {
+    if (fx.held != (u32)OP1F_STAND_ENGINE + 1u || fx.held_mode1 != mode + 1u || fx.ready_away) return 0;
+    Op1fStanding a;
+    u32 m = 0, screen = 0;
+    const char* name = 0;
+    if (mode == (u32)DRUM_MODE) {
+        if (!drum_answer(&a, &screen, 0)) return 0;                                 // the drum engine's page of the drum sound
+    } else if (&op1f_engines_ahead == 0 || !op1f_engines_ahead(&a, &m, &screen, &name) || m != mode || a.slot >= (u32)OP1F_SLOTS_MOST ||
+               head_of(a.slot, a.ask) == 0) {
+        return 0;                                                                   // its engine card's page (an engine away has no card)
+    }
+    return screen == fx.held_screen && a.slot == fx.ready_slot && a.ask == fx.ready_ask ? 1 : 0;
+}
+
 // Once a frame on the display thread, after the stand-in's work (and in a frame with nothing else to do): the entry
 // kept ready while no effect's page is up. An entry held with no stand-in placed and not ready is taken back. One held
 // ready stays while its page's document stands under 77 and, in its own mode, while the place the owner sees there
@@ -3084,8 +3135,8 @@ static OP1F_APART void ready_frame(u32 mode, u32 screen) {
         u32 other = fx.ready && state.screen != 0 && fx.held_mode1 != mode + 1u ? 1u : 0u;   // R6b: held for another mode than the unit is in
         u32 mine = fx.ready && state.screen != 0 && (void*)state.screen[SCREEN_DOCUMENT] == fx.ready_document ? 1u : 0u;
         if (other) mine = 1u;                                                       // R6b: kept whatever document that mode puts under 77
-        if (mine && fx.held_mode1 == mode + 1u) mine = ahead && at == fx.held_screen && a.slot == fx.ready_slot && a.ask == fx.ready_ask &&
-                                                       (!lfo || fx.ahead_engine == (u32)BY_LFOS) ? 1u : 0u;
+        if (mine && fx.held_mode1 == mode + 1u) mine = (ahead && at == fx.held_screen && a.slot == fx.ready_slot && a.ask == fx.ready_ask &&
+                                                        (!lfo || fx.ahead_engine == (u32)BY_LFOS)) || engine_kept(mode) ? 1u : 0u;   // open-field 315: an engine's kept too
         else if (mine && ahead) mine = 0;                                           // the mode the unit is in has a ride of its own
         if (mine) return;
         u32 answered = fx.held_mode1 == mode + 1u && op1f_screen_asked == fx.held_screen ? 1u : 0u;   // the last request answered 77 by it
@@ -3112,6 +3163,133 @@ static OP1F_APART void ready_frame(u32 mode, u32 screen) {
     fx.ready_ask = a.ask;
     fx.ready_away = fx.ahead_away;                                                  // R6b
     ++fx.readied;
+}
+
+// Open-field 315: the entries beside the page up. While a pack's page stands in at the top for one screen of the place
+// the owner sees (an effect's or a hosted page, an engine's, an LFO layer's, the drum engine's), the same place's
+// other pages of a pack, of the other kinds, have their entries written too, each in its kind's pair: so the
+// firmware's request of such a screen (T1 from the effect's page on T3, T3 from the engine's on T1, T4) is answered 77
+// when the key thread makes it, whatever the threads' timing, and no frame of the firmware's own page for it is
+// drawn; stand_frame hands the page over under 77 in its next frame, as from one effect's page to another's (no
+// document is put for them: 77 keeps the page up's until then). Before, the page up's entry was the only one, and the
+// unit showed its own page (DSynth's on T1) for about six frames until the stand-in caught up. A pair is written only
+// for a page stand_frame would place (a card's, with its head, in this mode: not an engine away's), only while the
+// pair is free or holds what was written beside before (an entry the effects or the engines unit wrote at a pick
+// stays theirs), and never the page up's own (fx.held). Each is taken back, the mode first, only where it still holds
+// what was written, as entry_drop takes one back: as soon as no page stands in at the top of this mode, the base's
+// top page is up, or the place no longer rides that page. Where the last request of the mode was answered 77 by one
+// taken back and no page stands in, the firmware is asked again, as ready_frame asks it, so its own screen comes back.
+// A document put under 77 while 77 is on the screen is drawn at the next frame only when the firmware set it on the
+// screen before (a change of screen with it under 77) and its shapes were not released since; else 77 stays black
+// until the firmware's change of screen that the hand-over asks for, some frames later (seen on an emulated unit,
+// 2026-12-15). So a pair is written beside only for a card whose page has stood up at the top for BESIDE_SET frames
+// (the change of screen asked when it was placed is long past) and whose document no one released since, or for a
+// page on the base's blank page (drawn at once: the card paints it, and it is never released), and the
+// document of a page kept beside that leaves 77 keeps its shapes (release_left_77) until it is no longer kept beside.
+
+// A pair written beside taken back. 1 when the last request of `mode` asked for its screen.
+static OP1F_APART u32 beside_drop(u32 pair, u32 mode) {
+    u32 bit = 1u << pair, mask;
+    if ((beside.pairs & bit) == 0) return 0;
+    beside.pairs &= ~bit;
+    volatile unsigned* at = &op1f_stand_screens[2u * pair];                          // the pair: {mode + 1, screen}
+    PINNED(at);
+    MASK_OFF(mask);
+    if (at[0] == beside.mode1[pair] && at[1] == beside.screen[pair]) {
+        at[0] = 0;                                                                  // the mode first
+        at[1] = 0;
+    }
+    MASK_ON(mask);
+    return beside.mode1[pair] == mode + 1u && op1f_screen_asked == beside.screen[pair] ? 1u : 0u;
+}
+
+// A pair written beside for `screen` of `mode`: the screen, then the mode + 1, in one masked instant, as entry_write
+// writes one; only while the pair is free or holds what was written beside before, else left as it is and forgotten.
+static OP1F_APART void beside_write(u32 pair, u32 mode, u32 screen, u32 slot) {
+    u32 bit = 1u << pair, mask, put = 0;
+    volatile unsigned* at = &op1f_stand_screens[2u * pair];
+    PINNED(at);
+    beside.slot[pair] = slot;
+    if ((beside.pairs & bit) != 0 && beside.mode1[pair] == mode + 1u && beside.screen[pair] == screen && at[0] == mode + 1u && at[1] == screen)
+        return;                                                                     // as it was written: the usual frame
+    MASK_OFF(mask);
+    if (at[0] == 0 || ((beside.pairs & bit) != 0 && at[0] == beside.mode1[pair] && at[1] == beside.screen[pair])) {
+        at[1] = screen;                                                             // the screen first
+        at[0] = mode + 1u;                                                          // then the mode + 1
+        put = 1;
+    }
+    MASK_ON(mask);
+    if (!put) {
+        beside.pairs &= ~bit;
+        return;
+    }
+    beside.pairs |= bit;
+    beside.mode1[pair] = mode + 1u;
+    beside.screen[pair] = screen;
+}
+
+// Once a frame on the display thread, after ready_frame (in a frame with nothing else to do too): the pairs beside the
+// page up written, kept or taken back. Each unit is asked its answer ahead for the place the owner sees, as ahead_of
+// asks them, but each for itself and without touching what ahead_of keeps of its last answer.
+// A page that may be kept beside: the document its card set for the ask is the one set on the screen
+// (beside.set_document), or it set none, and its page is then the base's blank page, which the card paints over in its
+// frames and which is never released.
+static inline int beside_set_of(u32 slot, u32 ask) {
+    if (slot >= (u32)OP1F_SLOTS_MOST || ask >= (u32)ASKS_MOST) return 0;
+    const void* document = ((stand.set[slot] >> ask) & 1u) != 0 ? stand.document_of[slot][ask] : 0;
+    if (document == 0) return 1;
+    return beside.set_document[slot] == document ? 1 : 0;
+}
+
+static OP1F_APART void beside_frame(u32 mode) {
+    u32 want = 0, screens[OP1F_STAND_ENTRIES] = {0, 0, 0, 0}, slots[OP1F_STAND_ENTRIES] = {0, 0, 0, 0};
+    u32 up = fx.placed && stand.on == (u32)STAND_TOP && stand.mode == mode && state.shown == stand.slot + 1u && !top.shown ? 1u : 0u;
+    if (!up) beside.up_slot = 0;                                                    // counted again from its next placing
+    if (beside.pairs == 0 && !up) return;                                           // nothing written, nothing up: the usual frame
+    if (up && fx.held != 0 && fx.held_mode1 == mode + 1u) {
+        if (beside.up_slot != stand.slot + 1u || beside.up_document != stand.document) {   // another page up, or another document of it
+            beside.up_slot = stand.slot + 1u;
+            beside.up_document = stand.document;
+            beside.up_frames = 0;
+        }
+        if (beside.up_frames < (u32)BESIDE_SET) ++beside.up_frames;
+        else if (stand.slot < (u32)OP1F_SLOTS_MOST) beside.set_document[stand.slot] = stand.document;   // its document is set on the screen
+        Op1fStanding a;
+        u32 m = 0, screen = 0;
+        const char* name = 0;
+        if (&op1f_effects_ahead != 0 && op1f_effects_ahead(&a, &m, &screen) && m == mode) {   // the place's effect's page, or the hosted page there
+            hosted_over(&a);
+            if (head_of(a.slot, a.ask) != 0 && beside_set_of(a.slot, a.ask)) {
+                want |= 1u << pair_of(mode);
+                screens[pair_of(mode)] = screen;
+                slots[pair_of(mode)] = a.slot;
+            }
+        }
+        if (&op1f_engines_ahead != 0 && op1f_engines_ahead(&a, &m, &screen, &name) && m == mode && a.slot < (u32)OP1F_SLOTS_MOST &&
+            head_of(a.slot, a.ask) != 0 && beside_set_of(a.slot, a.ask)) {                 // its engine card's page (an engine away has no card)
+            want |= 1u << (u32)OP1F_STAND_ENGINE;
+            screens[OP1F_STAND_ENGINE] = screen;
+            slots[OP1F_STAND_ENGINE] = a.slot;
+        }
+        if (mode == (u32)DRUM_MODE && drum_answer(&a, &screen, 0) && beside_set_of(a.slot, a.ask)) {   // the drum engine's page of the drum sound
+            want |= 1u << (u32)OP1F_STAND_ENGINE;
+            screens[OP1F_STAND_ENGINE] = screen;
+            slots[OP1F_STAND_ENGINE] = a.slot;
+        }
+        if (&op1f_lfos_ahead != 0 && op1f_lfos_ahead(&a, &m, &screen) && m == mode && lfo_ask(a.slot, a.ask) && head_of(a.slot, a.ask) != 0 &&
+            beside_set_of(a.slot, a.ask)) {                                                // its LFO layer's page
+            want |= 1u << (u32)STAND_LFO;
+            screens[STAND_LFO] = screen;
+            slots[STAND_LFO] = a.slot;
+        }
+        want &= ~(1u << (fx.held - 1u));                                            // never the page up's own
+    }
+    u32 answered = 0;
+    for (u32 p = 0; p < (u32)OP1F_STAND_ENTRIES; ++p) {
+        if ((want >> p) & 1u) beside_write(p, mode, screens[p], slots[p]);
+        else answered |= beside_drop(p, mode);
+    }
+    if (answered && state.shown == 0 && stand.on == (u32)STAND_NONE) request_screen();   // the firmware's own screen back
 }
 
 // Once a frame on the display thread, after page_frame: the stand-in placed, kept, changed or closed by what the
@@ -4258,20 +4436,55 @@ typedef void (*ReleaseFn)(void* document);
 enum { DOCUMENT_RELEASE = 0x30 / 4, RELEASES_SAID = 64 };
 static void* under_77;                                      // the document under 77 at the frame before
 static u32 releases;                                        // documents asked to release since the start
+// Open-field 315: the pair that keeps a page of `slot` beside the page up (beside_frame), OP1F_STAND_ENTRIES for none.
+static OP1F_APART u32 beside_pair_of(int slot) {
+    for (u32 p = 0; p < (u32)OP1F_STAND_ENTRIES; ++p)
+        if (((beside.pairs >> p) & 1u) != 0 && beside.slot[p] == (u32)slot) return p;
+    return (u32)OP1F_STAND_ENTRIES;
+}
+
+// A card's document asked to release; open-field 315: it no longer counts as set on the screen.
+static OP1F_APART void release_document(void* left, int slot) {
+    u32* table = *(u32**)left;
+    ((ReleaseFn)table[DOCUMENT_RELEASE])(left);
+    if (beside.set_document[slot] == left) beside.set_document[slot] = 0;
+    if (beside.up_document == left) beside.up_slot = 0;
+    ++releases;
+    if (releases <= (u32)RELEASES_SAID)
+        STOCK_LOG(3, LOG_FILE, 53, "page: the shapes of a document that left screen %u released (%u), of slot %u", (u32)PAGE_SCREEN, releases, (u32)slot);
+}
+
+// Open-field 315: the document of a page kept beside keeps its shapes when it leaves 77 (beside.kept, one a pair), so
+// that it is drawn at once if it comes back by its pair; it is released once its page is no longer kept beside,
+// unless it is under 77 again by then.
 static OP1F_APART void release_left_77() {
     u32* screens = STOCK_SCREENS();
     u32* s77 = screens != 0 ? (u32*)screens[PAGE_SCREEN] : 0;
     void* now = s77 != 0 ? (void*)s77[SCREEN_DOCUMENT] : 0;
+    for (u32 p = 0; p < (u32)OP1F_STAND_ENTRIES; ++p) {                             // open-field 315: the documents kept for the pages beside
+        void* kept = beside.kept[p];
+        if (kept == 0) continue;
+        int k = kept != now ? op1f_cards_document(kept) : -1;
+        if (k >= 0 && beside_pair_of(k) < (u32)OP1F_STAND_ENTRIES) continue;       // still kept beside
+        beside.kept[p] = 0;                                                         // back under 77 (its shapes in use), or no longer kept
+        if (k >= 0) release_document(kept, k);
+    }
     if (now == under_77) return;
     void* left = under_77;
     under_77 = now;
     int slot = left != 0 ? op1f_cards_document(left) : -1;
     if (slot < 0) return;
-    u32* table = *(u32**)left;
-    ((ReleaseFn)table[DOCUMENT_RELEASE])(left);
-    ++releases;
-    if (releases <= (u32)RELEASES_SAID)
-        STOCK_LOG(3, LOG_FILE, 53, "page: the shapes of a document that left screen %u released (%u), of slot %u", (u32)PAGE_SCREEN, releases, (u32)slot);
+    u32 pair = beside_pair_of(slot);
+    if (pair < (u32)OP1F_STAND_ENTRIES) {                                           // open-field 315: kept beside
+        void* was = beside.kept[pair];
+        if (was != 0 && was != left) {
+            int k = op1f_cards_document(was);
+            if (k >= 0) release_document(was, k);
+        }
+        beside.kept[pair] = left;
+        return;
+    }
+    release_document(left, slot);
 }
 
 // Base 61: this frame's microseconds of each card's call: its frame function's, then its late functions' added, folded
@@ -4356,6 +4569,7 @@ extern "C" void op1f_cards_frame() {
         op1f_cards_stand_in_shown = 0;
         stand_on_screen = 0;                                                        // R4c
         if (fx.held != 0 || &op1f_effects_ahead != 0 || &op1f_engines_ahead != 0) ready_frame(RD32(CURRENT_MODE), RD32(CURRENT_SCREEN));   // R5: the entry kept ready, in such a frame too (R6: an engine's too)
+        beside_frame(RD32(CURRENT_MODE));                   // open-field 315: no page up: the pairs beside it taken back
         away_paint(RD32(CURRENT_SCREEN));                   // R6b: the base's page for an engine away, in such a frame too
         held_frame(0, 0);                                   // R6b: the loop's renders kept for after the pages, in such a frame too
         hold_frame(0, 0, 0);                                // R9 (base 33): no pack's page, nothing held
@@ -4376,6 +4590,7 @@ extern "C" void op1f_cards_frame() {
     stand_frame(now.frame, now.mode, stands, &standing);    // R3: the stand-in placed, kept or closed
     away_frame(now.frame, now.mode);                        // R4c: the page set aside back where 77 is free, or closed
     ready_frame(now.mode, now.screen);                      // R5: the entry kept ready
+    beside_frame(now.mode);                                 // open-field 315: the same place's other pages' entries beside the page up
     stand_told(now.screen);                                 // R3: its `shown`, and the word of the sequencer's notice
     shows_told(now.screen);                                 // base 57: the hosted page anywhere's `shown`
     u32 page = page_on_screen(now.screen);
