@@ -62,7 +62,7 @@ Power on your OP-1 Field normally, connect it via USB, and click **connect**. On
 3. **Pick a working folder.** Create an empty folder anywhere on your computer, click **choose the folder** on the page, select it, and grant the browser read/write access. The page writes a session marker (`page.json`) inside it and remembers the folder for subsequent visits.
 4. **Run the helper.** Copy the platform-specific command shown on the page and run it:
    - **Windows**: paste into PowerShell.
-   - **macOS**: paste into Terminal. Grant folder access if prompted. The helper may terminate macOS's `ptpcamerad` process so it can claim the USB device.
+   - **macOS**: paste into Terminal. Grant folder access if prompted. The helper may terminate macOS's camera services, `ptpcamerad` and `icdd`, so it can claim the USB device.
    - **Linux**: paste into a terminal.
 
    Because browsers don't expose full folder paths, the command passes the folder name and session ID; the helper searches your current directory, home folder, Desktop, Documents, and Downloads (and one level down) for a matching folder containing `page.json`. If it finds none or multiple matches, it prompts you for the path. Before anything else it checks that the folder holds the page's session ID, so the page and the helper never work in two different folders; if the ID is not there, it stops at once and does nothing. Then it copies your stock firmware (`upgrade/firmware/blackfin/bin/os.ldr`), moves device logs into the working folder (so logs don't skew disk layout counts), removes old pad files and pending files in `user/pkin`, snapshots the disk listing, and waits. Keep its terminal window open.
@@ -190,6 +190,14 @@ Option 3 carries the same flashing risk as initial installation and has not been
 - **Flashing aborts with small text (`rsi.c`...).** See [Write](#write). The active firmware is untouched, though the spare firmware slot is cleared.
 - **The device does not boot after flashing.** Hold **COM** while powering on—the bootloader is separate from the OS and should still open. From there, restore your backed-up stock `os.ldr` using option 3 above. (This recovery path has not been tested on a non-booting unit.)
 - **macOS/Linux helper cannot open the USB device.** Another program has claimed it. On macOS, quit Image Capture, Photos, OpenMTP, and Android File Transfer. On Linux, unmount the OP-1 in your file manager; if permissions fail, add the udev rule printed by the helper. Then re-run the helper command.
+
+  If a Mac still refuses it (the helper already ends `ptpcamerad` and `icdd` and retries for about ten seconds), keep those two services down while the helper runs, all in the same Terminal window. First start this loop, which ends them five times a second:
+
+  ```
+  ( while true; do killall -9 ptpcamerad icdd 2>/dev/null; sleep 0.2; done ) &
+  ```
+
+  Then re-run the helper command. When the helper has finished, run `kill %1` to stop the loop.
 - **Linux with KDE Plasma: the helper still cannot open the USB device.** Plasma's media service grabs the OP-1 as soon as it appears, so the helper cannot have it. The fix an owner reported: a udev rule that keeps the desktop's MTP services off the OP-1, then stopping `kiod6` (`kiod5` on Plasma 5). This command writes the rule to `/etc/udev/rules.d/71-op1-no-desktop-mtp.rules`:
 
   ```
