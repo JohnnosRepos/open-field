@@ -121,6 +121,7 @@
   .btn:disabled { opacity: .4; cursor: default; }
   .row { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
   .note { font-size: 12px; color: var(--mid); line-height: 1.45; }
+  #helperStatus { white-space: pre-line; }   /* a helper's stop text keeps its line breaks (the Mac's loop on its own line) */
   .say { margin: 12px 0 0; font-size: 13px; }
   .say:empty { display: none; }
   .ok { color: var(--green); } .warn { color: var(--red); } .wait { color: var(--ochre); }
@@ -915,7 +916,7 @@
               <div>
                 <h3>run the helper <span class="tick">done ✓</span></h3>
                 <p data-on="windows">A web page can't reach your OP-1's files on Windows, so a small helper does that part. Open PowerShell (press the Windows key, type <code>PowerShell</code>, press Enter), paste this line and press Enter:</p>
-                <p class="note hidden" data-on="mac">Before you start, make sure you've got <code>python3</code> and libusb (<code>brew install libusb</code>), then quit Image Capture and Photos. The helper may end macOS's camera service so it can reach your OP-1. If macOS asks, allow Terminal to reach the folder.</p>
+                <p class="note hidden" data-on="mac">Before you start, make sure you've got <code>python3</code> and libusb (<code>brew install libusb</code>), then quit Image Capture and Photos. The helper may end macOS's camera services so it can reach your OP-1. If macOS asks, allow Terminal to reach the folder.</p>
                 <p class="hidden" data-on="mac">A web page can't reach your OP-1's files, so a small helper does that part. Open Terminal (press Cmd and Space, type <code>Terminal</code>, press Return), paste this line and press Return:</p>
                 <p class="note hidden" data-on="linux">Before you start, make sure you've got <code>python3</code>, <code>curl</code> and <code>libusb-1.0</code>, and that the OP-1's drive is unmounted in your file manager.</p>
                 <p class="hidden" data-on="linux">A web page can't reach your OP-1's files, so a small helper does that part. Open a terminal, paste this line and press Enter:</p>

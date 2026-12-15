@@ -1085,6 +1085,20 @@ class UsbTests(Base):
             self.assertEqual(self.libusb.calls.count(('open', 'unit')), 1)
             self.assertNotIn('ptpcamerad', str(error))
 
+    def assertMacText(self, text, ended):
+        """The macOS stop text: the "ended them for about ten seconds" one or the plain one, the loop in both."""
+        for words_ in ('bus 007, device 042', 'product id 0102', 'another program holds it',
+                       'Quit Image Capture, Photos, OpenMTP and Android File Transfer, then run the command again. '
+                       'If it stops here again, start this loop once, in this same Terminal window',
+                       'until you run kill %1 after the helper has finished:\n'
+                       '  ( while true; do killall -9 ptpcamerad icdd 2>/dev/null; sleep 0.2; done ) &\n'):
+            self.assertIn(words_, text)
+        self.assertTrue(text.endswith('\nthen run the command again'), 'the page adds its own "Run the line of step 4"')
+        self.assertEqual('ended the camera services ptpcamerad and icdd and tried again for about ten seconds' in text,
+                         ended)
+        for linux in ('udev', 'uaccess', 'sudo', 'gio mount', 'file manager', 'Linux'):
+            self.assertNotIn(linux, text)
+
     def test_a_mac_refused_for_good_says_one_line_first_and_tries_for_about_ten_seconds(self):
         # The camera services hold the unit for good: every try is refused, and the owner reads the macOS text.
         self.assertEqual((H.MAC_TRIES, H.MAC_PAUSE), (100, 0.1))
@@ -1093,32 +1107,55 @@ class UsbTests(Base):
                 error, done = self.open_as(True, **{step + '_code': code})
                 self.assertEqual(error.kind, 'permission' if code == -3 else 'busy')
                 self.assertEqual(done, [H.ENDS_CAMERA_HELPER] + ['killall'] * 100, 'the line is said once')
-                self.assertEqual(self.pauses, [0.1 * H.SECOND] * 100, 'a tenth of a second after each end')
+                self.assertEqual(self.pauses, [0.1 * H.SECOND] * 100, 'a tenth of a second in each round')
                 self.assertAlmostEqual(sum(self.pauses) / H.SECOND, 10.0)
                 for words_ in ('ptpcamerad and icdd', 'about ten seconds'):
                     self.assertIn(words_, done[0])
-                self.assertEqual(self.libusb.calls.count(('open', 'unit') if step == 'open' else ('claim', 0)), 101)
-                text = str(error)
-                for words_ in ('bus 007, device 042', 'product id 0102', 'another program holds it',
-                               'ptpcamerad and icdd for about ten seconds', 'Quit Image Capture, Photos, OpenMTP and '
-                               'Android File Transfer, then run the command again', 'this same Terminal window',
-                               '\n  ( while true; do killall -9 ptpcamerad icdd 2>/dev/null; sleep 0.2; done ) &\n'
-                               'then run the command again', 'run kill %1 to stop the loop'):
-                    self.assertIn(words_, text)
-                for linux in ('udev', 'uaccess', 'sudo', 'gio mount', 'file manager', 'Linux'):
-                    self.assertNotIn(linux, text + done[0])
+                # the first try, then two a round: at once after the end, and after the pause
+                self.assertEqual(self.libusb.calls.count(('open', 'unit') if step == 'open' else ('claim', 0)), 201)
+                self.assertMacText(str(error), ended=True)
+                self.assertNotIn('udev', done[0])
                 self.assertEqual(self.libusb.calls[-1], 'exit')
                 self.assertNotIn(('release', 0), self.libusb.calls)
 
+    def test_the_opening_and_the_claim_share_the_rounds(self):
+        # The opening is refused until the last try of its 60th round; the claim has the 40 rounds left, no more.
+        error, done = self.open_as(True, open_codes=[-3] * 120, claim_code=-3)
+        self.assertEqual((self.libusb.calls.count(('open', 'unit')), self.libusb.calls.count(('claim', 0))), (121, 81))
+        self.assertEqual(done, [H.ENDS_CAMERA_HELPER] + ['killall'] * H.MAC_TRIES, 'the line is said once')
+        self.assertEqual(len(self.pauses), H.MAC_TRIES)
+        self.assertEqual(error.kind, 'permission')
+        self.assertMacText(str(error), ended=True)
+
     def test_a_mac_that_gives_way_is_opened(self):
-        for options, ends in (({'claim_codes': [-3, -6]}, 2), ({'open_codes': [-3]}, 1),
-                              ({'open_codes': [-3], 'claim_codes': [-3]}, 2)):
+        # (the libusb answers, the rounds, the pauses, the opens and the claims made): a try comes at once after each
+        # end, and the pause only when that one is refused too
+        for options, ends, pauses, calls in (({'open_codes': [-3]}, 1, 0, (2, 1)),
+                                             ({'claim_codes': [-3, -6]}, 1, 1, (1, 3)),
+                                             ({'claim_codes': [-3, -3, -3]}, 2, 1, (1, 4)),
+                                             ({'open_codes': [-3], 'claim_codes': [-3]}, 2, 0, (2, 2)),
+                                             ({'open_codes': [-6, -3], 'claim_codes': [-3, -3, -3, -3]}, 3, 3, (3, 5))):
             with self.subTest(options=options):
                 error, done = self.open_as(True, **options)
                 self.assertIsNone(error)
                 self.assertEqual(done, [H.ENDS_CAMERA_HELPER] + ['killall'] * ends, 'the line is said once')
-                self.assertEqual(self.pauses, [0.1 * H.SECOND] * ends)
+                self.assertEqual(self.pauses, [0.1 * H.SECOND] * pauses)
+                self.assertEqual((self.libusb.calls.count(('open', 'unit')), self.libusb.calls.count(('claim', 0))),
+                                 calls)
                 self.assertEqual(self.libusb.calls[-3:], [('release', 0), 'close', 'exit'])
+
+    def test_a_mac_refused_outside_the_rounds_gives_the_plain_text_and_ends_nothing(self):
+        # The configuration read is refused: no round ran, so the text never says the services were ended.
+        error, done = self.open_as(True, configuration_code=-3)
+        self.assertEqual((done, self.pauses, error.kind), ([], [], 'permission'))
+        self.assertEqual(str(error), H.HELD_MAC.format(bus=7, address=42, product=0x0102))
+        self.assertMacText(str(error), ended=False)
+        # A step after an opening that gave way in its first round: the plain text too.
+        self.libusb = FakeLibusb([unit()], Responder({'a': b'1'}), open_codes=[-3])
+        with mock.patch.object(H, 'MAC', True), mock.patch.object(H, 'end_camera_services', lambda: None):
+            usb = Usb(self.libusb, note=lambda text: None)
+            self.addCleanup(usb.close)
+            self.assertMacText(str(usb._failure(H.LIBUSB_BUSY, 'sending a file')), ended=False)
 
     def test_a_mac_ends_nothing_unless_the_open_or_the_claim_is_refused(self):
         for options in ({}, {'open_code': -4}, {'open_code': -12}, {'claim_code': -5}, {'claim_code': -1},
