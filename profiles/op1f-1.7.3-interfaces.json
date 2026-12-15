@@ -457,6 +457,12 @@
    "what": "Not 0 when the path opens as a folder, written without a slash at its end. It opens the folder and closes it again.",
    "thread": "As `rename`."
   },
+  "0x8c051c70": {
+   "name": "remove_folder",
+   "group": "files",
+   "what": "Removes the folder at a path, written without a slash at its end and counted as `file_remove` counts it. Gives back 0 when it was removed, -1 otherwise: a folder that holds anything, a path that is no folder, or nothing there. `file_remove` never removes a folder.",
+   "thread": "Ours: the display thread, inside a pack's frame function."
+  },
   "0x8c0a4730": {
    "name": "free_space",
    "group": "files",
@@ -496,8 +502,26 @@
   "0x8c0828e0": {
    "name": "json_read_raw",
    "group": "json",
-   "what": "Reads a JSON text that is already in memory into a value. `a` is the firmware's JSON reader, an object on the caller's stack; `text` is a text object of the firmware that holds the whole text to parse; `value` is the value to fill; the firmware's own callers hand 1 for `flag`. Not 0 when the text was parsed. Our code calls it only in place of the firmware's own call, with the arguments that call came with.",
-   "thread": "Ours: in place of the firmware's own call in the synth's read of a preset, on the firmware's background worker."
+   "what": "Reads a JSON text that is already in memory into a value. `a` is the firmware's JSON reader, an object of at most 180 bytes made by `json_reader_make` and ended by `json_reader_end`; `text` is a text object of the firmware that holds the whole text to parse; `value` is the value to fill; the firmware's own callers hand 1 for `flag`. Not 0 when the text was parsed.",
+   "thread": "Ours: in place of the firmware's own call in the synth's read of a preset, on the firmware's background worker (with the arguments that call came with); and a sound set's save, one element of a slots file a frame, on the display thread (a pack's frame function)."
+  },
+  "0x8c05286c": {
+   "name": "file_text",
+   "group": "json",
+   "what": "Reads a whole file's bytes into a text object of the firmware (`text`), which the caller made empty and frees afterwards. Not 0 when the file was read. The plain reader (`json_read_file`) calls it first.",
+   "thread": "A sound set's save, its first step, on the display thread (a pack's frame function)."
+  },
+  "0x8c081268": {
+   "name": "json_reader_make",
+   "group": "json",
+   "what": "Makes the firmware's JSON reader in `reader`, room of at most 180 bytes, for `json_read_raw`; `json_reader_end` ends it.",
+   "thread": "A sound set's save, one element a frame, on the display thread (a pack's frame function)."
+  },
+  "0x8c053460": {
+   "name": "json_reader_end",
+   "group": "json",
+   "what": "Ends a reader made by `json_reader_make` (what it holds is freed).",
+   "thread": "A sound set's save, one element a frame, on the display thread (a pack's frame function)."
   },
   "0x8d4e63bc": {
    "name": "new",
