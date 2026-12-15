@@ -65,6 +65,7 @@
     "module/build_b76_guard.cpp",
     "module/build_b75_perfs.cpp",
     "module/build_b79_tapes.cpp",
+    "module/build_b80_key_pass.cpp",
     "module/build_r6d_popups.s",
     "module/build_r6b_keeps.cpp",
     "module/build_r4_keeps.s",
@@ -237,7 +238,9 @@
     "op1f_folders",
     "op1f_list_in",
     "op1f_remove_folder",
-    "op1f_sub_folders_1"
+    "op1f_sub_folders_1",
+    "op1f_key_pass",
+    "op1f_key_pass_1"
   ],
   "pictures": [
     {
