@@ -11,6 +11,12 @@
 // pick (OP1F_MORE_PICKED) where a pick began, moved or ended the ride or a load in the pick's grace kept it, as a load
 // (OP1F_MORE_LOADED) where a sound loaded, the store read at the start or a drop is read back.
 //
+// Base 78: a card's own drum engine's rides. op1f_riding (the effects unit's, level 8) hands an ask with no values here
+// (op1f_drum_riding): a bit a drum slot that rides the card's drum engine of that ask, plays the drum sampler and is
+// read back. op1f_drum_engine_pick, from the card's frame function, begins that engine's ride on a drum slot that plays
+// the drum sampler and rides no engine, as the list's pick begins it but with no grace and no kit asked again; a slot
+// that rides another engine or plays dbox is left as it is. A pack learns of no other engine's rides.
+//
 // A pack adds an engine to the drum's own engine list (shift and T1 in the drum's mode) through an ask of its card
 // (OP1F_ASK_DRUM_ENGINE, 12, its table a level-5 head, module/build_r6e_card.h). The engine rides the unit's drum
 // sampler: the unit keeps the drum sampler in the sound and in its files (its kit, its sample, its keys' points), and
@@ -113,6 +119,43 @@ extern "C" u8 op1f_drum_row_room[] OP1F_NAMED("op1f_drum_row_room");
 enum { OP1F_ASK_DRUM_ENGINE = 12 };
 #endif
 
+#ifdef OP1F_HOST
+// The harness's stand-ins (tools/tests/host/drum_rides_test.cpp, defined before it takes this file in) in place of the
+// firmware's words, the masks and its functions above.
+#undef RD32
+#undef MASK_OFF
+#undef MASK_ON
+#undef BARRIER
+#undef STOCK_JSON_MEMBER
+#undef STOCK_JSON_SIZE
+#undef STOCK_JSON_ELEMENT
+#undef STOCK_JSON_MAKE
+#undef STOCK_JSON_PLACE
+#undef STOCK_JSON_APPEND
+#undef STOCK_JSON_ASSIGN
+#undef STOCK_JSON_DESTROY
+#undef STOCK_JSON_TEXT
+#undef STOCK_JSON_NUMBER
+#undef STOCK_DRUM_KIT_ID
+#undef ROOM_PICK
+#define RD32(a) mock_word(a)
+#define MASK_OFF(mask) ((mask) = mock_mask_off())
+#define MASK_ON(mask) mock_mask_on(mask)
+#define BARRIER()
+#define STOCK_JSON_MEMBER mock_json_member
+#define STOCK_JSON_SIZE mock_json_size
+#define STOCK_JSON_ELEMENT mock_json_element
+#define STOCK_JSON_MAKE mock_json_make
+#define STOCK_JSON_PLACE mock_json_place
+#define STOCK_JSON_APPEND mock_json_append
+#define STOCK_JSON_ASSIGN mock_json_assign
+#define STOCK_JSON_DESTROY mock_json_destroy
+#define STOCK_JSON_TEXT mock_json_text
+#define STOCK_JSON_NUMBER mock_json_number
+#define STOCK_DRUM_KIT_ID mock_kit_id
+#define ROOM_PICK mock_pick
+#endif
+
 enum : u32 {
     DRUM_TYPES = 0x11904734u,           // a drum slot's engine type, a word a slot (9 the drum sampler)
     CURRENT_SCREEN = 0x848d2540u,       // the id of the screen the GUI shows
@@ -163,6 +206,9 @@ extern "C" void op1f_drum_voices_ride(unsigned slot, unsigned how) OP1F_NAMED("o
 #ifndef OP1F_BUILD_B64_MORE_H
 enum { OP1F_MORE_PICKED = 1, OP1F_MORE_LOADED = 2 };
 #endif
+
+// Base 78: whose frame function the cards unit is calling (module/build_r6d_cards.cpp): its card's slot + 1, or 0.
+extern "C" u32 op1f_cards_calling() OP1F_NAMED("op1f_cards_calling");
 
 // The values unit's pair for the base's member op1f_engine at a drum slot (module/build_r6b_keeps.cpp): as
 // op1f_keeps_engine_get and op1f_keeps_engine_set for a synth slot. From the display thread only.
@@ -806,6 +852,49 @@ extern "C" int op1f_drum_holds(unsigned card_slot, unsigned ask) OP1F_NAMED("op1
 extern "C" int op1f_drum_holds(unsigned card_slot, unsigned ask) {
     if (drum_count == 0 || card_slot >= (u32)CARDS || ask >= (u32)OP1F_ASKS_MOST) return 0;
     return (held[card_slot] >> ask) & 1u;              // the review's note: one word, not a pass over the engines, for every page's call
+}
+
+// Base 78: the mark of a base whose op1f_riding answers for a drum engine ask and that offers op1f_drum_engine_pick.
+extern "C" const unsigned op1f_drum_rides_1 OP1F_NAMED("op1f_drum_rides_1");
+const unsigned op1f_drum_rides_1 = 1;
+
+// Base 78, for the effects unit's op1f_riding (an ask with no values): a bit a drum slot that rides the drum engine of
+// the ask `ask` of the card in slot `card_slot`, plays the drum sampler and whose sound loaded last is read back; 0 for
+// an ask that is not a drum engine registered. Any thread: single words.
+extern "C" unsigned op1f_drum_riding(unsigned card_slot, unsigned ask) OP1F_NAMED("op1f_drum_riding");
+extern "C" unsigned op1f_drum_riding(unsigned card_slot, unsigned ask) {
+    if (!op1f_drum_holds(card_slot, ask)) return 0;
+    u32 bits = 0, now = rides & ~told;
+    for (u32 s = 0; s < (u32)SLOTS; ++s)
+        if (((now >> s) & 1u) != 0 && op1f_drum_rides(s, card_slot, ask)) bits |= 1u << s;
+    return bits;
+}
+
+// Base 78: op1f_drum_engine_pick (module/build_r6e_card.h words it): the ride of drum slot `slot` asked by the pack of
+// the card's drum engine `ask`, from its frame function. No firmware pick, no grace, no kit asked again, no line.
+extern "C" int op1f_drum_engine_pick(const Op1fCard* card, unsigned ask, unsigned slot) OP1F_NAMED("op1f_drum_engine_pick");
+extern "C" int op1f_drum_engine_pick(const Op1fCard* card, unsigned ask, unsigned slot) {
+    u32 n = drum_count, c = 0, e = 0;
+    u32 seen = op1f_cards_2.count > (u32)CARDS ? (u32)CARDS : op1f_cards_2.count;
+    while (c < seen && op1f_cards_2.slots[c].card != card) ++c;
+    if (card == 0 || c == seen || !op1f_drum_holds(c, ask) || slot >= (u32)SLOTS) return OP1F_BAD_NAME;
+    if (op1f_cards_calling() != c + 1u || RD32(CURRENT_SCREEN) == (u32)LIST_SCREEN) return OP1F_NOT_NOW;
+    while (e < n && ((u32)drums[e].slot != c || (u32)drums[e].ask != ask)) ++e;
+    u32 bit = 1u << slot, mask;
+    int answer = 0;
+    MASK_OFF(mask);
+    if ((told & bit) != 0) answer = OP1F_NOT_NOW;                                  // a sound loaded there, not read back yet
+    else if (RD32(DRUM_TYPES + 4u * slot) != (u32)DRUM_SAMPLER) answer = OP1F_NOT_HERE;
+    else if ((rides & bit) != 0) answer = engine_of[slot] == e ? 0 : OP1F_NOT_HERE;
+    else {
+        engine_of[slot] = (u8)e;
+        rides |= bit;
+        member_due |= bit;
+        more_due |= bit;                                                            // base 65: told as a pick
+        grace_until[slot] = frames;                                                 // no grace: a load after it is read as any load
+    }
+    MASK_ON(mask);
+    return answer;
 }
 
 // For the sample unit (module/build_r17_sample.cpp), in the engines unit's words (op1f_engines_ride): drum slot `slot`'s

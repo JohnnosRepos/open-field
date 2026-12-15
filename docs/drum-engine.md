@@ -69,6 +69,33 @@ A pack with a drum engine ask references `op1f_drum_engine_1` (constant `1`) so 
 
 The `drum:` lines originate from `../src/main/op1f_drum.cpp` in the log. The pick, ride and kit messages (picked on another engine, rides, plays the drum sampler's own page again, keeps over the kit, and its own kit) are rate-limited to 32 log lines combined per boot.
 
+## A drum engine's own rides (base 78)
+
+A pack can learn which drum sounds ride its own engine, and put a drum sound on its engine by itself: for example a pack whose engine works on every kit, with a setting that lets the owner choose that. It learns nothing about any other engine: not which one a sound rides, nor whose it is.
+
+- **`op1f_riding(card, ask)`** ([level 8](level-8.md)) answers for an ask of kind `OP1F_ASK_DRUM_ENGINE` too: bit `n` is set while drum sound `n` (0–7) rides that engine, plays the drum sampler, and the sound loaded there last has been read back by the base (a sound just loaded answers 0 until the base's next frame). Call it where you call it for the other kinds. On a base before 78 it answers 0 for a drum engine ask.
+- **`op1f_drum_engine_pick(card, ask, slot)`** begins the ride of drum sound `slot` on the card's drum engine `ask`, as the list does when the owner picks the engine's row, but only on a sound that plays the drum sampler and rides no engine. The sound stays as it is: no kit is loaded or asked for again, and the grace the list gets after a pick is not given, so a sound loaded on that slot afterwards rides whatever its file names. The base writes `op1f_engine` at its next frame and tells the [more values](more-values.md) as for a pick. It writes no log line. Call it from the card's frame function only. It returns `0` when the sound rides your engine (now, or already), or, with nothing changed:
+  - `OP1F_NOT_NOW`: not called from the card's frame function, the drum's sound list is showing, or a sound loaded on that slot is not read back yet. Ask again at a later frame.
+  - `OP1F_NOT_HERE`: the sound rides another engine, or plays `dbox`.
+  - `OP1F_BAD_NAME`: the card is not in use, the ask is not a registered drum engine of the card, or `slot` is past 7.
+
+The owner's own picks (the list, MIDI) and sounds loaded afterwards decide as they do after the list's pick of your engine.
+
+A pack that also runs on older bases declares the names weak and uses them only while the mark's address is not 0:
+
+```cpp
+extern "C" const unsigned op1f_drum_rides_1 OP1F_NAMED("op1f_drum_rides_1") __attribute__((weak));
+extern "C" int op1f_drum_engine_pick(const Op1fCard* card, unsigned ask, unsigned slot) OP1F_NAMED("op1f_drum_engine_pick") __attribute__((weak));
+
+// in the frame function, never while the drum's sound list shows:
+if (&op1f_drum_rides_1 != 0 && &op1f_drum_engine_pick != 0) {
+    const unsigned mine = op1f_riding(&my_card, MY_DRUM_ASK);         // bit n: drum sound n rides my engine
+    if (!((mine >> slot) & 1u)) op1f_drum_engine_pick(&my_card, MY_DRUM_ASK, slot);   // 0 taken; OP1F_NOT_HERE another engine's
+}
+```
+
+Asking one or two sounds a frame is enough; `OP1F_NOT_HERE` stays the answer until the owner changes that sound.
+
 ## A lifted cut dropped into the drum sound
 
 Your engine can drop lifted tape audio into the drum sound it rides using the base's [sample helpers](sample.md): call `op1f_sample_drop(card, ask, OP1F_PLACE_DRUM + slot)` from your input callback (typically key 11, Drop, on your page), then poll `done` with `op1f_sample_get` in your frame callback. The firmware runs the stock drum sampler page's asynchronous drop job. This patches one additional firmware site — the entry point of the drum drop job (`0x8f00ba38`, [the change list](changes.md)) — while drops not requested by a pack proceed unchanged.

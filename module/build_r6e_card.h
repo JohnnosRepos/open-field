@@ -3463,4 +3463,37 @@ extern "C" int op1f_under_join(const Op1fCard* card, Op1fUnderFn fn) OP1F_NAMED(
 extern "C" const unsigned op1f_sound_free_1 OP1F_NAMED("op1f_sound_free_1");
 extern "C" unsigned op1f_sound_free() OP1F_NAMED("op1f_sound_free");
 
+// Base 78: a drum engine's own rides (module/build_r21_drum.cpp). Up to here every word is the earlier bases' (base
+// 77's room the sound has free last); this part only adds behind it. No new level or kind of ask.
+//
+// A pack learns which drum sounds ride its own drum engine, and may put a drum sound on it by itself (a pack whose
+// engine works on every kit, say, with the owner's consent in its settings). It learns nothing of any other engine:
+// which one a sound rides, or whose it is.
+//   1. op1f_riding (level 8) answers for an ask of kind OP1F_ASK_DRUM_ENGINE too: bit n is set while drum sound n
+//      (0 to 7) rides that engine and plays the drum sampler, and the sound loaded there last has been read back (a
+//      sound loaded and not read back yet answers 0 until the base's next frame reads it). From where it is called for
+//      the other kinds; it reads single words and waits for nothing. On a base before 78 it answers 0 for such an ask.
+//   2. op1f_drum_engine_pick(card, ask, slot): the ride of drum sound `slot` (0 to 7) on the card's drum engine `ask`,
+//      as the drum's engine list begins it when the owner picks the engine's row, for a sound that plays the drum
+//      sampler and rides no engine. The sound stays as it is: no kit is loaded or asked again, and the list's grace
+//      after a pick is not given, so a sound loaded there afterwards rides what its file names. The base writes the
+//      member op1f_engine at its next frame and tells the more values (base 65) as for a pick. It says no line.
+//      Answers 0 when the sound rides the engine (now, or already), or less than 0, nothing changed:
+//        OP1F_NOT_NOW    not from the card's frame function; the drum's sound list shows; a sound loaded on that
+//                        slot is not read back yet. Ask again at a later frame
+//        OP1F_NOT_HERE   the sound rides another engine, or plays another of the unit's engines (dbox)
+//        OP1F_BAD_NAME   the card not in use; no such ask, not of kind OP1F_ASK_DRUM_ENGINE, or not registered (left
+//                        aside at the start); a slot past 7
+//      From the card's frame function only (the display thread). Any pick of the owner's on that sound (the list, MIDI)
+//      or a sound loaded there afterwards decides as it does after the list's pick of the engine.
+//
+// A pack that also runs on an older base takes these names as optional (weak) ones on its own declarations, and uses
+// them only while the mark's address is not 0:
+//   extern "C" const unsigned op1f_drum_rides_1 OP1F_NAMED("op1f_drum_rides_1") __attribute__((weak));
+//   extern "C" int op1f_drum_engine_pick(const Op1fCard*, unsigned, unsigned) OP1F_NAMED("op1f_drum_engine_pick") __attribute__((weak));
+extern "C" int op1f_drum_engine_pick(const Op1fCard* card, unsigned ask, unsigned slot) OP1F_NAMED("op1f_drum_engine_pick");
+
+// The mark of a base whose op1f_riding answers for a drum engine ask and that offers op1f_drum_engine_pick (a constant 1).
+extern "C" const unsigned op1f_drum_rides_1 OP1F_NAMED("op1f_drum_rides_1");
+
 #endif

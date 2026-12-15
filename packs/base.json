@@ -163,6 +163,8 @@
     "op1f_cards_2",
     "op1f_memory_2",
     "op1f_drum_engine_1",
+    "op1f_drum_engine_pick",
+    "op1f_drum_rides_1",
     "op1f_sample_changed",
     "op1f_rack_place",
     "op1f_rack_kept",

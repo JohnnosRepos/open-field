@@ -285,6 +285,9 @@ extern "C" int op1f_lfos_layer_end(const Op1fCard* card, unsigned ask, unsigned 
 extern "C" int op1f_lfos_layer_page(const Op1fCard* card, unsigned ask, unsigned which) OP1F_NAMED("op1f_lfos_layer_page") __attribute__((weak));
 extern "C" void op1f_lfos_frame() OP1F_NAMED("op1f_lfos_frame") __attribute__((weak));
 extern "C" unsigned op1f_lfos_riding(const Op1fCard* card, unsigned ask) OP1F_NAMED("op1f_lfos_riding") __attribute__((weak));   // bit n for place n
+// Base 78: the drum unit's (module/build_r21_drum.cpp): the drum slots that ride a card's drum engine, a bit a slot (0
+// for an ask that is not one). Weak: away, op1f_riding answers 0 for such an ask, as before base 78.
+extern "C" unsigned op1f_drum_riding(unsigned card_slot, unsigned ask) OP1F_NAMED("op1f_drum_riding") __attribute__((weak));
 // A unit of a later level may offer the names of an engine's values at a synth slot (a C text, or 0). Weak: the loader
 // sets it to 0 while no unit offers it, and the firmware's own function answers then.
 extern "C" const char* op1f_engines_names(unsigned slot, int index) OP1F_NAMED("op1f_engines_names") __attribute__((weak));
@@ -3011,12 +3014,15 @@ extern "C" int op1f_param_set(const Op1fCard* card, unsigned ask, unsigned place
 static u32 ask_kind(int slot, u32 ask);
 
 // R11: an ask of kind OP1F_ASK_LFO handed to the LFO unit (no values: the value helpers answer OP1F_BAD_NAME for it, as
-// for a kind with no row).
+// for a kind with no row). Base 78: any other ask with no values to the drum unit, which answers for a drum engine.
 extern "C" unsigned op1f_riding(const Op1fCard* card, unsigned ask) {
     int slot = slot_of(card);
     if (slot < 0) return 0;
     const Valued* row = valued(slot, ask);
-    if (row == 0) return ask_kind(slot, ask) == (u32)OP1F_ASK_LFO && &op1f_lfos_riding != 0 ? op1f_lfos_riding(card, ask) : 0u;   // R11
+    if (row == 0) {
+        if (ask_kind(slot, ask) == (u32)OP1F_ASK_LFO) return &op1f_lfos_riding != 0 ? op1f_lfos_riding(card, ask) : 0u;   // R11
+        return &op1f_drum_riding != 0 ? op1f_drum_riding((u32)slot, ask) : 0u;                                          // base 78
+    }
     return row->riding(row, slot, ask);
 }
 
