@@ -3582,4 +3582,48 @@ extern "C" int op1f_remove_folder(const Op1fCard* card, unsigned folder, const c
 // op1f_remove_folder (a constant 1).
 extern "C" const unsigned op1f_sub_folders_1 OP1F_NAMED("op1f_sub_folders_1");
 
+// Base 80: a key's press handed on later (module/build_b80_key_pass.cpp). Up to here every word is the earlier bases'
+// (base 79's tapes and sub folders last); this part only adds behind it. No new level or kind of ask.
+//
+// A pack that took a key's down in its input function (answered not 0) may hand that press to the unit later, as if it
+// had not taken it: a key that does one thing when held with another key and the unit's own thing when pressed alone
+// takes the press, and hands it on when the key is let go with no other key pressed meanwhile.
+//   1. op1f_key_pass(card, event): `event` names the press, a key's OP1F_DOWN or OP1F_DOWN_SHIFT (the pack's own copy of
+//      the event it took serves; the base reads its `what` and `key`). The base keeps its own copy of the firmware's
+//      record of the press (the pack's `record` pointer is long gone) and at the call does with it what an answer of 0
+//      at the press would have done, as things stand at the call, but for the other packs, which are not offered it
+//      again: in order, the base's top page (while it is up and takes the key), T1 back to the list of packs (while a
+//      pack's settings show under PACKS), the LFO page's red tap, the hosted page (a knob's click or press dropped while
+//      it is up); and where none takes it, the unit's own key-down function, plain or shifted as the press came. The
+//      unit's handling runs inside the call, on the caller's thread: what it starts (a sequencer, a page, a sound) may
+//      call the pack's other functions before op1f_key_pass comes back. Its time is counted to no pack.
+//   2. What the unit sees: the press arrives later than the key went down, at the hand-on, with the press's own clock in
+//      its record. Then the key's up: an up goes where its down went, so once the down was handed on the up goes where
+//      the press went (the unit, the top page, the LFO page; the hosted page drops it), after the pack that took the
+//      down was told it as before (its answer to the up does not matter, as before). A pack never hands on an up: the
+//      press it hands on is always followed by its own up, and an up the unit never had the down of is never handed to
+//      it. A new down of the key before that up has the owed up sent first.
+//   3. From the card's own input function only: in the call that tells it that key's up (OP1F_UP of the same key), on
+//      whichever thread it came; or in any call whose event came on the key thread (the input's `thread`
+//      OP1F_KEY_THREAD), for a key outside 13 to 53. A press is handed on at most once, and not after its up has gone
+//      by: the base lets the press go at the up, whether it was handed on or not.
+//   4. Answers 0 when the press was handed on (to the unit or one of the base's takers in 1), or less than 0, nothing
+//      handed:
+//        OP1F_NOT_NOW    not from the card's own input function, or not from a call that may hand that key on (3)
+//        OP1F_BAD_NAME   the card not in use; `event` 0, a turn or an up; a key past 64
+//        OP1F_EMPTY      no press of that key is kept for this card: it did not take the down (another pack did, or the
+//                        unit; or it answered OP1F_SEEN), it handed it on already, or the up has gone by
+//   An input function's rules stand: the call waits for nothing of the base's, and the unit's handling is what the unit
+//   does at a press on that thread.
+//
+// A pack that also runs on an older base takes these names as optional (weak) ones on its own declarations, and uses
+// them only while the mark's address is not 0 (an older base has no way to hand a press on: such a pack lets the press
+// go at the down, with OP1F_SEEN or 0, as before):
+//   extern "C" const unsigned op1f_key_pass_1 OP1F_NAMED("op1f_key_pass_1") __attribute__((weak));
+//   extern "C" int op1f_key_pass(const Op1fCard*, const Op1fInput*) OP1F_NAMED("op1f_key_pass") __attribute__((weak));
+extern "C" int op1f_key_pass(const Op1fCard* card, const Op1fInput* event) OP1F_NAMED("op1f_key_pass");
+
+// The mark of a base that offers op1f_key_pass (a constant 1).
+extern "C" const unsigned op1f_key_pass_1 OP1F_NAMED("op1f_key_pass_1");
+
 #endif
