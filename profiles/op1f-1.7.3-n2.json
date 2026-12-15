@@ -543,6 +543,13 @@
    "name": "The entry of the function that puts an engine picked in the unit's list on a drum sound."
   },
   {
+   "address": "0x8d4f7ba2",
+   "length": 8,
+   "sum": "0x7977a17e",
+   "group": "base",
+   "name": "The entry of the function that gives the row the drum's sound list opens its cursor on for a drum sound. The list calls it as it opens, and nothing else in the firmware does."
+  },
+  {
    "address": "0x8f00ba38",
    "length": 8,
    "sum": "0xd0f0e34c",
@@ -1277,6 +1284,15 @@
      "room": "op1f_drum_pick_room",
      "copies": 8,
      "does": "A jump to ours, which puts a pack's drum engine on a drum sound that plays the drum sampler (the sound stays as it is) or takes it off, and lets the firmware's function run (through a trampoline) for every other pick."
+    },
+    {
+     "address": "0x8d4f7ba2",
+     "form": "jump",
+     "target": "op1f_drum_row_entry",
+     "room": "op1f_drum_row_room",
+     "copies": 14,
+     "sum": "0x1d10b635",
+     "does": "A jump to ours, which answers with the row of the pack's drum engine while the drum sound rides one, so that the list opens on it, and lets the firmware's function run (through a trampoline) otherwise."
     },
     {
      "address": "0x8f00ba38",

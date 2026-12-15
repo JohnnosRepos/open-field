@@ -58,7 +58,8 @@
 //   the sound's kit id (0x8d4f7ba2) takes the drum slot and a byte to write: the id the list opens its cursor on for
 //       that sound (a kit, 0 or below, or a type of `drum_types`), and 1 in the byte when the sound was found there, 0
 //       and the id 0 when not. The list calls it on the key thread as it opens; so does our code, inside the list's
-//       own pick, on the key thread
+//       own pick, on the key thread. Its entry is ours (op1f_drum_row_entry): a sound riding a pack's engine opens the
+//       list on the engine's row, and our own lookups call the firmware's function through the trampoline
 //   the drum's engine list is made from `drum_types` of the catalog (and the drum sampler's kits), as the synth's is
 //       from `synth_types`: a row the base adds there shows as the base's rows for synth engines show
 //   a drum slot's engine type, a word a slot at 0x11904734 (9 the drum sampler, 10 dbox)
@@ -88,6 +89,7 @@ typedef void (*JsonNumberFn)(void* value, int number);
 
 // The room of the pick's entry (module/build_r21_drum.s): the firmware's pick as it always was.
 extern "C" u8 op1f_drum_pick_room[] OP1F_NAMED("op1f_drum_pick_room");
+extern "C" u8 op1f_drum_row_room[] OP1F_NAMED("op1f_drum_row_room");
 
 #define RD32(a) (*(volatile u32*)(a))
 #define MASK_OFF(mask) asm volatile("cli %0;" : "=d"(mask) : : "memory")
@@ -103,7 +105,7 @@ extern "C" u8 op1f_drum_pick_room[] OP1F_NAMED("op1f_drum_pick_room");
 #define STOCK_JSON_DESTROY ((JsonDestroyFn)0x8c0844e0u)
 #define STOCK_JSON_TEXT ((JsonTextFn)0x8c084430u)
 #define STOCK_JSON_NUMBER ((JsonNumberFn)0x8c083b1cu)
-#define STOCK_DRUM_KIT_ID ((KitIdFn)0x8d4f7ba2u)
+#define STOCK_DRUM_KIT_ID ((KitIdFn)(void*)op1f_drum_row_room)  // the firmware's own answer, through the trampoline
 #define ROOM_PICK ((PickFn)(void*)op1f_drum_pick_room)
 
 // The kind of ask, as the header of base 43 (module/build_r6e_card.h) names it; this unit reads base 29's header.
@@ -216,6 +218,10 @@ static volatile u32 restored;                          // a bit a drum slot: its
 static volatile u32 unknown;                           // a bit a drum slot: an engine picked after previews, its own kit not known (for a line)
 static volatile u32 looked_up;                         // a bit a drum slot: its own kit taken from the firmware's answer (for a line)
 static volatile u32 restored_id[SLOTS];                // the kit asked again, for the line
+static volatile u32 dbox_last;                         // a bit a drum slot: the list's last preview there was dbox (its load may not have landed)
+static volatile u32 via_stock;                         // a bit a drum slot: an engine picked after the list moved the sound onto dbox
+static volatile u32 from_dbox;                         // a bit a drum slot: an engine picked on a dbox sound, a kit loaded for it (for a line)
+static volatile u32 from_dbox_kit[SLOTS];              // that kit, for the line
 
 // ---------------------------------------------------------------- small helpers
 
@@ -290,6 +296,23 @@ static int engine_named(const char* name, u32 n, u32* e) {
 static u32 engine_at(u32 slot, u32 n) {
     u32 e = engine_of[slot];
     return e < n ? e : 0u;
+}
+
+// A kit to put under an engine picked on a sound that plays dbox (no kit of its own there): the slot's own last kit
+// when one is known, else the kit another drum sound plays (the one picked there, or the firmware's answer for a
+// sound of the drum sampler). KIT_UNKNOWN when none is known. Called on the list's own pick only (the key thread),
+// where the owner picked the engine: it may ask the firmware. Not under the mask.
+static u32 kit_for_dbox(u32 slot) {
+    if ((int)kit_kept[slot] <= 0) return kit_kept[slot];
+    for (u32 s = 0; s < (u32)SLOTS; ++s)
+        if (s != slot && (int)kit_kept[s] <= 0) return kit_kept[s];
+    for (u32 s = 0; s < (u32)SLOTS; ++s) {
+        if (s == slot || RD32(DRUM_TYPES + 4u * s) != (u32)DRUM_SAMPLER) continue;
+        u8 found = 0;
+        int was = STOCK_DRUM_KIT_ID(s, &found);
+        if (found && was <= 0) return (u32)was;
+    }
+    return KIT_UNKNOWN;
 }
 
 static const char* pack_of(u32 card_slot) {
@@ -422,8 +445,24 @@ extern "C" void op1f_drum_pick_do(unsigned id, unsigned slot, unsigned from) {
     u32 list = RD32(CURRENT_SCREEN) == (u32)LIST_SCREEN;
     if (id >= (u32)ID_FIRST && id - (u32)ID_FIRST < n) {                           // any of the engines registered
         u32 e = id - (u32)ID_FIRST, again = KIT_UNKNOWN;
+        // On a sound that plays dbox and was not moved there by the list on the way: when the owner picked the engine
+        // in the list, a kit is loaded for it (the sampler it rides), when one is known (kit_for_dbox), and the ride
+        // starts as on the drum sampler. A pick by MIDI or a pack's own there is refused, as before: no kit is put
+        // under a sound with no one looking. A sound the list's last preview put on dbox counts as on dbox even while
+        // that load has not landed yet.
+        u32 dbox_kit = KIT_UNKNOWN;
+        u32 on_dbox = RD32(DRUM_TYPES + 4u * slot) != (u32)DRUM_SAMPLER || (list && (dbox_last & bit) != 0);
+        if (on_dbox && list && from == (u32)LIST_RETURN && !((previewed & bit) != 0 && (int)kit_kept[slot] <= 0))
+            dbox_kit = kit_for_dbox(slot);
         MASK_OFF(mask);
-        if (RD32(DRUM_TYPES + 4u * slot) == (u32)DRUM_SAMPLER) {
+        // The list sorts its rows by name, so an engine's row may stand above dbox's: the cursor on its way loads dbox
+        // on the sound (the list's preview). When that sound's own kit is known, the pick is taken as on the drum
+        // sampler, and the sound's own kit asked again behind the preview, as behind a kit's.
+        on_dbox = RD32(DRUM_TYPES + 4u * slot) != (u32)DRUM_SAMPLER || (list && (dbox_last & bit) != 0);
+        u32 passed = on_dbox && list && (previewed & bit) != 0 && (int)kit_kept[slot] <= 0;
+        dbox_last &= ~bit;
+        if (!on_dbox || passed || (int)dbox_kit <= 0) {
+            if (passed || (int)dbox_kit <= 0) via_stock |= bit;
             if ((rides & bit) == 0 || engine_of[slot] != e) {
                 member_due |= bit;
                 more_due |= bit;                                                    // base 65: a ride begun or moved
@@ -444,6 +483,13 @@ extern "C" void op1f_drum_pick_do(unsigned id, unsigned slot, unsigned from) {
                 } else {
                     unknown |= bit;                                                 // not known: the list's last kit stays
                 }
+            }
+            if (on_dbox && !passed) {                                               // on dbox: the kit found loaded under it
+                again = dbox_kit;
+                kit_now[slot] = dbox_kit;
+                from_dbox_kit[slot] = dbox_kit;
+                from_dbox |= bit;
+                if (list) asked |= bit;
             }
         } else {
             refused_of[slot] = (u8)e;
@@ -467,25 +513,53 @@ extern "C" void op1f_drum_pick_do(unsigned id, unsigned slot, unsigned from) {
             looked_up |= bit;
         }
         kit_now[slot] = id;
+        dbox_last &= ~bit;
         if (list) { previewed |= bit; asked |= bit; }                               // the list's preview: the sound's own kit stays as it was
         else { kit_kept[slot] = id; previewed &= ~bit; }                           // by MIDI: the sound's own kit at once
         MASK_ON(mask);
     } else {
+        // An engine of the unit's (dbox). On the list's way to an engine's row it is a preview like a kit's: the
+        // sound's own kit is looked up as there (before this pick's load) and asked again at the engine's pick.
+        u8 found = 0;
+        int was = 0;
+        if (list && from == (u32)LIST_RETURN && kit_kept[slot] == KIT_UNKNOWN && (asked & bit) == 0 &&
+            RD32(DRUM_TYPES + 4u * slot) == (u32)DRUM_SAMPLER)
+            was = STOCK_DRUM_KIT_ID(slot, &found);
         MASK_OFF(mask);
+        if (found && was <= 0 && kit_kept[slot] == KIT_UNKNOWN) {
+            kit_kept[slot] = (u32)was;
+            looked_up |= bit;
+        }
         kit_now[slot] = KIT_NONE;                                                   // an engine of the unit's: no kit
-        if (list) asked |= bit;
-        else { kit_kept[slot] = KIT_NONE; previewed &= ~bit; }
+        if (list) { asked |= bit; previewed |= bit; dbox_last |= bit; }             // marked at the pick: its load lands later
+        else { kit_kept[slot] = KIT_NONE; previewed &= ~bit; dbox_last &= ~bit; }
         MASK_ON(mask);
     }
     if ((rides & bit) != 0) {                                                       // any other pick ends the ride: the list's
         MASK_OFF(mask);                                                             // cursor left the engine's row
         rides &= ~bit;
+        via_stock &= ~bit;
         member_due |= bit;
         more_due |= bit;                                                            // base 65: told as a pick of none
         told &= ~bit;
         MASK_ON(mask);
     }
     ROOM_PICK(id, slot);
+}
+
+// ---------------------------------------------------------------- the row the drum's list opens on
+
+// The firmware's drum_kit_id (0x8d4f7ba2), as the list asks it while it opens (the key thread): a drum sound that rides
+// a pack's engine and plays the drum sampler opens the list on the engine's row, found; any other the firmware's own
+// answer (its kit, or dbox's row). The base's own lookups of a sound's kit call the room, the firmware's function.
+extern "C" int op1f_drum_row_do(unsigned slot, u8* found) OP1F_NAMED("op1f_drum_row_do");
+extern "C" int op1f_drum_row_do(unsigned slot, u8* found) {
+    u32 n = drum_count;
+    if (slot < (u32)SLOTS && n != 0 && ((rides >> slot) & 1u) != 0 && RD32(DRUM_TYPES + 4u * slot) == (u32)DRUM_SAMPLER) {
+        if (found) *found = 1;
+        return (int)((u32)ID_FIRST + engine_at(slot, n));
+    }
+    return STOCK_DRUM_KIT_ID(slot, found);
 }
 
 // ---------------------------------------------------------------- the member, op1f_engine, of a drum sound
@@ -499,8 +573,10 @@ extern "C" void op1f_drum_changed(unsigned where, unsigned which, unsigned how) 
     u32 mask, bit = 1u << which;
     MASK_OFF(mask);
     if (how == (u32)OP1F_KEPT_LOADED) loads[which] = loads[which] + 1u;
+    u32 sampler = RD32(DRUM_TYPES + 4u * which) == (u32)DRUM_SAMPLER;
     if (how == (u32)OP1F_KEPT_LOADED && (rides & bit) != 0 && (int)(grace_until[which] - frames) > 0 &&
-        RD32(DRUM_TYPES + 4u * which) == (u32)DRUM_SAMPLER) {                      // the review's mend: a sound of the drum sampler only, as the pick
+        (sampler || (via_stock & bit) != 0)) {                                      // the review's mend: a sound of the drum sampler only, as the pick
+        if (sampler) via_stock &= ~bit;                                             // (or dbox's preview landing before the kit asked again)
         member_due |= bit;                                                          // a load the list asked before the pick, or the sound's own kit
         more_due |= bit;                                                            // asked again: the ride and its engine stay, its member written
         kept |= bit;                                                                // (base 65: and the more values told as the pick's)
@@ -637,6 +713,7 @@ extern "C" void op1f_drum_frame() {
         for (u32 s = 0; s < (u32)SLOTS; ++s) kit_kept[s] = kit_now[s];
         previewed = 0;
         asked = 0;
+        dbox_last = 0;
         MASK_ON(mask);
     }
     u32 r = refused;
@@ -653,6 +730,21 @@ extern "C" void op1f_drum_frame() {
                 ++unit.ride_lines;
                 u32 e = picked[s] < n ? (u32)picked[s] : 0u;
                 op1f_log(2, LOG_FILE, 3, "drum: '%s' picked on drum %u, which plays another engine: pick the drum sampler there first", drums[e].name, s + 1u);
+            }
+    }
+    u32 d = from_dbox;
+    if (d) {
+        u32 kits[SLOTS];
+        u32 mask;
+        MASK_OFF(mask);
+        d = from_dbox;
+        from_dbox = 0;
+        for (u32 s = 0; s < (u32)SLOTS; ++s) kits[s] = from_dbox_kit[s];
+        MASK_ON(mask);
+        for (u32 s = 0; s < (u32)SLOTS; ++s)
+            if (((d >> s) & 1u) && unit.ride_lines < (u32)RIDE_LINES) {
+                ++unit.ride_lines;
+                op1f_log(3, LOG_FILE, 13, "drum: drum %u played dbox: '%s' rides a kit loaded for it (%d)", s + 1u, drums[engine_at(s, n)].name, (int)kits[s]);
             }
     }
     u32 k = kept;
