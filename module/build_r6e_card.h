@@ -2676,10 +2676,14 @@ extern "C" const unsigned op1f_hosted_2 OP1F_NAMED("op1f_hosted_2");
 //
 // A kind's eight sounds written as one file <name>.json, shaped as the unit's own slots file of that kind
 // (user/synth_slots.json, user/drum_slots.json): its eight documents, each with the base's members; the slots file read
-// once. Touches no recording. From the pack's own frame function only. Answers 1 written; 0 not now (the disk mode
-// open; a list job of any slot running or waiting, or seen at either of the last two frames; a load of a slot of that
-// kind queued, or posted and not yet applied; the unit writing an entry of that kind's slots file; the slots file giving
-// no set); or less than 0: OP1F_NOT_NOW (not from the pack's frame function), OP1F_BAD_NAME, OP1F_NO_FOLDER,
+// once. Touches no recording. From the pack's own frame function only, called once a frame until it answers 1: from
+// base 79 the base does the work in steps, one a frame (the slots file read, one element of it parsed with the slot's
+// values, the write, the rename), and the file is the slots as read at the first step; a save with no call at a frame
+// is dropped, and its next call starts it again. Answers 1 written; 0 not now or not yet (the work under way; another
+// set save under way and called at the last frame; the disk mode open; a list job of any slot running or waiting, or
+// seen at either of the last two frames; a load of a slot of that kind queued, or posted and not yet applied; the unit
+// writing an entry of that kind's slots file; the slots file giving no set; a hold seen at any step starts the work
+// again); or less than 0: OP1F_NOT_NOW (not from the pack's frame function), OP1F_BAD_NAME, OP1F_NO_FOLDER,
 // OP1F_TOO_LARGE, OP1F_BAD_VALUE, OP1F_FAILED.
 extern "C" int op1f_sound_set_save(const Op1fCard* card, unsigned folder, const char* name, unsigned kind) OP1F_NAMED("op1f_sound_set_save");
 //
@@ -3495,5 +3499,87 @@ extern "C" int op1f_drum_engine_pick(const Op1fCard* card, unsigned ask, unsigne
 
 // The mark of a base whose op1f_riding answers for a drum engine ask and that offers op1f_drum_engine_pick (a constant 1).
 extern "C" const unsigned op1f_drum_rides_1 OP1F_NAMED("op1f_drum_rides_1");
+
+// Base 79: the tapes on the unit, and sub folders (module/build_b79_tapes.cpp, module/build_r2_folders.cpp). Up to here
+// every word is the earlier bases' (base 78's drum engine's own rides last); this part only adds behind it. No new level
+// or kind of ask.
+//
+// A pack that keeps values with the tape (level 7) learns which places of the unit's tape list hold a tape, which one
+// is loaded, and its own value in each, so that it can let go of what it keeps for a tape that is gone; and any pack
+// may keep files in sub folders of its own folders (level 3). With no new name, base 58's op1f_sound_set_save does its
+// work in steps over frames (above, at its own words), so that a drum set's save no longer holds one frame for about a
+// tenth of a second (module/build_b55_sounds.cpp).
+//
+// The tapes (the mark op1f_tapes_1).
+//   1. op1f_tape_place(card, place, key, out, text, room) answers for one place of the unit's tape list, `place` 0 for
+//      the first, as the unit's index of its tapes (user/tape_index.json) holds it. `out`, when not 0: `places` the
+//      index's places (8); `there` 1 when the place holds a tape; `loaded` 1 when it is the tape loaded now; `label` the
+//      tape's label as the index has it (cut to fifteen characters, with its end; empty when the place holds no tape).
+//   2. `key` 0: no value is read, and the call answers 0. Otherwise `key` is a key of one of the card's own asks of
+//      values kept (level 7) whose `files` hold OP1F_KEEP_TAPE: a pack reads its own values only. `text` (`room` bytes)
+//      gets the value's JSON text, in the form op1f_value_get gives: for the tape loaded, the value the base holds now
+//      (what op1f_value_get answers, whatever the tape's file still says); for another place that holds a tape, the
+//      member `key` at the top of that tape's file, as the unit last wrote it; for a place that holds no tape, nothing.
+//      A tape deleted on the unit leaves its file behind with the members it held: those are never read. A tape made
+//      anew holds none; a copy holds its original's, as its file does. A tape closed and another opened at its place
+//      with no frame between them may, until the new tape's load reaches the base, answer the closed tape's value: a
+//      pack that must be sure reads its tape's value after OP1F_KEPT_LOADED or OP1F_KEPT_MADE is told.
+//   3. Answers the text's bytes, 0 for no such value, or less than 0:
+//        OP1F_NOT_NOW    not from the card's frame function; the disk mode open; no tape open (while the unit makes a
+//                        copy, or between one tape's close and the next's open); a tape load not yet told to the
+//                        packs (changed tells it at the next frame), one that
+//                        came during the call, or one whose values the base has not taken yet (asked for the loaded
+//                        tape's value). Ask again at a later frame
+//        OP1F_BAD_VALUE  `place` past the index's last (`out->places` is set)
+//        OP1F_BAD_NAME   `key` not one of the card's own kept with the tape
+//        OP1F_TOO_LARGE  `room` too small for the text (nothing written)
+//        OP1F_FAILED     the index, or the tape's file, not there or not as the unit writes it (a line says so, once)
+//   4. A call reads the index and at most one tape's file, whole, on the display thread: a pack asks for one place a
+//      frame, not for every place in one frame. From the card's frame function only.
+//
+// Sub folders (the mark op1f_sub_folders_1).
+//   5. The `name` of op1f_path, op1f_read, op1f_write and op1f_remove (op1f_read_part's too, which takes the names
+//      op1f_read takes) may be <sub>/<file>: one sub folder of one to sixteen of a-z 0-9 _ - (the sound calls' rule,
+//      base 58), the file's name as before. op1f_write makes the sub folder when it is missing. Such a path has at most
+//      80 characters. Before base 79 such a name answers OP1F_BAD_NAME; a plain name is taken as before.
+//   6. op1f_folders(card, folder, names, room): the sub folders of one of the pack's folders whose names are a sub
+//      folder's, as op1f_list hands names: each name and a zero behind it, as many as fit whole in `room`. Answers how
+//      many it wrote, or less than 0 as op1f_list.
+//   7. op1f_list_in(card, folder, sub, names, room): the files of one sub folder, as op1f_list hands them. Answers how
+//      many it wrote, or less than 0 as op1f_list, and OP1F_NO_FILE (no such sub folder), OP1F_BAD_NAME (`sub` not a
+//      sub folder's name).
+//   8. op1f_remove_folder(card, folder, sub): the sub folder taken off the disk when it holds nothing. Answers 0 when it
+//      is gone; more than 0, the number of entries it still holds (nothing is removed); or less than 0: OP1F_NO_FILE (no
+//      such sub folder), OP1F_NOT_NOW (not from the pack's frame function, or the disk mode is open), OP1F_NO_FOLDER,
+//      OP1F_BAD_NAME, OP1F_FAILED (the folder is still there afterwards; a line says so).
+//   From the pack's own frame function only. The disk mode does not show a pack's sub folders or their files, as it
+//   never showed a folder inside a pack's folder.
+//
+// A pack that also runs on an older base takes these names as optional (weak) ones on its own declarations, and uses
+// them only while the mark's address is not 0 (an older base answers OP1F_BAD_NAME to a name with a sub folder):
+//   extern "C" const unsigned op1f_tapes_1 OP1F_NAMED("op1f_tapes_1") __attribute__((weak));
+//   extern "C" int op1f_tape_place(const Op1fCard*, unsigned, const char*, Op1fTapePlace*, char*, unsigned) OP1F_NAMED("op1f_tape_place") __attribute__((weak));
+//   extern "C" const unsigned op1f_sub_folders_1 OP1F_NAMED("op1f_sub_folders_1") __attribute__((weak));
+//   extern "C" int op1f_remove_folder(const Op1fCard*, unsigned, const char*) OP1F_NAMED("op1f_remove_folder") __attribute__((weak));
+// and op1f_folders and op1f_list_in the same way.
+struct Op1fTapePlace {
+    unsigned places;     // the index's places
+    unsigned there;      // 1: the place holds a tape
+    unsigned loaded;     // 1: the tape loaded now
+    char label[16];      // its label, cut, with its end; empty when not there
+};                       // 28 bytes
+static_assert(sizeof(Op1fTapePlace) == 28 && OP1F_PLACE_IN(Op1fTapePlace, label) == 12, "base 79's record of a tape's place");
+extern "C" int op1f_tape_place(const Op1fCard* card, unsigned place, const char* key, Op1fTapePlace* out, char* text, unsigned room) OP1F_NAMED("op1f_tape_place");
+
+// The mark of a base that offers op1f_tape_place (a constant 1).
+extern "C" const unsigned op1f_tapes_1 OP1F_NAMED("op1f_tapes_1");
+
+extern "C" int op1f_folders(const Op1fCard* card, unsigned folder, char* names, unsigned room) OP1F_NAMED("op1f_folders");
+extern "C" int op1f_list_in(const Op1fCard* card, unsigned folder, const char* sub, char* names, unsigned room) OP1F_NAMED("op1f_list_in");
+extern "C" int op1f_remove_folder(const Op1fCard* card, unsigned folder, const char* sub) OP1F_NAMED("op1f_remove_folder");
+
+// The mark of a base whose file calls take a name with a sub folder and that offers op1f_folders, op1f_list_in and
+// op1f_remove_folder (a constant 1).
+extern "C" const unsigned op1f_sub_folders_1 OP1F_NAMED("op1f_sub_folders_1");
 
 #endif

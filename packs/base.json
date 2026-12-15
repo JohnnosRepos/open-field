@@ -64,6 +64,7 @@
     "module/build_b75_usage.cpp",
     "module/build_b76_guard.cpp",
     "module/build_b75_perfs.cpp",
+    "module/build_b79_tapes.cpp",
     "module/build_r6d_popups.s",
     "module/build_r6b_keeps.cpp",
     "module/build_r4_keeps.s",
@@ -230,7 +231,13 @@
     "op1f_under_1",
     "op1f_under_join",
     "op1f_sound_free",
-    "op1f_sound_free_1"
+    "op1f_sound_free_1",
+    "op1f_tape_place",
+    "op1f_tapes_1",
+    "op1f_folders",
+    "op1f_list_in",
+    "op1f_remove_folder",
+    "op1f_sub_folders_1"
   ],
   "pictures": [
     {

@@ -108,6 +108,7 @@ Starting with base 33, new capabilities are added without incrementing the level
 | 76 | [Nothing switched off for what a pack declares](#base-76-nothing-switched-off-for-what-a-pack-declares): every pack starts, whatever the packs declare; a stage, effect, engine, drum engine or LFO wave is switched off only when the unit's whole sound runs out of time while it plays (eight blocks within 512 over 90 % of a block), and then the part that grew the most, named in the red box. The rules of twice the declared cost and of 174,000 declared cycles for all stages go. Requires nothing of a pack | none |
 | 77 | [The sound's block split, and what is free](#base-77-the-sounds-block-split-and-what-is-free): the base splits the sound's block into the unit's own parts (its engine, its effect, the master effect, the tape, each extra sound, the rest) and each pack's part by name and place, now and at the heaviest moment; `op1f_sound_free()` tells a pack how much of a block is free under the guard's line at that moment replayed with what runs now, the figure PERFS shows as FREE | `op1f_sound_free_1` |
 | 78 | [A drum engine's own rides](drum-engine.md#a-drum-engines-own-rides-base-78): `op1f_riding` answers for a drum engine ask (a bit a drum sound that rides the pack's own engine), and `op1f_drum_engine_pick` puts a drum sound that plays the drum sampler and rides no engine on the pack's own engine; nothing of any other engine is told | `op1f_drum_rides_1` (imported weak) |
+| 79 | [The tapes on the unit, and sub folders](#base-79-the-tapes-on-the-unit-and-sub-folders): `op1f_tape_place` tells a pack which places of the unit's tape list hold a tape, which one is loaded, and the pack's own kept value in each; the file calls take `<sub>/<file>`, and `op1f_folders`, `op1f_list_in` and `op1f_remove_folder` list and remove a pack's sub folders; `op1f_sound_set_save` does its work over frames | `op1f_tapes_1` and `op1f_sub_folders_1` (imported weak) |
 
 A pack with a card does not need to list `base` in its recipe's `works_with`—the level mark handles that dependency. The four packs in [open-field-packs](https://github.com/LaP0573/open-field-packs) (`8 tracks`, `fx train`, `lfo`, and `sidechain`) only list each other in `works_with` for symbols they exchange directly (`8 tracks` with `sidechain`, and `fx train` with `lfo`).
 
@@ -472,6 +473,47 @@ When the base switches a pack's part off or leaves it aside ([the red box of bas
 - **What it cannot see.** Code a pack runs from places it changes in the firmware's own code, outside any call of the base's, is counted to no pack: its time lies in the unit's own share of the total. Packs without a card are not listed: the loader hands the base the cards only.
 - **The log.** Every four seconds, when the costliest packs or the packs that are off change (no line while only the figures move): `usage: unit <now>/<peak> packs <now> held <bytes> free <bytes> off <n> of <count>; '<pack>' sound <now>/<peak> screen <now>/<peak> memory <bytes>; ...`, per mille, the three costliest; and once for each pack found off: `usage: '<pack>' is off: <reason> (<n>)`.
 
+### Base 79: the tapes on the unit, and sub folders
+
+A pack that keeps values with the tape ([level 7](level-7.md#reading-and-setting)) can learn which places of the unit's tape list hold a tape, which one is loaded, and its own value in each, so that it can let go of what it keeps for a tape that is gone. Any pack may also keep files in sub folders of its own folders. No new level and no new kind of ask: this part only adds names behind the earlier bases'.
+
+- **A tape's place.** `op1f_tape_place(card, place, key, out, text, room)` answers for one place of the unit's tape list, `place` 0 for the first, as the unit's index of its tapes (`user/tape_index.json`) holds it. When `out` is not 0 it fills an `Op1fTapePlace` record (28 bytes): `places` (the index's places, 8), `there` (1 when the place holds a tape), `loaded` (1 when it is the tape loaded now) and `label` (the tape's label as the index has it, cut to fifteen characters with its end; empty when the place holds no tape).
+- **A value of the tape.** With `key` 0 no value is read and the call answers 0. Otherwise `key` is a key of one of the card's own asks of values kept ([level 7](level-7.md)) whose `files` hold `OP1F_KEEP_TAPE`: a pack reads its own values only. `text` (`room` bytes) gets the value's JSON text, in the form `op1f_value_get` gives. For the tape loaded, it is the value the base holds now (what `op1f_value_get` answers, whatever the tape's file still says). For another place that holds a tape, it is the member `key` at the top of that tape's file, as the unit last wrote it. For a place that holds no tape, nothing. A tape deleted on the unit leaves its file behind with the members it held: those are never read. A tape made anew holds none; a copy holds its original's, as its file does.
+- **The answers.** The text's bytes, 0 for no such value, or less than 0:
+
+| Answer | Cause |
+| --- | --- |
+| `OP1F_NOT_NOW` | Not from the card's frame function; the disk mode is open; no tape is open (while the unit makes a copy); a tape load not yet told to the packs (`changed` tells it at the next frame), one that came during the call, or one whose values the base has not taken yet (asked for the loaded tape's value). Ask again at a later frame |
+| `OP1F_BAD_VALUE` | `place` is past the index's last (`out->places` is set) |
+| `OP1F_BAD_NAME` | `key` is not one of the card's own kept with the tape |
+| `OP1F_TOO_LARGE` | `room` is too small for the text (nothing written) |
+| `OP1F_FAILED` | The index, or the tape's file, is not there or not as the unit writes it (a line says so, once) |
+
+- **The cost.** A call reads the index and at most one tape's file, whole, on the display thread: a pack asks for one place a frame, not for every place in one frame. From the card's frame function only.
+- **Sub folders.** The `name` of `op1f_path`, `op1f_read`, `op1f_write` and `op1f_remove` (and of `op1f_read_part`, which takes the names `op1f_read` takes) may be `<sub>/<file>`: one sub folder of one to sixteen of `a-z 0-9 _ -` (the sound calls' rule, [base 58](level-7.md#sound-sets-and-moved-recordings-base-58)), then the file's name as before. `op1f_write` makes the sub folder when it is missing. Such a path has at most 80 characters. Before base 79 such a name answers `OP1F_BAD_NAME`; a plain name is taken as before.
+- **Listing and removing.** `op1f_folders(card, folder, names, room)` hands the sub folders of one of the pack's folders whose names are a sub folder's, as `op1f_list` hands names: each name and a zero behind it, as many as fit whole in `room`. It answers how many it wrote, or less than 0 as `op1f_list`. `op1f_list_in(card, folder, sub, names, room)` hands the files of one sub folder the same way, and answers how many it wrote, or less than 0 as `op1f_list`, `OP1F_NO_FILE` (no such sub folder) or `OP1F_BAD_NAME` (`sub` is not a sub folder's name). `op1f_remove_folder(card, folder, sub)` takes the sub folder off the disk when it holds nothing. It answers 0 when it is gone; more than 0, the number of entries it still holds (nothing is removed); or less than 0: `OP1F_NO_FILE` (no such sub folder), `OP1F_NOT_NOW` (not from the pack's frame function, or the disk mode is open), `OP1F_NO_FOLDER`, `OP1F_BAD_NAME`, or `OP1F_FAILED` (the folder is still there afterwards; a line says so).
+- **Where from.** The three calls for sub folders are made from the pack's own frame function only. The disk mode does not show a pack's sub folders or their files, as it never showed a folder inside a pack's folder.
+- **A set save over frames.** `op1f_sound_set_save` ([level 7](level-7.md#sound-sets-and-moved-recordings-base-58)) is called once a frame until it answers 1, and from base 79 does its work in steps over frames, so that a drum set's save no longer holds one frame for about a tenth of a second. The file is the same.
+
+A pack that also runs on an older base takes these names as optional (weak) ones on its own declarations, and uses them only while the mark's address is not 0 (an older base answers `OP1F_BAD_NAME` to a name with a sub folder):
+
+```cpp
+extern "C" const unsigned op1f_tapes_1 OP1F_NAMED("op1f_tapes_1") __attribute__((weak));
+extern "C" int op1f_tape_place(const Op1fCard*, unsigned, const char*, Op1fTapePlace*, char*, unsigned) OP1F_NAMED("op1f_tape_place") __attribute__((weak));
+extern "C" const unsigned op1f_sub_folders_1 OP1F_NAMED("op1f_sub_folders_1") __attribute__((weak));
+extern "C" int op1f_remove_folder(const Op1fCard*, unsigned, const char*) OP1F_NAMED("op1f_remove_folder") __attribute__((weak));
+
+// in the frame function: one place a frame
+if (&op1f_tapes_1 != 0 && &op1f_tape_place != 0) {
+    Op1fTapePlace here;
+    char text[64];
+    int got = op1f_tape_place(&my_card, place, "mine", &here, text, sizeof text);
+    if (got >= 0 && here.there) { /* the value of the tape in this place: text, got bytes */ }
+}
+```
+
+`op1f_folders` and `op1f_list_in` are declared the same way.
+
 ### Base 40 and the next loader
 
 Base 40 adds support for loader N2, which has been the default on the install page since 2026-11-26. Under loader N1, the base management endpoint behaves as before. Packs do not need any changes for either loader.
@@ -778,6 +820,11 @@ Pack files are untyped byte arrays. Packs address them by `(folder_index, filena
 | `op1f_read_part(card, folder, name, offset, buffer, bytes)` | Base 68: reads up to `bytes` bytes from byte `offset` into `buffer`. Returns the bytes read (fewer at the file's end, `0` at or past it). A pack reads at most `OP1F_READ_PART_FRAME` (256 KiB) per frame across all its calls ([below](#files)) |
 | `op1f_write(card, folder, name, data, bytes)` | Writes `bytes` bytes to `name` (creating or replacing it). Returns `bytes` on success. Maximum size: 1 MiB |
 | `op1f_path(card, folder, name, out, room)` | Writes the null-terminated internal disk path (e.g. `user/pf/list/list.txt`, or the folder path if `name` is `0`) into `out` for logging or UI display |
+| `op1f_folders(card, folder, names, room)` | Base 79: writes the names of the sub folders of `folder` as `op1f_list` writes file names. Returns how many it wrote |
+| `op1f_list_in(card, folder, sub, names, room)` | Base 79: writes the file names of the sub folder `sub` as `op1f_list` does. Returns how many it wrote |
+| `op1f_remove_folder(card, folder, sub)` | Base 79: takes the sub folder `sub` off the disk when it holds nothing. Returns `0` when it is gone, or the number of entries it still holds (nothing removed) |
+
+**Sub folders (base 79).** The `name` of `op1f_path`, `op1f_read`, `op1f_read_part`, `op1f_write` and `op1f_remove` may be `<sub>/<file>`: one sub folder of one to sixteen of `a-z 0-9 _ -`, then the file's name as above, at most 80 characters in all. `op1f_write` makes the sub folder when it is missing. Before base 79 such a name answers `OP1F_BAD_NAME`. The three calls above are made from the pack's own frame function only ([base 79](#base-79-the-tapes-on-the-unit-and-sub-folders)).
 
 **Error return codes.** On failure, file helpers return a negative error code:
 
@@ -881,7 +928,7 @@ A pack that overloads the audio thread shows up in `aud`, and slow UI code shows
 - **More than eight voices on a drum engine.** A drum engine that sounds (base 63) plays the drum's own eight voices; level 9 engines play the synth's six.
 - **More than four knobs on an effect, or eight on a synth engine.** Extra parameters must be persisted via level 7 and edited on a custom page.
 - **More from an extra sound.** No pitch bend, pitch offset or per-note level change for an extra, and no more than four extras at once ([base 59](#base-59-extra-sounds)).
-- **Subdirectories in USB disk mode.** A pack can create subdirectories on disk, but USB disk mode hides them and `op1f_list` skips them.
+- **Subdirectories in USB disk mode.** From [base 79](#base-79-the-tapes-on-the-unit-and-sub-folders) a pack keeps files in sub folders of its own folders (`<sub>/<file>`) and lists and removes them with `op1f_folders`, `op1f_list_in` and `op1f_remove_folder`; USB disk mode still hides them, as `op1f_list` skips them.
 - **File writes from an input callback.** Always rejected (`OP1F_NOT_NOW`); defer writes to the frame callback.
 - **Global settings inside the firmware's own settings file.** Starting in base 32, pack settings appear in the system settings menu and are persisted by the base in its own settings file ([level 6](level-6.md#settings-base-32)); anything else goes in a pack's level 3 folder.
 - **Direct firmware patching through the card.** Packs that must hook stock firmware code directly carry a patch table, as shown in `examples/trampolines/` ([a first pack](first-pack.md), "A pack that changes the firmware"). Two packs cannot patch the same address: the later pack by filename is skipped, and if `base.pack` is skipped, every pack depending on the base is skipped too ([level 6](level-6.md), "Two packs at one place of the firmware").
