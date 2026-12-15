@@ -1494,17 +1494,28 @@ extern "C" int op1f_stage(const Op1fCard* card, unsigned ask) OP1F_NAMED("op1f_s
 // answered and then keeps the block, rather than asking at every block.
 extern "C" void* op1f_memory(const Op1fCard* card, unsigned ask) OP1F_NAMED("op1f_memory");
 
-// On-demand working memory. All three calls are confined to the card's frame
+// On-demand working memory. All calls are confined to the card's frame
 // function. Request once (same size and alignment rules as a memory ask).
 // A positive ticket reserves a block. Poll ready in later frames for its
 // zeroed address. Release may also cancel a request while it is clearing.
 // Before release, detach every reader, including audio callbacks. The ticket
 // and address expire together. See docs/level-6.md for errors and reuse.
-enum { OP1F_DYNAMIC_BLOCKS_MOST = 64 };
+enum { OP1F_DYNAMIC_BLOCKS_MOST = 64, OP1F_MEMORY_PAGE_BYTES = 1 << 20, OP1F_MEMORY_PAGE_ALIGN = 32 };
 extern "C" const unsigned op1f_memory_dynamic_1 OP1F_NAMED("op1f_memory_dynamic_1");
 extern "C" int op1f_memory_request(const Op1fCard* card, unsigned bytes, unsigned align) OP1F_NAMED("op1f_memory_request");
 extern "C" void* op1f_memory_ready(const Op1fCard* card, int ticket) OP1F_NAMED("op1f_memory_ready");
 extern "C" int op1f_memory_release(const Op1fCard* card, int ticket) OP1F_NAMED("op1f_memory_release");
+
+// Optional short cache. Park a ready block only after detaching all readers.
+// On success the address expires immediately. Resume within two seconds for
+// a fresh ticket to the same data, 0 on eviction or expiry, negative on error.
+extern "C" int op1f_memory_park(const Op1fCard* card, int ticket) OP1F_NAMED("op1f_memory_park");
+extern "C" int op1f_memory_resume(const Op1fCard* card, int ticket) OP1F_NAMED("op1f_memory_resume");
+
+// One independent page per active track, channel or work item.
+static inline int op1f_memory_page(const Op1fCard* card) {
+    return op1f_memory_request(card, OP1F_MEMORY_PAGE_BYTES, OP1F_MEMORY_PAGE_ALIGN);
+}
 
 // Level 7. The text of a value the pack keeps: `where` OP1F_KEEP_SYNTH, OP1F_KEEP_DRUM or
 // OP1F_KEEP_TAPE, `which` the slot (0 for the tape), `key` one of its ask's keys. Writes the value's JSON text, ended

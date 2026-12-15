@@ -8,6 +8,8 @@ extern "C" unsigned op1f_cards_calling() OP1F_NAMED("op1f_cards_calling");
 extern "C" int op1f_memory_more(unsigned, unsigned, const char*) OP1F_NAMED("op1f_memory_more");
 extern "C" void* op1f_memory_block(int) OP1F_NAMED("op1f_memory_block");
 extern "C" int op1f_memory_less(int, const char*) OP1F_NAMED("op1f_memory_less");
+extern "C" int op1f_memory_keep(int, unsigned, unsigned) OP1F_NAMED("op1f_memory_keep");
+extern "C" int op1f_memory_retake(unsigned, unsigned, unsigned*) OP1F_NAMED("op1f_memory_retake");
 
 const unsigned op1f_memory_dynamic_1 = 1;
 
@@ -38,23 +40,51 @@ static const char* owner_name(const Op1fCard* card, char (&name)[17]) {
     return name;
 }
 
+static PackBlock* available_block() {
+    // Never wrap a ticket into a stale one or a negative error code.
+    if (last_ticket == 0x7fffffffu) return 0;
+    for (PackBlock& b : blocks)
+        if (!b.ticket) return &b;
+    return 0;
+}
+
+static int issue(PackBlock* b, unsigned slot, int handle, unsigned bytes) {
+    b->slot = slot;
+    b->bytes = bytes;
+    b->handle = handle;
+    b->ticket = (int)++last_ticket;
+    return b->ticket;
+}
+
 extern "C" int op1f_memory_request(const Op1fCard* card, unsigned bytes, unsigned align) {
     int slot = frame_slot(card);
     if (slot < 0) return OP1F_NOT_NOW;
-    // Never wrap a ticket into a stale one or a negative error code.
-    if (last_ticket == 0x7fffffffu) return OP1F_FAILED;
-    for (PackBlock& b : blocks) {
-        if (b.ticket) continue;
-        char name[17];
-        int handle = op1f_memory_more(bytes, align, owner_name(card, name));
-        if (handle <= 0) return handle;
-        b.slot = (unsigned)slot;
-        b.bytes = bytes;
-        b.handle = handle;
-        b.ticket = (int)++last_ticket;
-        return b.ticket;
-    }
-    return OP1F_FAILED;
+    PackBlock* b = available_block();
+    if (!b) return OP1F_FAILED;
+    char name[17];
+    int handle = op1f_memory_more(bytes, align, owner_name(card, name));
+    return handle > 0 ? issue(b, slot, handle, bytes) : handle;
+}
+
+extern "C" int op1f_memory_park(const Op1fCard* card, int ticket) {
+    int slot = frame_slot(card);
+    if (slot < 0) return OP1F_NOT_NOW;
+    PackBlock* b = owned_block(slot, ticket);
+    if (!b) return OP1F_FAILED;
+    int result = op1f_memory_keep(b->handle, slot, ticket);
+    if (result == 0) b->ticket = 0;
+    return result;
+}
+
+extern "C" int op1f_memory_resume(const Op1fCard* card, int ticket) {
+    int slot = frame_slot(card);
+    if (slot < 0) return OP1F_NOT_NOW;
+    if (ticket <= 0) return 0;
+    PackBlock* b = available_block();
+    if (!b) return OP1F_FAILED;
+    unsigned bytes = 0;
+    int handle = op1f_memory_retake(slot, ticket, &bytes);
+    return handle > 0 ? issue(b, slot, handle, bytes) : handle;
 }
 
 extern "C" void* op1f_memory_ready(const Op1fCard* card, int ticket) {

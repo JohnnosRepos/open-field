@@ -111,32 +111,55 @@ Call these functions only from the requesting card's frame callback. The base ch
 - `op1f_memory_ready(card, ticket)` returns the zeroed address once clearing finishes. Poll once per frame with the same ticket. A null result means clearing is pending, the ticket is invalid or the caller is outside the owning frame.
 - `op1f_memory_release(card, ticket)` returns 0 on success or `OP1F_FAILED` for an invalid ticket. It can cancel a pending request. Both request and release return `OP1F_NOT_NOW` outside the card's frame.
 
-For example, this buffer is used only on the display thread. Pass `start` once per activation and `stop` when done.
+#### One page per active track
+
+`op1f_memory_page(card)` requests a standard 1 MiB block aligned to 32 bytes. Each page is an independent allocation. Keep one ticket per track or work item and request pages only for the ones in use. A tool with eight tracks and two active captures can start with two pages. Use a separate page for temporary recording space only while needed. Pages can land at unrelated addresses.
+
+For a short break, `op1f_memory_park(card, ticket)` makes a ready block available to other users immediately. On success (0), discard every pointer and keep the old ticket only as a cache key. A block still clearing returns `OP1F_FAILED` and keeps its ticket, so use release to cancel it. A parked block counts against neither the live ticket limit nor the pack's PERFS total.
+
+Within two seconds, `op1f_memory_resume(card, key)` can return a **new positive ticket** to the same data. A result of 0 means the cache missed. Request a fresh block and rebuild the contents. A negative result indicates an error. Both calls require the owning frame. Parking is useful for data that can be recreated. Save edits before parking and discard the key when the track or project changes.
+
+This example runs on the display thread. Call `start` once per activation, poll `ready` each frame and call `stop` when done. A positive start result here means the cache hit, so the caller can skip reloading the same track.
 
 ```cpp
-static int ticket;
-static void* scratch;
+struct TrackBuffer {
+    int ticket, key;
 
-int capture_frame(const Op1fCard* card, bool start, bool stop) {
-    if (stop && ticket > 0) {
-        scratch = 0;
-        int result = op1f_memory_release(card, ticket);
-        if (result == 0) ticket = 0;
-        return result;
-    }
-    if (start && !stop && ticket == 0) {
-        int result = op1f_memory_request(card, 1u << 20, 32);
+    int start(const Op1fCard* card) {
+        if (ticket) return OP1F_FAILED;
+        int result = key ? op1f_memory_resume(card, key) : 0;
+        if (result < 0) return result;
+        key = 0;
+        bool hit = result > 0;
+        if (!hit) result = op1f_memory_page(card);
         if (result < 0) return result;
         ticket = result;
+        return hit ? 1 : 0;
     }
-    if (ticket > 0 && !scratch) scratch = op1f_memory_ready(card, ticket);
-    return 0;
-}
+
+    void* ready(const Op1fCard* card) {
+        return ticket ? op1f_memory_ready(card, ticket) : nullptr;
+    }
+
+    int stop(const Op1fCard* card) {
+        if (!ticket) return 0;
+        bool cache = ready(card) != nullptr;
+        int result = cache ? op1f_memory_park(card, ticket)
+                           : op1f_memory_release(card, ticket);
+        if (result == 0) {
+            key = cache ? ticket : 0;
+            ticket = 0;
+        }
+        return result;
+    }
+};
+
+static TrackBuffer tracks[8];
 ```
 
-For audio, keep the stage running dry until the block is ready. Publish its pointer under the audio mask. Before releasing, detach it under the mask and ensure no reader retains a pointer into it. Unmask before calling release. Closing a page alone does not stop playback.
+For audio, keep the stage running dry until the block is ready. Publish its pointer under the audio mask. Before parking or releasing, detach it under the mask and ensure no reader retains a pointer into it. Unmask before calling the memory API. Closing a page alone does not stop playback.
 
-PERFS counts requested bytes from acceptance through release, including clearing time. Release makes the block reusable by a later request that fits its size and alignment. The base clears it again before handoff. Blocks stay separate and the heap and spare-memory cursors do not rewind, so the free-space figure may stay unchanged. Prefer a few stable sizes and alignments. A release cannot revive a startup ask that was refused.
+PERFS counts requested bytes from acceptance through release or parking, including clearing time. The allocator first reuses a fitting free block and clears it before a fresh handoff. If none fits, it can extend a free block at the end of either spare RAM region in place. Separate blocks stay separate and the heap and spare-memory cursors do not rewind, so the free-space figure may stay unchanged. A release cannot revive a startup ask that was refused.
 
 ## Pictures that take a place
 

@@ -136,6 +136,8 @@
     "op1f_memory_request",
     "op1f_memory_ready",
     "op1f_memory_release",
+    "op1f_memory_park",
+    "op1f_memory_resume",
     "op1f_level_7",
     "op1f_value_get",
     "op1f_value_set",
