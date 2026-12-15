@@ -24,7 +24,7 @@ import {
   NAMES, PACK_FOLDER, makePlan, checkAfter, compareListings, normalRows, padBytes, padName, packOrder, packNameProblem,
   prepare, readHelper, packNames, checkFolder, sha256,
 } from "./install.mjs";
-import { analyzeListing, fileTnodes, placement, recommendPad, mountEndFor, plainBuffer, bootloaderVersion, SEEN_RESTS } from "./placement.mjs";
+import { analyzeListing, fileTnodes, placement, recommendPad, mountEndFor, plainBuffer, bootloaderVersion, SEEN_RESTS, PLACES, nextPlace } from "./placement.mjs";
 import { RAW, NOTICE, readListing, listingNote, LISTING_READING, LISTING_MISSING, rawLink, fileName, withNeeds, neededBy, download, knownVersions, packFacts, checkFollowed, resolveFollowed, pictureOf, pictureLink, downloadPicture, checkPickedFile,
   CHANGES_MOST, CHANGE_ITEMS_MOST, CHANGE_ITEM_LONGEST, CHANGES_LARGEST, readChanges, changesOf, changesPath, changesLink, downloadChanges, changesSince, changeDate,
   readManual, MANUAL_LARGEST, MANUAL_CARDS_MOST, MANUAL_BLOCKS_MOST, MANUAL_PICTURES_MOST, MANUAL_PICTURE_LARGEST, MANUAL_PICTURE_SIDE_MOST,
@@ -92,8 +92,8 @@ function throws(what, fn, pattern) {
 }
 
 // A volume like a unit's: the top-level files and folders, the factory's content (some 430 files and 115 MB, as a
-// unit that was just reset shows: below about 30 batches the two starts the model knows disagree, and a disk that
-// thin is not a unit's), then `files` more small files and a tape.
+// unit that was just reset shows: below about 30 batches the two starts the model knows disagree; open-field issue
+// 246's unit, on OS 1.7.3 with empty tapes, had 29 batches of index nodes), then `files` more small files and a tape.
 function volume({ files = 40, tapeBytes = 30_000_000, osLdr = null, pk = false, extra = [] } = {}) {
   const rows = [
     { path: "content", dir: true }, { path: "firmware.version", size: 8, dir: false }, { path: "logs", dir: true },
@@ -204,6 +204,41 @@ async function selfChecks() {
   }
   check("some random volumes need a pad file and some do not", padded > 3 && padded < 37, padded + " of 40");
 
+  // after a stop: the places, in order and going round, and a plan for each that lands where it aims
+  check("the places are the model's own first, then 8 lower each time", JSON.stringify(PLACES) === "[0,24,16,8]");
+  check("each stop aims at the next place, going round after four", PLACES.map((p) => nextPlace(p)).join(",") === "24,16,8,0");
+  check("an undone stop goes back one place, round too", PLACES.map((p) => nextPlace(p, -1)).join(",") === "8,0,24,16");
+  check("four places on is where it began", PLACES.every((p) => nextPlace(p, 4) === p && nextPlace(p, -4) === p));
+  throws("no place goes on from a place that is not one of the four", () => nextPlace(4), /no place/);
+  throws("a place that is not one of the four is refused by the model", () => placement({ nodeBatches: 30, recordBatches: 7 }, { ...BL, place: 4 }), /one of the places/);
+  throws("a place that is not one of the four is refused by the plan", () => makePlan({ ...BL, run: "r", listing: volume(), image, place: 12 }), /one of the places/);
+  const rnd2 = random(20261215);
+  for (let n = 0; n < 6; n++) {
+    const rows = volume({ files: n < 2 ? 0 : Math.floor(rnd2() * 1500), tapeBytes: n < 2 ? 1 + n : Math.floor(rnd2() * 400_000_000), osLdr: rnd2() < 0.5 ? null : IMAGE_BYTES });
+    const mods = new Set();
+    for (const place of PLACES) {
+      const plan = makePlan({ ...BL, run: "r", listing: rows, image, place });
+      const v = analyzeListing(plan.expected, { ...BL, place });
+      check("a plan aimed at a place lands there for both starts and is off a batch edge", v.current.pass && !v.onEdge, "case " + n + ", place " + place);
+      check("the plan records the place it aims at", plan.place === place);
+      check("the plan's buffers stand at its place", plan.buffers.every((b) => b.mod32 === place), JSON.stringify(plan.buffers));
+      if (place !== 0) check("a plan aimed past the first place keeps room before the next batch", !plan.pad || plan.pad.marginNodes >= 30, "case " + n + ", place " + place);
+      const after = checkAfter(plan, plan.expected);
+      check("the check after holds the disk to the plan's place", after.ok, after.lines.join("; "));
+      // (once: the refusal looks for a pad file the check then throws away)
+      if (place !== 0 && n === 2) check("the check after refuses that disk at the first place", !checkAfter({ ...plan, place: 0 }, plan.expected).ok);
+      mods.add(placement(v.counts, BL).perRest[0].mod);
+    }
+    check("the four plans of one disk stand at four places", mods.size === 4, [...mods].join(","));
+  }
+  {
+    const plan = makePlan({ ...BL, run: "r", listing: volume(), image });
+    const old = { ...plan }; delete old.place;
+    check("a plan from before places is checked at the first place", checkAfter(old, plan.expected).ok);
+    const odd = checkAfter({ ...plan, place: 5 }, plan.expected);
+    check("a plan that aims at no known place is refused by the check after", !odd.ok && /no place/.test(odd.lines.join(" ")), odd.lines.join("; "));
+  }
+
   // pack files in the plan
   const packs = [{ name: "base.pack", bytes: 93596, sha256: "b".repeat(64) }, { name: "8 tracks.pack", bytes: 99476, sha256: "8".repeat(64) }];
   const p1 = makePlan({ ...BL, run: "r", listing: volume(), image, packs });
@@ -295,6 +330,11 @@ async function selfChecks() {
   check("base.pack is written before the plan, and the plan last", fresh.writes.includes(NAMES.packs + "/base.pack") &&
     fresh.writes.indexOf(NAMES.packs + "/base.pack") < fresh.writes.indexOf(NAMES.plan) && fresh.writes[fresh.writes.length - 1] === NAMES.plan, fresh.writes.join(", "));
   check("the plan says where its base.pack came from", r1.plan.base?.from === "the page" && r1.plan.base.in_folder === "added" && r1.plan.base.kept === null);
+  const placed = await prepare(listed("place-1"), { ...BL, build: stand, base, place: 16 });
+  check("prepare gives the plan the place it is asked for", placed.plan.place === 16 && placed.plan.buffers.every((b) => b.mod32 === 16), JSON.stringify(placed.plan.buffers));
+  check("prepare's plan without a place aims at the first", r1.plan.place === 0);
+  await prepare(listed("place-2"), { ...BL, build: stand, base, place: 3 }).then(() => check("prepare refuses a place that is not one of the four", false),
+    (e) => check("prepare refuses a place that is not one of the four", /one of the places/.test(e.message), e.message));
   const same = listed("base-2", { [NAMES.packs + "/base.pack"]: pageBase });
   const r2 = await prepare(same, { ...BL, build: stand, base });
   check("a base.pack of the same bytes is left as it is", r2.base.state === "same" && !same.writes.includes(NAMES.packs + "/base.pack") &&
