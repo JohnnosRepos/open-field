@@ -13,7 +13,9 @@
 //    A file newer than the listing's, or one whose version the page can't read, is kept as it is (open-field issue
 //    274): ticked as the owner's ticks say (rule 1), locked only by rule 5, and its update button still takes it to the
 //    listing's file ("go back to v9 ↓"), made only when pressed (rule 2). Its folder's files stay as they are too
-//    (rule 10). A pack the listing does not know is kept as it is.
+//    (rule 10). A version the page can't read counts so only on a door that gives each file's header (build 5 on,
+//    `rows.headers`), which also has the unit's clash check; on an older door such a file moves with the base. A pack
+//    the listing does not know is kept as it is.
 // 4. The base cannot be unticked.
 // 5. A pack another needs is ticked with it, and stays ticked while the other does.
 // 6. At most the door's most pack files after the change (hello's tail; 32, the loader N1's, when it says none), and a
@@ -140,7 +142,7 @@ function filesState(entry, placed) {
   });
 }
 
-// The rows: { base, listed: [...], others: [...], canPlace }. Each row: { key, kind, name, entry, unit, state, unitVersion, offerVersion }; a
+// The rows: { base, listed: [...], others: [...], canPlace, headers }. Each row: { key, kind, name, entry, unit, state, unitVersion, offerVersion }; a
 // listed row also its `files` (filesState's); an other row its knownId and knownStatus, and with rule 13 the listed pack
 // whose old name it is (`formerOf`, its id) and that old name (`formerId`), else null.
 // Rules 15 and 16: the listed rows are the listing's categories' entries, then its stage entries (`staged`). A listed
@@ -224,9 +226,13 @@ export function readRows({ listing, base, unit, known = new Map() }) {
   // rule 6's count: the most pack files the unit's door says its loader takes
   const said = (field, none) => (unit.hello && Number.isInteger(unit.hello[field]) && unit.hello[field] > 0 ? unit.hello[field] : none);
   const most = said("packsMost", MOST_PACKS);
+  // rule 3: whether the door gives each file's own header, as door.mjs's canHeader reads its hello (protocol 3, its 68
+  // bytes, and build 5 or later)
+  const h = unit.hello;
+  const headers = !!(h && h.protocol >= 3 && h.maxRemovals !== undefined && (h.build ?? 0) >= 5);
   // rule 14: what the door takes in one change; rules 9 to 11: whether it places files of packs' folders (hello 05's 84 bytes)
   return { base: baseRow, listed, others, packsMost: most, maxWaiting: said("maxWaiting", MOST_WAITING), maxRemovals: said("maxRemovals", MOST_REMOVALS),
-    canPlace: !!(unit.hello && unit.hello.canPlace) };
+    canPlace: !!(unit.hello && unit.hello.canPlace), headers };
 }
 
 // The line for a unit whose loader has less room than the one the page offers: its door says generation 1, or its base
@@ -315,12 +321,12 @@ export function updateOffered(row) {
   return row.kind === "listed" && (row.state === STATE.update || row.state === STATE.different);
 }
 
-// Rules 3 and 10: a listed pack's file on the unit that is its own: newer than the listing's, or of a version the page
-// can't read. A new base leaves it as it is, and its folder's files too. A file made for another firmware is not one
-// (the loader leaves it out).
-function ownFile(row) {
-  return row.kind === "listed" && !!row.unit && row.state === STATE.different && !row.otherFirmware &&
-    (row.unitVersion === null || row.unitVersion === undefined || row.unitVersion > row.offerVersion);
+// Rules 3 and 10: a listed pack's file on the unit that is its own: known newer than the listing's (on any door), or of
+// a version the page can't read on a door that gives each file's header (headers, readRows'). A new base leaves it as
+// it is, and its folder's files too. A file made for another firmware is not one (the loader leaves it out).
+function ownFile(row, headers) {
+  if (row.kind !== "listed" || !row.unit || row.state !== STATE.different || row.otherFirmware) return false;
+  return row.unitVersion === null || row.unitVersion === undefined ? !!headers : row.unitVersion > row.offerVersion;
 }
 
 // Rule 8: each picked file matched to the row whose place it takes, in three rounds: the unit's file of its name; else a
@@ -347,7 +353,7 @@ function placePicked(rows, picked) {
   return { taken, fresh: rest };
 }
 
-// The rules applied to the owner's choices: { view: Map key -> { ticked, locked, why, action, picked }, plan, problems, counts, baseComes, placed }.
+// The rules applied to the owner's choices: { view: Map key -> { ticked, locked, why, action, picked, forced }, plan, problems, counts, baseComes, placed }.
 // A view's `picked` is true where a picked file takes the row's place (its action then "picked", or "keep" when it is the same file).
 // plan = { send: [{ key, name, id, version, kind: "add" | "update" | "picked" | "base", entry, bytes, sha256 }], remove: [names] }, base.pack last.
 // picked: the files picked on the computer, each checkPickedFile's answer with its bytes as `data`. placed: Map picked ->
@@ -403,7 +409,7 @@ function resolveWith(rows, choices, listing, base, picked, forceBase) {
   // rule 3: a new base brings a listed pack on the unit to the listing's file, but for a file of its own (ownFile) and
   // a beta not offered (rule 21). One the owner moves to the other line (rule 17) moves with it.
   const forced = new Set();
-  if (baseComes) for (const r of rows.listed) if (r.unit && !away(r) && !(ownFile(r) && !moving(r))) forced.add(r.key);
+  if (baseComes) for (const r of rows.listed) if (r.unit && !away(r) && !(ownFile(r, rows.headers) && !moving(r))) forced.add(r.key);
   // the ids the owner ticked (rule 1), the forced ones, and what they need (rule 5)
   const blocked = new Map();
   for (const r of rows.listed) {
@@ -433,9 +439,10 @@ function resolveWith(rows, choices, listing, base, picked, forceBase) {
     let action;
     if (r.unit) action = !ticked ? ACTION.remove : (forced.has(r.key) && r.state !== STATE.on) || move || (choices.updates.has(r.key) && updateOffered(r)) ? ACTION.update : ACTION.keep;
     else action = ticked ? ACTION.add : ACTION.none;
-    // line: the line on the unit after the change (null when none or when it isn't on the unit then); moving: rule 17's move
+    // line: the line on the unit after the change (null when none or when it isn't on the unit then); moving: rule 17's
+    // move; forced: rule 3's (its update button can't be undone while the base comes), absent otherwise
     const stays = [ACTION.keep, ACTION.add, ACTION.update].includes(action);
-    view.set(r.key, { ticked, locked, why, action, line: stays ? lineAfter(r) : null, moving: move && action === ACTION.update });
+    view.set(r.key, { ticked, locked, why, action, line: stays ? lineAfter(r) : null, moving: move && action === ACTION.update, ...(forced.has(r.key) ? { forced: true } : {}) });
   }
   // rule 13: whether the listed pack `id` is on the unit after the change (kept, added, updated, or a picked file of it)
   const comesOn = (id) => pickedNames.has(key(id)) || rows.listed.some((r) => r.entry.id === id && (view.get(r.key).picked || [ACTION.keep, ACTION.add, ACTION.update].includes(view.get(r.key).action)));
@@ -462,7 +469,7 @@ function resolveWith(rows, choices, listing, base, picked, forceBase) {
     // rule 21: a beta not offered keeps its folder's files as they are, unless the owner moves it to the stable line
     if (away(r) && v.line !== "stable") continue;
     // rule 10: a file of its own that stays keeps its folder's files as they are, until its update is pressed
-    if (v.action === ACTION.keep && ownFile(r)) continue;
+    if (v.action === ACTION.keep && ownFile(r, rows.headers)) continue;
     // rule 18: the files of the line the pack is on after the change
     const list = v.line && r.lineFiles && r.lineFiles[v.line] ? r.lineFiles[v.line] : r.files;
     if (!list || !list.length) continue;
