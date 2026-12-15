@@ -772,6 +772,7 @@ class Usb:
         self.note = note if note is not None else (lambda text: terminal(text, 'Yellow'))
         self.told = False           # True once the camera services were ended (and the line about them said)
         self.rounds = MAC_TRIES     # the rounds of ending them left, one budget for the opening and the claim
+        self.gave_up = False        # True when the last opening or claim was still refused once its rounds ran
         self.libusb = libusb if libusb is not None else Libusb()
         self.handle = self.number = None
         try:
@@ -783,8 +784,8 @@ class Usb:
     def _failure(self, code, action):
         """A libusb code as the DiskError the owner reads."""
         if code in (LIBUSB_ACCESS, LIBUSB_BUSY):
-            if MAC:     # "ended them for about ten seconds" only once the rounds were spent, never for a later step
-                text = HELD_MAC_ENDED if self.told and not self.rounds else HELD_MAC
+            if MAC:     # "ended them for about ten seconds" only for the step the rounds ran for, never for a later one
+                text = HELD_MAC_ENDED if self.gave_up else HELD_MAC
             else:
                 text = PERMISSION if code == LIBUSB_ACCESS else BUSY
             return DiskError(OwnLines(text.format(bus=self.bus, address=self.address, product=self.product)),
@@ -811,6 +812,7 @@ class Usb:
             if result[0] in (LIBUSB_ACCESS, LIBUSB_BUSY):
                 time.sleep(MAC_PAUSE * SECOND)
                 result = call()
+        self.gave_up = self.told and result[0] in (LIBUSB_ACCESS, LIBUSB_BUSY)
         return result
 
     def _open(self):

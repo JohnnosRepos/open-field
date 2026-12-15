@@ -1156,6 +1156,11 @@ class UsbTests(Base):
             usb = Usb(self.libusb, note=lambda text: None)
             self.addCleanup(usb.close)
             self.assertMacText(str(usb._failure(H.LIBUSB_BUSY, 'sending a file')), ended=False)
+        # The opening gave way on the very last try of the last round, then the configuration read was refused: that
+        # step ran no round, so the plain text too.
+        error, done = self.open_as(True, open_codes=[-3] * 2 * H.MAC_TRIES, configuration_code=-3)
+        self.assertEqual(done, [H.ENDS_CAMERA_HELPER] + ['killall'] * H.MAC_TRIES)
+        self.assertEqual(str(error), H.HELD_MAC.format(bus=7, address=42, product=0x0102))
 
     def test_a_mac_ends_nothing_unless_the_open_or_the_claim_is_refused(self):
         for options in ({}, {'open_code': -4}, {'open_code': -12}, {'claim_code': -5}, {'claim_code': -1},
