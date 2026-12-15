@@ -1,6 +1,20 @@
 {
   "changes": [
     {
+      "version": 79,
+      "release": "0.52",
+      "date": "2026-12-15",
+      "items": [
+        "Changing tapes with tape recall stutters less: saving a set of sounds no longer holds the screen for a tenth of a second.",
+        "With tape recall 7, a deleted tape's sounds are cleared at the next start. The sounds of the tapes still on the unit are never touched.",
+        "Turning quickly through a sound's effect list with a pack effect in it no longer stops the unit.",
+        "Moving between a sound's pack pages (engine, effect, LFO) no longer flashes the unit's own page in between.",
+        "A pack drum engine can be picked on a dbox sound, and the drum list opens on the engine the sound rides.",
+        "For pack makers: a drum engine learns which drum sounds ride it and can put one on itself.",
+        "For pack makers: op1f_tape_place tells which tapes are on the unit, and a pack can keep files in sub folders of its own."
+      ]
+    },
+    {
       "version": 77,
       "release": "0.51",
       "date": "2026-12-14",
