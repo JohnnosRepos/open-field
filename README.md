@@ -125,6 +125,7 @@ Sending a change: [CONTRIBUTING.md](CONTRIBUTING.md). Coding assistants: [AGENTS
   <a href="https://github.com/booboono1"><img src="https://github.com/booboono1.png?size=96" width="48" height="48" alt="booboono1" title="booboono1"></a>
   <a href="https://github.com/dzwerg"><img src="https://github.com/dzwerg.png?size=96" width="48" height="48" alt="dzwerg" title="dzwerg"></a>
   <a href="https://github.com/erhenius"><img src="https://github.com/erhenius.png?size=96" width="48" height="48" alt="erhenius" title="erhenius"></a>
+  <a href="https://github.com/fanko89"><img src="https://github.com/fanko89.png?size=96" width="48" height="48" alt="fanko89" title="fanko89"></a>
   <a href="https://github.com/galfaroth"><img src="https://github.com/galfaroth.png?size=96" width="48" height="48" alt="galfaroth" title="galfaroth"></a>
   <a href="https://github.com/graynewetzky"><img src="https://github.com/graynewetzky.png?size=96" width="48" height="48" alt="graynewetzky" title="graynewetzky"></a>
   <a href="https://github.com/ha1dcre"><img src="https://github.com/ha1dcre.png?size=96" width="48" height="48" alt="ha1dcre" title="ha1dcre"></a>
@@ -133,6 +134,7 @@ Sending a change: [CONTRIBUTING.md](CONTRIBUTING.md). Coding assistants: [AGENTS
   <a href="https://github.com/iofthebehodler"><img src="https://github.com/iofthebehodler.png?size=96" width="48" height="48" alt="iofthebehodler" title="iofthebehodler"></a>
   <a href="https://github.com/jessePfammatter"><img src="https://github.com/jessePfammatter.png?size=96" width="48" height="48" alt="jessePfammatter" title="jessePfammatter"></a>
   <a href="https://github.com/JohnnosRepos"><img src="https://github.com/JohnnosRepos.png?size=96" width="48" height="48" alt="JohnnosRepos" title="JohnnosRepos"></a>
+  <a href="https://github.com/klaut"><img src="https://github.com/klaut.png?size=96" width="48" height="48" alt="klaut" title="klaut"></a>
   <a href="https://github.com/matmat3001"><img src="https://github.com/matmat3001.png?size=96" width="48" height="48" alt="matmat3001" title="matmat3001"></a>
   <a href="https://github.com/mdunlap"><img src="https://github.com/mdunlap.png?size=96" width="48" height="48" alt="mdunlap" title="mdunlap"></a>
   <a href="https://github.com/midnightops94"><img src="https://github.com/midnightops94.png?size=96" width="48" height="48" alt="midnightops94" title="midnightops94"></a>

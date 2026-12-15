@@ -7,9 +7,13 @@
 // 1. A tick means "on the unit after the change". What is on the unit comes ticked, and unticking it marks it to come
 //    off. A listed pack that is not on the unit comes unticked, and ticking it adds it.
 // 2. An update has its own button and is made only when that is pressed.
-// 3. The base and what it needs travel together: when the page brings a new base, every listed pack on the unit moves
-//    to the listing's file in the same change, ticked and locked ("comes with the new base"). A pack the listing does
-//    not know is kept as it is.
+// 3. The base and what it needs travel together: when the page brings a new base, a listed pack on the unit moves to
+//    the listing's file in the same change, ticked and locked ("comes with the new base"): a file older than the
+//    listing's, the listing's version in another file, or a file made for another firmware (the loader leaves it out).
+//    A file newer than the listing's, or one whose version the page can't read, is kept as it is (open-field issue
+//    274): ticked as the owner's ticks say (rule 1), locked only by rule 5, and its update button still takes it to the
+//    listing's file ("go back to v9 ↓"), made only when pressed (rule 2). Its folder's files stay as they are too
+//    (rule 10). A pack the listing does not know is kept as it is.
 // 4. The base cannot be unticked.
 // 5. A pack another needs is ticked with it, and stays ticked while the other does.
 // 6. At most the door's most pack files after the change (hello's tail; 32, the loader N1's, when it says none), and a
@@ -23,12 +27,14 @@
 //    unit after the change sends each of its files that is missing there or different (hash 02 of its path; the same
 //    SHA-256 and size is not sent). They go before the pack files, base.pack last, in the same change and its record.
 // 10. A pack on the unit whose file is missing or different says so on its row, and the plan sends it, as a repair: no
-//    tick is needed.
+//    tick is needed. Not for a pack kept as it is by rule 3's test (a file newer than the listing's, or one whose
+//    version the page can't read): its folder's files are its own, as rule 21's are, until its update is pressed.
 // 11. A door that cannot place a file (hello 05 not 84 bytes) while a pack with files comes or is updated: when the
-//    page's own base is one whose door places them (PLACE_BASE or later), it comes in the same change, ticked and locked
-//    as rule 3 does, and the pack's files are named to go on right after the restart, in a change the page then offers
-//    at once. When the page has no newer base, or none whose door places files, it is a problem, said on the pack's row
-//    too: a pack with files never goes on without them, and is never offered as if they would follow.
+//    page's own base is one whose door places them (PLACE_BASE or later), it comes in the same change as if its button
+//    were pressed (rule 3's moves with it), and the pack's files are named to go on right after the restart, in a change
+//    the page then offers at once. When the page has no newer base, or none whose door places files, it is a problem,
+//    said on the pack's row too: a pack with files never goes on without them, and is never offered as if they would
+//    follow.
 // 12. Taking a pack off never takes its files off: they stay in its folder.
 // 13. A pack with a new name (its entry's `formerly`, docs/catalog.md): the file of its old name on the unit (the one
 //    whose header names the old pack; with no header read, whose fingerprint is known as it; with neither, named
@@ -57,11 +63,12 @@
 //    beta line below the beta's version an update is out, and it sends the newest beta file. Once the stable version
 //    has caught up the line is gone (catalog.mjs drops it), and the unit sees a plain update to stable.
 // 17. Only the owner moves a pack from one line to the other: a press on the other side of the tile's switch
-//    (`choices.lines`, pressLine) queues the other line's newest file, and a second press undoes it. A new base
-//    (rule 3) moves a pack to the newest file of the line it is on. A pack not on the unit is added on the stable line,
-//    or on the beta line when the beta side is pressed (the press adds it). The packs a pack needs are its line's. A
-//    pack in the rest of a change over the door's caps (rule 14) goes on its line in the later go: the record keeps the
-//    line by the pack's id (nextRecord's lines), and the ticks after the restart press its switch again (nextChoices).
+//    (`choices.lines`, pressLine) queues the other line's newest file, and a second press undoes it. A pack a new base
+//    moves (rule 3) goes to the newest file of the line it is on after the change; a pack pressed to the other line is
+//    always one it moves. A pack not on the unit is added on the stable line, or on the beta line when the beta side is
+//    pressed (the press adds it). The packs a pack needs are its line's. A pack in the rest of a change over the door's
+//    caps (rule 14) goes on its line in the later go: the record keeps the line by the pack's id (nextRecord's lines),
+//    and the ticks after the restart press its switch again (nextChoices).
 // 18. The files for a pack's folders are those of the line it is on after the change (a beta line's, read from its
 //    branch with it), held as rules 9 to 12 hold them, and counted with the pack in a go (rule 14).
 // 19. What's new for a unit on the beta line: the beta's notes after the unit's version up to the beta's, the row
@@ -308,6 +315,14 @@ export function updateOffered(row) {
   return row.kind === "listed" && (row.state === STATE.update || row.state === STATE.different);
 }
 
+// Rules 3 and 10: a listed pack's file on the unit that is its own: newer than the listing's, or of a version the page
+// can't read. A new base leaves it as it is, and its folder's files too. A file made for another firmware is not one
+// (the loader leaves it out).
+function ownFile(row) {
+  return row.kind === "listed" && !!row.unit && row.state === STATE.different && !row.otherFirmware &&
+    (row.unitVersion === null || row.unitVersion === undefined || row.unitVersion > row.offerVersion);
+}
+
 // Rule 8: each picked file matched to the row whose place it takes, in three rounds: the unit's file of its name; else a
 // file on the unit whose own header names the same pack (one put on in disk mode under another name), any capitals; else
 // a listed pack of its name that is not on the unit. { taken: Map row key -> picked, fresh: [picked] }.
@@ -385,9 +400,10 @@ function resolveWith(rows, choices, listing, base, picked, forceBase) {
   const moving = (r) => !!r.unit && lineAfter(r) !== null && lineAfter(r) !== r.line;
   // the packs a pack on the beta line needs are its beta file's (rule 17)
   const use = new Map(rows.listed.filter((r) => lineAfter(r) === "beta" && betaLine(r.entry)).map((r) => [r.entry.id, betaLine(r.entry)]));
-  // rule 3: a new base brings every listed pack on the unit to the listing's file (rule 21: a beta not offered stays)
+  // rule 3: a new base brings a listed pack on the unit to the listing's file, but for a file of its own (ownFile) and
+  // a beta not offered (rule 21). One the owner moves to the other line (rule 17) moves with it.
   const forced = new Set();
-  if (baseComes) for (const r of rows.listed) if (r.unit && !away(r)) forced.add(r.key);
+  if (baseComes) for (const r of rows.listed) if (r.unit && !away(r) && !(ownFile(r) && !moving(r))) forced.add(r.key);
   // the ids the owner ticked (rule 1), the forced ones, and what they need (rule 5)
   const blocked = new Map();
   for (const r of rows.listed) {
@@ -445,6 +461,8 @@ function resolveWith(rows, choices, listing, base, picked, forceBase) {
     if (v.picked || ![ACTION.keep, ACTION.add, ACTION.update].includes(v.action)) continue;
     // rule 21: a beta not offered keeps its folder's files as they are, unless the owner moves it to the stable line
     if (away(r) && v.line !== "stable") continue;
+    // rule 10: a file of its own that stays keeps its folder's files as they are, until its update is pressed
+    if (v.action === ACTION.keep && ownFile(r)) continue;
     // rule 18: the files of the line the pack is on after the change
     const list = v.line && r.lineFiles && r.lineFiles[v.line] ? r.lineFiles[v.line] : r.files;
     if (!list || !list.length) continue;
