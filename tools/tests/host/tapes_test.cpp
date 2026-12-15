@@ -376,8 +376,11 @@ static int tape_files_read() {
     for (auto& r : json_reads) if (r.first.find("user/tape0") == 0) n += r.second;
     return n;
 }
+// The record as the call fills it: every byte of the label after its end 0 (none left as the stack had it).
 static bool out_is(const Op1fTapePlace& o, u32 places, u32 there, u32 loaded, const char* label) {
-    return o.places == places && o.there == there && o.loaded == loaded && strcmp(o.label, label) == 0 && o.label[15] == 0;
+    for (size_t i = strlen(label); i < sizeof o.label; ++i)
+        if (o.label[i] != 0) return false;
+    return o.places == places && o.there == there && o.loaded == loaded && strcmp(o.label, label) == 0;
 }
 
 static void the_tapes(const Op1fCard* card, const Op1fCard* other) {

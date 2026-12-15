@@ -176,7 +176,7 @@ extern "C" int op1f_tape_place(const Op1fCard* card, unsigned place, const char*
     // The index: the place's entry, read whole; the document given back before anything else is read.
     u32 places = 0, there = 0;
     char label[LABEL];
-    label[0] = 0;
+    for (u32 i = 0; i < (u32)LABEL; ++i) label[i] = 0;                          // all sixteen go out: none left as the stack had it
     const char* fault = 0;
     u32* failures = &tapes.index_failures;
     int line = 1;

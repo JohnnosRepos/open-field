@@ -97,8 +97,10 @@ def build_and_run(out):
     if found is None:
         return None
     script = os.path.join(out, "build.bat")
+    # /RTCs: the stack filled before each call (0xCC), so a byte the code leaves unset shows on every build, not only
+    # where a compiler's frames happen to leave something there (the label's tail, seen on a newer Visual Studio).
     with open(script, "w", encoding="ascii", newline="\r\n") as f:
-        f.write('@echo off\ncall "%s" x64_x86 >nul 2>&1\ncl /nologo /std:c++17 /EHsc /W3 /Od /DOP1F_HOST /I "%s" /I "%s" /Fe:tapes_test.exe "%s" || exit /b 1\n'
+        f.write('@echo off\ncall "%s" x64_x86 >nul 2>&1\ncl /nologo /std:c++17 /EHsc /W3 /Od /RTCs /DOP1F_HOST /I "%s" /I "%s" /Fe:tapes_test.exe "%s" || exit /b 1\n'
                 % (found, MODULE, HOST, HARNESS))
     built = subprocess.run(["cmd", "/d", "/c", script], cwd=out, capture_output=True, text=True, errors="replace")
     if built.returncode:
