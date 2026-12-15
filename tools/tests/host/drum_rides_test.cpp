@@ -1,4 +1,4 @@
-// Host test of the base's drum unit (module/build_r21_drum.cpp), base 75: the rides of a card's own drum engine
+// Host test of the base's drum unit (module/build_r21_drum.cpp), base 78: the rides of a card's own drum engine
 // (op1f_drum_riding, which op1f_riding hands a drum engine ask to, and op1f_drum_engine_pick: its answers, a sound of
 // another engine or of dbox left as it is, no grace of its own and none left over from an earlier pick in the list).
 // Built for a 32-bit target, once for every case:

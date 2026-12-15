@@ -11,7 +11,7 @@
 // pick (OP1F_MORE_PICKED) where a pick began, moved or ended the ride or a load in the pick's grace kept it, as a load
 // (OP1F_MORE_LOADED) where a sound loaded, the store read at the start or a drop is read back.
 //
-// Base 75: a card's own drum engine's rides. op1f_riding (the effects unit's, level 8) hands an ask with no values here
+// Base 78: a card's own drum engine's rides. op1f_riding (the effects unit's, level 8) hands an ask with no values here
 // (op1f_drum_riding): a bit a drum slot that rides the card's drum engine of that ask, plays the drum sampler and is
 // read back. op1f_drum_engine_pick, from the card's frame function, begins that engine's ride on a drum slot that plays
 // the drum sampler and rides no engine, as the list's pick begins it but with no grace and no kit asked again; a slot
@@ -207,7 +207,7 @@ extern "C" void op1f_drum_voices_ride(unsigned slot, unsigned how) OP1F_NAMED("o
 enum { OP1F_MORE_PICKED = 1, OP1F_MORE_LOADED = 2 };
 #endif
 
-// Base 75: whose frame function the cards unit is calling (module/build_r6d_cards.cpp): its card's slot + 1, or 0.
+// Base 78: whose frame function the cards unit is calling (module/build_r6d_cards.cpp): its card's slot + 1, or 0.
 extern "C" u32 op1f_cards_calling() OP1F_NAMED("op1f_cards_calling");
 
 // The values unit's pair for the base's member op1f_engine at a drum slot (module/build_r6b_keeps.cpp): as
@@ -854,11 +854,11 @@ extern "C" int op1f_drum_holds(unsigned card_slot, unsigned ask) {
     return (held[card_slot] >> ask) & 1u;              // the review's note: one word, not a pass over the engines, for every page's call
 }
 
-// Base 75: the mark of a base whose op1f_riding answers for a drum engine ask and that offers op1f_drum_engine_pick.
+// Base 78: the mark of a base whose op1f_riding answers for a drum engine ask and that offers op1f_drum_engine_pick.
 extern "C" const unsigned op1f_drum_rides_1 OP1F_NAMED("op1f_drum_rides_1");
 const unsigned op1f_drum_rides_1 = 1;
 
-// Base 75, for the effects unit's op1f_riding (an ask with no values): a bit a drum slot that rides the drum engine of
+// Base 78, for the effects unit's op1f_riding (an ask with no values): a bit a drum slot that rides the drum engine of
 // the ask `ask` of the card in slot `card_slot`, plays the drum sampler and whose sound loaded last is read back; 0 for
 // an ask that is not a drum engine registered. Any thread: single words.
 extern "C" unsigned op1f_drum_riding(unsigned card_slot, unsigned ask) OP1F_NAMED("op1f_drum_riding");
@@ -870,7 +870,7 @@ extern "C" unsigned op1f_drum_riding(unsigned card_slot, unsigned ask) {
     return bits;
 }
 
-// Base 75: op1f_drum_engine_pick (module/build_r6e_card.h words it): the ride of drum slot `slot` asked by the pack of
+// Base 78: op1f_drum_engine_pick (module/build_r6e_card.h words it): the ride of drum slot `slot` asked by the pack of
 // the card's drum engine `ask`, from its frame function. No firmware pick, no grace, no kit asked again, no line.
 extern "C" int op1f_drum_engine_pick(const Op1fCard* card, unsigned ask, unsigned slot) OP1F_NAMED("op1f_drum_engine_pick");
 extern "C" int op1f_drum_engine_pick(const Op1fCard* card, unsigned ask, unsigned slot) {

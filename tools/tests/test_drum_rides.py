@@ -1,4 +1,4 @@
-"""Base 75, a drum engine's own rides and the list's stop on dbox (module/build_r21_drum.cpp):
+"""Base 78, a drum engine's own rides and the list's stop on dbox (module/build_r21_drum.cpp):
 tools/tests/host/drum_rides_test.cpp built once for a 32-bit target and run (emscripten and node; skipped where they are
 not at hand), and the tree's side: the names exported, op1f_riding's hand-off, the header's declarations."""
 import json
