@@ -2,6 +2,7 @@
   "id": "organ",
   "author": "midnightops94",
   "status": "listed",
+  "manual": {"path": "manuals/organ/manual.md"},
   "categories": [
     "synths"
   ],

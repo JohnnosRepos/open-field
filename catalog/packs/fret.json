@@ -2,6 +2,7 @@
   "id": "fret",
   "author": "midnightops94",
   "status": "listed",
+  "manual": {"path": "manuals/fret/manual.md"},
   "categories": [
     "synths"
   ],

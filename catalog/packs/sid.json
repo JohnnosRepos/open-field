@@ -2,6 +2,7 @@
   "id": "sid",
   "author": "midnightops94",
   "status": "listed",
+  "manual": {"path": "manuals/sid/manual.md"},
   "categories": [
     "synths"
   ],

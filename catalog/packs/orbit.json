@@ -2,6 +2,7 @@
   "id": "orbit",
   "author": "midnightops94",
   "status": "listed",
+  "manual": {"path": "manuals/orbit/manual.md"},
   "categories": [
     "effects"
   ],

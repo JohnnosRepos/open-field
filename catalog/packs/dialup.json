@@ -2,6 +2,7 @@
   "id": "dialup",
   "author": "midnightops94",
   "status": "listed",
+  "manual": {"path": "manuals/dialup/manual.md"},
   "categories": [
     "effects"
   ],

@@ -2,6 +2,7 @@
   "id": "wave",
   "author": "midnightops94",
   "status": "listed",
+  "manual": {"path": "manuals/wave/manual.md"},
   "categories": [
     "synths"
   ],

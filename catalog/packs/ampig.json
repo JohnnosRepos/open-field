@@ -2,6 +2,7 @@
   "id": "ampig",
   "author": "midnightops94",
   "status": "listed",
+  "manual": {"path": "manuals/ampig/manual.md"},
   "categories": [
     "effects"
   ],

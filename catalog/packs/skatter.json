@@ -2,6 +2,7 @@
   "id": "skatter",
   "author": "midnightops94",
   "status": "listed",
+  "manual": {"path": "manuals/skatter/manual.md"},
   "categories": [
     "effects"
   ],

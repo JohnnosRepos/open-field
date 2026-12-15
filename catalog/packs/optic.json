@@ -2,6 +2,7 @@
   "id": "optic",
   "author": "midnightops94",
   "status": "listed",
+  "manual": {"path": "manuals/optic/manual.md"},
   "categories": [
     "synths"
   ],

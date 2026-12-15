@@ -2,6 +2,7 @@
   "id": "room",
   "author": "midnightops94",
   "status": "listed",
+  "manual": {"path": "manuals/room/manual.md"},
   "categories": [
     "effects"
   ],
