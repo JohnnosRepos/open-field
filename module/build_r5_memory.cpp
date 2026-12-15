@@ -147,6 +147,27 @@ static constexpr u32 SPARE_TO[STRETCHES] = { 0x8800u << 16, 0x8a00u << 16 };
 static_assert(SPARE_TO[0] - SPARE_FROM[0] == 32u << 20 && SPARE_FROM[1] - SPARE_TO[0] == 256u << 10 &&
               SPARE_TO[0] - SPARE_FROM[0] + (SPARE_TO[1] - SPARE_FROM[1]) == SPARE_BYTES, "the spare memory: 32 MiB, a gap of 256 KiB, 31.75 MiB");
 
+// The stretches an ask looks through, in their order: the two above, and room for stretches of memory that nothing
+// else uses at this start, found once at the base's first frame before the registration (FOUND_MOST of them; none
+// is found yet). Each has its first byte, the byte behind its last, and its pointer in bytes from its first byte,
+// which only moves forward. Set up at the first look (stretches_ready): zeroed data, no constructor.
+enum { FOUND_MOST = 3, STRETCHES_MOST = STRETCHES + FOUND_MOST };
+struct Stretch {
+    u32 from, to, used;
+};
+static Stretch stretches[STRETCHES_MOST];
+static u32 stretch_count;                              // 0 until stretches_ready
+
+static void stretches_ready() {
+    if (stretch_count != 0) return;
+    for (u32 k = 0; k < (u32)STRETCHES; ++k) {
+        stretches[k].from = SPARE_FROM[k];
+        stretches[k].to = SPARE_TO[k];
+        stretches[k].used = 0;
+    }
+    stretch_count = STRETCHES;
+}
+
 static const char LOG_FILE[] = "../src/main/op1f_memory.cpp";
 
 // Why an ask is refused (the line's end); the first two make op1f_memory_more answer OP1F_TOO_LARGE.
@@ -189,8 +210,7 @@ static struct {
     volatile u32 count;                                // records in the table, each whole
     u32 heap;                                          // the bytes given from the heap so far
     u32 early;                                         // the bytes of the early blocks so far
-    u32 used[STRETCHES];                               // each stretch's pointer, in bytes from its first byte
-    u32 packs;                                         // records of the packs' asks
+    u32 packs;                                        // records of the packs' asks
     u32 bases;                                         // records of the base's own
 } unit;
 
@@ -300,31 +320,37 @@ static int refused(const Op1fAsk* ask, const Op1fCardSlot* slot, u32* a, u32* b,
 // first stretch that has room for it, or 0. Sizes are compared, never ends.
 static u32 take_from_spare(u32 bytes, u32 align) {
     if (!SPARE_THERE) return 0;
+    stretches_ready();
     u32 need = (bytes + 3u) & ~3u;
-    for (u32 k = 0; k < (u32)STRETCHES; ++k) {
-        u32 at = SPARE_FROM[k] + unit.used[k];
+    for (u32 k = 0; k < stretch_count; ++k) {
+        Stretch* s = &stretches[k];
+        u32 at = s->from + s->used;
         u32 skip = ((at + align - 1u) & ~(align - 1u)) - at;                        // to the alignment
-        u32 room = SPARE_TO[k] - SPARE_FROM[k] - unit.used[k];
+        u32 room = s->to - s->from - s->used;
         if (room < skip || room - skip < need) continue;
-        unit.used[k] += skip + need;                                                // the pointer right behind the block
+        s->used += skip + need;                                                     // the pointer right behind the block
         return at + skip;
     }
     return 0;
 }
 
-// What stays of the spare memory, both stretches, in KiB.
-static u32 spare_left() {
+// What stays of the spare memory, every stretch, in bytes.
+static u32 spare_left_bytes() {
+    stretches_ready();
     u32 left = 0;
-    for (u32 k = 0; k < (u32)STRETCHES; ++k) left += SPARE_TO[k] - SPARE_FROM[k] - unit.used[k];
-    return left >> 10;
+    for (u32 k = 0; k < stretch_count; ++k) left += stretches[k].to - stretches[k].from - stretches[k].used;
+    return left;
 }
 
-// Base 75: what stays of the spare memory, both stretches, in bytes, for the measuring unit (module/build_b75_usage.cpp).
+// What stays of the spare memory, every stretch, in KiB.
+static u32 spare_left() {
+    return spare_left_bytes() >> 10;
+}
+
+// Base 75: what stays of the spare memory, every stretch, in bytes, for the measuring unit (module/build_b75_usage.cpp).
 extern "C" unsigned op1f_memory_spare_bytes() OP1F_NAMED("op1f_memory_spare_bytes");
 extern "C" unsigned op1f_memory_spare_bytes() {
-    u32 left = 0;
-    for (u32 k = 0; k < (u32)STRETCHES; ++k) left += SPARE_TO[k] - SPARE_FROM[k] - unit.used[k];
-    return left;
+    return spare_left_bytes();
 }
 
 // The heap asked for `bytes` on `align`, inside the limits: the block on its alignment, or 0 with `why` set.
@@ -469,20 +495,24 @@ static int clear_again(Memory* m, u32 bytes) {
 // A succession of growing requests would otherwise leave every smaller
 // allocation behind. Only extend a free block ending exactly at the cursor
 // of its own stretch. Startup asks, heap blocks and live addresses stay put.
+// Every stretch of the table is walked, the found ones too.
 static Memory* grow_free_tail(u32 bytes, u32 align) {
+    stretches_ready();
     u32 need = (bytes + 3u) & ~3u;
     for (u32 i = 0; i < unit.count; ++i) {
         Memory* m = &memories[i];
         if (m->slot != BASES || m->state != (u32)FREE || m->room >= need) continue;
         u32 start = m->pool.spare;
         if (!start || (start & (align - 1u))) continue;
-        for (u32 k = 0; k < (u32)STRETCHES; ++k) {
-            if (start < SPARE_FROM[k] || start + m->room != SPARE_FROM[k] + unit.used[k]) continue;
-            if (need > SPARE_TO[k] - start) break;
+        for (u32 k = 0; k < stretch_count; ++k) {
+            Stretch* s = &stretches[k];
+            if (start < s->from || start >= s->to) continue;                       // not its stretch
+            if (start + m->room != s->from + s->used) break;                        // not at the stretch's pointer
+            if (need > s->to - start) break;
             // Charge the additional capacity against the early clearing
             // budget. Larger blocks fall back to the second pass.
             if (m->early) m->early = early(need - m->room);
-            unit.used[k] += need - m->room;
+            s->used += need - m->room;
             m->room = need;
             return m;
         }
