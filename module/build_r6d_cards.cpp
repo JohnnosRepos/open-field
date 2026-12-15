@@ -1179,11 +1179,11 @@ static struct {
     u32 mode1[OP1F_STAND_ENTRIES];                      // what it wrote there: the mode + 1
     u32 screen[OP1F_STAND_ENTRIES];                     // and the screen
     u32 slot[OP1F_STAND_ENTRIES];                       // and the card whose page it is
-    Op1fSlotSet set;                                    // the cards whose page's document is set on the screen, and not released since
+    const void* set_document[MOST];                     // a card's document set on the screen (its page up BESIDE_SET frames), not released since
     u32 up_slot;                                        // the page up at the top: its slot + 1, 0 for none counted
     const void* up_document;                            // and its document
     u32 up_frames;                                      // the frames it has been up
-    void* kept;                                         // a document that left 77 while its page was kept beside: released once it no longer is
+    void* kept[OP1F_STAND_ENTRIES];                     // a document that left 77 while its page was kept beside by that pair: released once it no longer is
 } beside;
 
 // R6d: the base's own page for an engine away, of its picture away.svg. The display thread's.
@@ -3231,12 +3231,14 @@ static OP1F_APART void beside_write(u32 pair, u32 mode, u32 screen, u32 slot) {
 // Once a frame on the display thread, after ready_frame (in a frame with nothing else to do too): the pairs beside the
 // page up written, kept or taken back. Each unit is asked its answer ahead for the place the owner sees, as ahead_of
 // asks them, but each for itself and without touching what ahead_of keeps of its last answer.
-// A page that may be kept beside: its card's document set on the screen (beside.set), or none set for the ask, whose
-// page is then the base's blank page, which the card paints over in its frames and which is never released.
+// A page that may be kept beside: the document its card set for the ask is the one set on the screen
+// (beside.set_document), or it set none, and its page is then the base's blank page, which the card paints over in its
+// frames and which is never released.
 static inline int beside_set_of(u32 slot, u32 ask) {
     if (slot >= (u32)OP1F_SLOTS_MOST || ask >= (u32)ASKS_MOST) return 0;
-    if (((stand.set[slot] >> ask) & 1u) == 0 || stand.document_of[slot][ask] == 0) return 1;
-    return op1f_slot_test(&beside.set, slot) ? 1 : 0;
+    const void* document = ((stand.set[slot] >> ask) & 1u) != 0 ? stand.document_of[slot][ask] : 0;
+    if (document == 0) return 1;
+    return beside.set_document[slot] == document ? 1 : 0;
 }
 
 static OP1F_APART void beside_frame(u32 mode) {
@@ -3251,7 +3253,7 @@ static OP1F_APART void beside_frame(u32 mode) {
             beside.up_frames = 0;
         }
         if (beside.up_frames < (u32)BESIDE_SET) ++beside.up_frames;
-        else if (stand.slot < (u32)OP1F_SLOTS_MOST) op1f_slot_set(&beside.set, stand.slot);   // its document is set on the screen
+        else if (stand.slot < (u32)OP1F_SLOTS_MOST) beside.set_document[stand.slot] = stand.document;   // its document is set on the screen
         Op1fStanding a;
         u32 m = 0, screen = 0;
         const char* name = 0;
@@ -4434,52 +4436,52 @@ typedef void (*ReleaseFn)(void* document);
 enum { DOCUMENT_RELEASE = 0x30 / 4, RELEASES_SAID = 64 };
 static void* under_77;                                      // the document under 77 at the frame before
 static u32 releases;                                        // documents asked to release since the start
-// Open-field 315: is a page of `slot` kept beside the page up (beside_frame)?
-static OP1F_APART u32 beside_keeps(int slot) {
+// Open-field 315: the pair that keeps a page of `slot` beside the page up (beside_frame), OP1F_STAND_ENTRIES for none.
+static OP1F_APART u32 beside_pair_of(int slot) {
     for (u32 p = 0; p < (u32)OP1F_STAND_ENTRIES; ++p)
-        if (((beside.pairs >> p) & 1u) != 0 && beside.slot[p] == (u32)slot) return 1;
-    return 0;
+        if (((beside.pairs >> p) & 1u) != 0 && beside.slot[p] == (u32)slot) return p;
+    return (u32)OP1F_STAND_ENTRIES;
 }
 
-// A card's document asked to release; open-field 315: its card no longer counts as set on the screen.
+// A card's document asked to release; open-field 315: it no longer counts as set on the screen.
 static OP1F_APART void release_document(void* left, int slot) {
     u32* table = *(u32**)left;
     ((ReleaseFn)table[DOCUMENT_RELEASE])(left);
-    op1f_slot_clear(&beside.set, (u32)slot);
-    if (beside.up_slot == (u32)slot + 1u) beside.up_slot = 0;
+    if (beside.set_document[slot] == left) beside.set_document[slot] = 0;
+    if (beside.up_document == left) beside.up_slot = 0;
     ++releases;
     if (releases <= (u32)RELEASES_SAID)
         STOCK_LOG(3, LOG_FILE, 53, "page: the shapes of a document that left screen %u released (%u), of slot %u", (u32)PAGE_SCREEN, releases, (u32)slot);
 }
 
-// Open-field 315: the document of a page kept beside keeps its shapes when it leaves 77 (beside.kept), so that it is
-// drawn at once if it comes back by its pair; it is released once its page is no longer kept beside, unless it is
-// under 77 again by then.
+// Open-field 315: the document of a page kept beside keeps its shapes when it leaves 77 (beside.kept, one a pair), so
+// that it is drawn at once if it comes back by its pair; it is released once its page is no longer kept beside,
+// unless it is under 77 again by then.
 static OP1F_APART void release_left_77() {
     u32* screens = STOCK_SCREENS();
     u32* s77 = screens != 0 ? (u32*)screens[PAGE_SCREEN] : 0;
     void* now = s77 != 0 ? (void*)s77[SCREEN_DOCUMENT] : 0;
-    if (beside.kept != 0 && beside.kept == now) beside.kept = 0;                    // open-field 315: back under 77, its shapes in use
-    if (beside.kept != 0) {
-        int kept = op1f_cards_document(beside.kept);
-        if (kept < 0) {
-            beside.kept = 0;
-        } else if (!beside_keeps(kept)) {
-            release_document(beside.kept, kept);
-            beside.kept = 0;
-        }
+    for (u32 p = 0; p < (u32)OP1F_STAND_ENTRIES; ++p) {                             // open-field 315: the documents kept for the pages beside
+        void* kept = beside.kept[p];
+        if (kept == 0) continue;
+        int k = kept != now ? op1f_cards_document(kept) : -1;
+        if (k >= 0 && beside_pair_of(k) < (u32)OP1F_STAND_ENTRIES) continue;       // still kept beside
+        beside.kept[p] = 0;                                                         // back under 77 (its shapes in use), or no longer kept
+        if (k >= 0) release_document(kept, k);
     }
     if (now == under_77) return;
     void* left = under_77;
     under_77 = now;
     int slot = left != 0 ? op1f_cards_document(left) : -1;
     if (slot < 0) return;
-    if (beside_keeps(slot)) {                                                       // open-field 315: kept beside
-        if (beside.kept != 0 && beside.kept != left) {
-            int kept = op1f_cards_document(beside.kept);
-            if (kept >= 0) release_document(beside.kept, kept);
+    u32 pair = beside_pair_of(slot);
+    if (pair < (u32)OP1F_STAND_ENTRIES) {                                           // open-field 315: kept beside
+        void* was = beside.kept[pair];
+        if (was != 0 && was != left) {
+            int k = op1f_cards_document(was);
+            if (k >= 0) release_document(was, k);
         }
-        beside.kept = left;
+        beside.kept[pair] = left;
         return;
     }
     release_document(left, slot);
