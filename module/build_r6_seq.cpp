@@ -71,6 +71,7 @@
 
 #include "build_r6_base.h"                             // R5: level 5's names (build_r3_base.h) and the effects unit's; R6: and the engines unit's
 #include "build_q_quiet.h"
+#include "build_b80_label.h"                            // Base 80: a label in the unit's lists
 
 typedef unsigned int u32;
 typedef unsigned char u8;
@@ -98,6 +99,7 @@ typedef void* (*JsonAssignFn)(void* to, const void* from);
 typedef void (*JsonDestroyFn)(void* value);
 typedef void (*JsonTextFn)(void* value, const char* text);
 typedef void (*JsonNumberFn)(void* value, int number);
+typedef int (*JsonIntFn)(const void* value);            // Base 80: a row's number
 typedef int (*FileSizeFn)(const char* path);
 typedef int (*FileOpenFn)(const char* path, const char* mode);
 typedef int (*FileReadFn)(void* buffer, int size, int count, int descriptor);
@@ -131,6 +133,7 @@ extern "C" void op1f_log(int level, const char* file, int line, const char* form
 #define STOCK_JSON_TEXT ((JsonTextFn)0x8c084430u)
 #define STOCK_JSON_NUMBER ((JsonNumberFn)0x8c083b1cu)
 #define STOCK_JSON_TRUTH ((JsonNumberFn)0x8c083aecu)
+#define STOCK_JSON_INT ((JsonIntFn)0x8c084840u)          // Base 80: an integer value's number, as the engines unit reads a row's id
 #define STOCK_FILE_SIZE ((FileSizeFn)0x8c051f9cu)
 #define STOCK_FILE_OPEN ((FileOpenFn)0x8fc8a9d8u)
 #define STOCK_FILE_READ ((FileReadFn)0x8fc8a9a8u)
@@ -169,7 +172,7 @@ enum {
     TYPE_FIRST = 7, ID_FIRST = 8, STOCK_TYPES = 7, SEQ_MOST = OP1F_SEQUENCERS_MOST, NAME_ROOM = OP1F_KIND_NAME,
     SEQ_LEAST_BYTES = 48, SEQ_FLAGS = OP1F_SEQ_SYNTH_ONLY | OP1F_SEQ_ALL_MIDI, SEQ_MODE = 7, SEQ_SCREEN = 77,
     OVERLAY_OFF = 0x12, NOTES = 128, LEDGER_WORDS = NOTES / 32, KEYS_AT = 53, OFF_VELOCITY = 64,
-    KIND_STRING = 4, KIND_ARRAY = 6, KIND_OBJECT = 7, KIND_AT = 4,
+    KIND_INT = 1, KIND_UINT = 2, KIND_STRING = 4, KIND_ARRAY = 6, KIND_OBJECT = 7, KIND_AT = 4,
     STRING_TEXT = 4, STRING_LENGTH = 0x14, STRING_ROOM = 0x18, STRING_INLINE = 16,
     KEPT_MOST = 64, ASIDES_KEPT = 16, PERIOD_MS = 16384, PULSE_WRAP = 48,
     CENTS_MOST = 4800, OCTAVE_CENTS = 1200, RATIO_ONE = 1200,
@@ -277,6 +280,12 @@ struct Registered {
 };
 static Registered reg[SEQ_MOST];
 static u32 checked;                                     // the asks were looked through (once a start)
+// Base 80: a sequencer's label, by its registration: as its table carries it (the start's thread, until it is held to the
+// list), then the text its row shows (0 for its name), which the name lookup reads; and why one it carries does not show.
+static const char* label_asked[SEQ_MOST];
+static const char* volatile labels[SEQ_MOST];
+static u8 label_why[SEQ_MOST];
+static u32 labels_held;                                 // the labels were held to the list (once a start)
 
 enum { WHY_STOCK = 1, WHY_FIRST = 2, WHY_SEVENTEENTH = 3, WHY_NAME = 4, WHY_ORDER = 5 };
 struct Aside { u32 slot, why, a, b, other; char name[NAME_ROOM]; };
@@ -436,6 +445,9 @@ static void look_at(u32 slot, u32 number, const Op1fAsk* a) {
     r->ask = number;
     r->table = q;
     for (u32 i = 0; i < (u32)NAME_ROOM; ++i) r->name[i] = q->head.name[i];
+    u32 why = 0;                                                                    // base 80: its label, behind level 5's table
+    label_asked[count] = op1f_b80_label_in(q, a->bytes, (u32)OP1F_B80_AT_SEQUENCER, 0, &why);
+    label_why[count] = (u8)why;
     op1f_seq_registered = count + 1;
 }
 
@@ -496,24 +508,41 @@ static u32 kind(const void* value) {
     return ((const volatile u8*)value)[KIND_AT];
 }
 
-// 1 when an element of `seq_types` is a row whose `type` is the text `name` (or, with no name, one of ours).
+// 1 when an element of `seq_types` is a row whose `type` is the text `name`.
 static int row_named(const void* row, const char* name) {
     if (kind(row) != (u32)KIND_OBJECT) return 0;
     const void* type = STOCK_JSON_MEMBER(row, KEY_TYPE);
     if (kind(type) != (u32)KIND_STRING) return 0;
     const char* text = *(const char* const*)type;
-    if (text == 0) return 0;
-    if (name) return same_text(text, name);
-    u32 count = op1f_seq_registered;
+    return text != 0 && same_text(text, name);
+}
+
+// Base 80: 1 when an element of `seq_types` is the row of registration `n`, or (`n` -1) one of ours: known by its number
+// (`id`), never by its text, which is a label where one shows.
+static int row_ours(const void* row, int n) {
+    if (kind(row) != (u32)KIND_OBJECT) return 0;
+    const void* id = STOCK_JSON_MEMBER(row, KEY_ID);
+    if (id == 0 || (kind(id) != (u32)KIND_INT && kind(id) != (u32)KIND_UINT)) return 0;
+    int number = STOCK_JSON_INT(id);
+    if (n >= 0) return number == (int)ID_FIRST + n;
+    return number >= (int)ID_FIRST && (u32)number - (u32)ID_FIRST < op1f_seq_registered;
+}
+
+static int has_row(const void* list, int n) {
+    u32 count = STOCK_JSON_SIZE(list);
     for (u32 i = 0; i < count; ++i)
-        if (same_text(text, reg[i].name)) return 1;
+        if (row_ours(STOCK_JSON_ELEMENT(list, i), n)) return 1;
     return 0;
 }
 
-static int has_row(const void* list, const char* name) {
+// Base 80: whether a label is a text of the unit's own rows: a row of the list as the first read holds it (the
+// firmware's, before the packs' rows), or one of the firmware's seven sequencers.
+static int label_theirs(const void* list, const char* label) {
     u32 count = STOCK_JSON_SIZE(list);
     for (u32 i = 0; i < count; ++i)
-        if (row_named(STOCK_JSON_ELEMENT(list, i), name)) return 1;
+        if (row_named(STOCK_JSON_ELEMENT(list, i), label)) return 1;
+    for (u32 i = 0; i < (u32)STOCK_TYPES; ++i)
+        if (same_text(stock_name(i), label)) return 1;
     return 0;
 }
 
@@ -530,7 +559,7 @@ static void set_member(void* row, const char* key, JsonNumberFn make, const char
 static void add_row(void* document, u32 n) {
     u32 row[3];
     STOCK_JSON_MAKE(row, KIND_OBJECT);
-    set_member(row, KEY_TYPE, 0, reg[n].name, 0);
+    set_member(row, KEY_TYPE, 0, labels[n] ? labels[n] : reg[n].name, 0);           // base 80: its label where one shows
     set_member(row, KEY_ID, STOCK_JSON_NUMBER, 0, (int)(ID_FIRST + n));
     set_member(row, KEY_SYNTH_ONLY, STOCK_JSON_TRUTH, 0, (reg[n].table->head.flags & (u32)OP1F_SEQ_SYNTH_ONLY) ? 1 : 0);
     STOCK_JSON_APPEND(STOCK_JSON_PLACE(document, KEY_LIST), row);
@@ -548,8 +577,13 @@ static SEQ_APART void sequencers_read(int answer, void* document) {
         return;
     }
     u32 count = op1f_seq_registered;
+    if (!labels_held) {                                                             // base 80: the labels held to the list as the firmware read it
+        labels_held = 1;
+        op1f_b80_hold(label_asked, label_why, count, reg[0].name, (u32)sizeof(Registered), STOCK_JSON_MEMBER(document, KEY_LIST), label_theirs);
+        for (u32 n = 0; n < count; ++n) labels[n] = label_asked[n];
+    }
     for (u32 n = 0; n < count; ++n)
-        if (!has_row(STOCK_JSON_MEMBER(document, KEY_LIST), reg[n].name)) add_row(document, n);
+        if (!has_row(STOCK_JSON_MEMBER(document, KEY_LIST), (int)n)) add_row(document, n);   // base 80: by its number, not its text
 }
 
 // The firmware's read of its catalog, then the packs' sequencers added to it. On the thread of the start.
@@ -619,7 +653,7 @@ static SEQ_APART u32 without_rows(void* copy, const char* key, u32 effects) {
     u32 count = kind(list) == (u32)KIND_ARRAY ? STOCK_JSON_SIZE(list) : 0u, left = 0;
     for (u32 i = 0; i < count; ++i) {
         const void* row = STOCK_JSON_ELEMENT(list, i);
-        if (effects == 4u ? op1f_drum_row_is(row) != 0 : effects == 3u ? op1f_lfos_row_is(row) != 0 : effects == 2u ? op1f_engines_row_is(row) != 0 : effects ? op1f_effects_row_is(row) != 0 : row_named(row, 0) != 0) ++left;   // R6: the engines' too
+        if (effects == 4u ? op1f_drum_row_is(row) != 0 : effects == 3u ? op1f_lfos_row_is(row) != 0 : effects == 2u ? op1f_engines_row_is(row) != 0 : effects ? op1f_effects_row_is(row) != 0 : row_ours(row, -1) != 0) ++left;   // R6: the engines' too
         else STOCK_JSON_APPEND(keep, row);
     }
     STOCK_JSON_ASSIGN(STOCK_JSON_PLACE(copy, key), keep);
@@ -640,7 +674,7 @@ extern "C" int op1f_seq_catalog_write(void* path, void* document) {
     u32 sequencers = 0, rows = 0, synth_rows = 0, lfo_rows = 0, drum_rows = 0;
     if (op1f_seq_registered != 0) {
         const void* list = STOCK_JSON_MEMBER(document, KEY_LIST);
-        sequencers = kind(list) == (u32)KIND_ARRAY && has_row(list, 0) ? 1u : 0u;
+        sequencers = kind(list) == (u32)KIND_ARRAY && has_row(list, -1) ? 1u : 0u;
     }
     if (effects != 0) {
         const void* list = STOCK_JSON_MEMBER(document, KEY_FX_LIST);
@@ -690,7 +724,8 @@ static int serves(u32 n, u32 host) {
 }
 
 // The name lookup: the type of one of ours, or -1 for the firmware's own answer. And at the start (before the first
-// frame) `endless` for a host whose kept choice is registered now: that one, put back.
+// frame) `endless` for a host whose kept choice is registered now: that one, put back. Base 80: one of ours is found by
+// its label too, the text its row shows (no other row shows it or is named so).
 extern "C" int op1f_seq_type_of(const void* name) OP1F_NAMED("op1f_seq_type_of");
 extern "C" int op1f_seq_type_of(const void* name) {
     const u8* object = (const u8*)name;
@@ -702,8 +737,10 @@ extern "C" int op1f_seq_type_of(const void* name) {
     for (u32 i = 0; i < length; ++i) asked[i] = text[i];
     asked[length] = 0;
     u32 count = op1f_seq_registered, host = host_now();
-    for (u32 i = 0; i < count; ++i)
-        if (same_text(asked, reg[i].name) && serves(i, host)) return (int)(TYPE_FIRST + i);
+    for (u32 i = 0; i < count; ++i) {
+        const char* label = labels[i];
+        if ((same_text(asked, reg[i].name) || (label != 0 && same_text(asked, label))) && serves(i, host)) return (int)(TYPE_FIRST + i);
+    }
     if (frames_seen == 0 && kept_state == KEPT_READ && same_text(asked, FALLBACK)) {
         for (u32 i = 0; i < count; ++i)
             if (same_text(kept_name[host], reg[i].name) && serves(i, host)) {
@@ -1154,8 +1191,17 @@ static void say_start() {
     } else if (asks_seen) {
         u32 count = op1f_seq_registered;
         for (u32 n = 0; n < count; ++n)
-            STOCK_LOG(3, LOG_FILE, 1, "seq: '%s' of '%s' is in the list of sequencers as number %u, %s", reg[n].name, pack_name(reg[n].slot), (u32)(ID_FIRST + n),
-                      (reg[n].table->head.flags & (u32)OP1F_SEQ_SYNTH_ONLY) ? "for the synth only" : "for the synth and the drum");
+            STOCK_LOG(3, LOG_FILE, 1, "seq: '%s' of '%s' is in the list of sequencers as number %u, %s%s%s%s", reg[n].name, pack_name(reg[n].slot), (u32)(ID_FIRST + n),
+                      (reg[n].table->head.flags & (u32)OP1F_SEQ_SYNTH_ONLY) ? "for the synth only" : "for the synth and the drum",
+                      labels[n] ? ", shown as '" : "", labels[n] ? labels[n] : "", labels[n] ? "'" : "");   // base 80: its label
+        for (u32 n = 0; n < count; ++n) {                                           // base 80: a label that does not show, each
+            if (label_why[n] == (u8)OP1F_B80_TAKEN)
+                STOCK_LOG(2, LOG_FILE, 40, "seq: the label '%s' of '%s' of '%s' is left aside: another row of the list of sequencers shows it or is named so; its row shows its name",
+                          (const char*)reg[n].table + (u32)OP1F_B80_AT_SEQUENCER, reg[n].name, pack_name(reg[n].slot));
+            else if (label_why[n] == (u8)OP1F_B80_NOT_IN_ORDER)
+                STOCK_LOG(2, LOG_FILE, 40, "seq: the label of '%s' of '%s' is left aside: it is not 1 to 15 characters of a-z, 0-9, '-' and '_'; its row shows its name",
+                          reg[n].name, pack_name(reg[n].slot));
+        }
         STOCK_LOG(3, LOG_FILE, 5, "seq: %u sequencer(s) of the packs added to the list", count);
     }
     if (kept_state == KEPT_LONG || kept_state == KEPT_UNREAD || kept_state == KEPT_MALFORMED)
