@@ -75,6 +75,7 @@ static const char LOG_FILE[] = "../src/main/op1f_usage.cpp";
 
 extern "C" unsigned op1f_lost_first(unsigned slot) OP1F_NAMED("op1f_lost_first");
 extern "C" unsigned op1f_lost_bytes(unsigned slot) OP1F_NAMED("op1f_lost_bytes");
+extern "C" unsigned op1f_pack_memory_bytes(unsigned slot) OP1F_NAMED("op1f_pack_memory_bytes");
 extern "C" unsigned op1f_memory_spare_bytes() OP1F_NAMED("op1f_memory_spare_bytes");
 extern "C" u32 op1f_stages_usage(u32 slot) OP1F_NAMED("op1f_stages_usage");
 extern "C" u32 op1f_effects_usage(u32 slot, u32* bytes) OP1F_NAMED("op1f_effects_usage");
@@ -862,7 +863,7 @@ static void period(u32 elapsed) {
         parts += op1f_engines_usage(i, &bytes);
         parts += op1f_drums_usage(i, &bytes);
         r->parts = (unsigned short)(parts > 0xffffu ? 0xffffu : parts);
-        r->working = added(op1f_lost_bytes(i), bytes);
+        r->working = added(added(op1f_lost_bytes(i), op1f_pack_memory_bytes(i)), bytes);
         r->itself = s->end > s->first ? s->end - s->first : 0u;
         follow_off(i);                                                              // base 76: its line said here, once
         packs += r->sound_now;

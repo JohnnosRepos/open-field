@@ -97,9 +97,46 @@ Static zero-initialized pack data is tightly bounded, and pack-code memory is sh
 - **Allocation and zeroing**: the base allocates requests on its first frame, ordered by pack filename and then ask order. Memory is zeroed incrementally at `256 KiB` per frame and only exposed once fully cleared. The first `16 MiB` of asks are zeroed first in order, followed by the remainder. `op1f_memory(card, ask)` returns `0` until clearing completes, and returns the stable base pointer thereafter from any thread. One megabyte becomes ready about 4 frames after boot, the first 16 MiB within ~66 frames (matching older bases), and each additional 32 MiB takes ~128 more frames.
 - **Refusal**: an ask is refused if it exceeds 32 MiB, would be the 65th ask, or cannot fit in either spare memory or the heap (which caps pack usage at 16 MiB and reserves 8 MiB free for the firmware). The base logs the refusal with your pack's name and requested size, `op1f_memory` permanently returns `0`, and your pack runs without it. **Handle a `0` return safely** and surface the error on your pack's UI.
 - **The `op1f_memory_2` symbol**: if your pack requires base 41's expanded limits (an ask larger than 16 MiB, or more asks than older bases allow), reference `op1f_memory_2` in your code (for example, by logging it). Older bases will then skip the pack and log the missing symbol.
-- Memory is never freed while the unit is running and is always freshly zeroed on each boot.
+- A startup memory ask keeps its block until restart.
 
 **Stages automatically wait for their memory.** Set `"memory"` on a stage ask to the name of your memory ask. The base will not invoke `process` until that block is zeroed and ready, and will never invoke it if the allocation was refused. `process` can assume the pointer is valid (though checking it once, as `dub` does, is effectively free).
+
+### On-demand working memory
+
+For a feature used only some of the time, such as a sequencer's sound capture, request a block when the feature starts. Omit the corresponding startup ask from the recipe. A pack that keeps both will reserve both. The capability mark is `op1f_memory_dynamic_1`. A required import of the new functions makes older bases skip the pack. To support older bases, use weak imports and check availability before offering the feature.
+
+Call these functions only from the requesting card's frame callback. The base checks the calling frame and the owner of the ticket.
+
+- `op1f_memory_request(card, bytes, align)` returns a positive ticket. The size and alignment limits above apply. Up to 64 tickets can be live across all packs, sharing the base's pool of reusable blocks with effects and engines. A request can fail at runtime. Handle `OP1F_TOO_LARGE` or `OP1F_FAILED` by keeping the feature off and telling the user. Retry on a new user action.
+- `op1f_memory_ready(card, ticket)` returns the zeroed address once clearing finishes. Poll once per frame with the same ticket. A null result means clearing is pending, the ticket is invalid or the caller is outside the owning frame.
+- `op1f_memory_release(card, ticket)` returns 0 on success or `OP1F_FAILED` for an invalid ticket. It can cancel a pending request. Both request and release return `OP1F_NOT_NOW` outside the card's frame.
+
+For example, this buffer is used only on the display thread. Pass `start` once per activation and `stop` when done.
+
+```cpp
+static int ticket;
+static void* scratch;
+
+int capture_frame(const Op1fCard* card, bool start, bool stop) {
+    if (stop && ticket > 0) {
+        scratch = 0;
+        int result = op1f_memory_release(card, ticket);
+        if (result == 0) ticket = 0;
+        return result;
+    }
+    if (start && !stop && ticket == 0) {
+        int result = op1f_memory_request(card, 1u << 20, 32);
+        if (result < 0) return result;
+        ticket = result;
+    }
+    if (ticket > 0 && !scratch) scratch = op1f_memory_ready(card, ticket);
+    return 0;
+}
+```
+
+For audio, keep the stage running dry until the block is ready. Publish its pointer under the audio mask. Before releasing, detach it under the mask and ensure no reader retains a pointer into it. Unmask before calling release. Closing a page alone does not stop playback.
+
+PERFS counts requested bytes from acceptance through release, including clearing time. Release makes the block reusable by a later request that fits its size and alignment. The base clears it again before handoff. Blocks stay separate and the heap and spare-memory cursors do not rewind, so the free-space figure may stay unchanged. Prefer a few stable sizes and alignments. A release cannot revive a startup ask that was refused.
 
 ## Pictures that take a place
 

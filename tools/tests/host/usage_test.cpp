@@ -59,6 +59,30 @@ extern "C" void op1f_guard_frame() {}                   // base 76: the guard's 
 static u32 mock_ms;                                     // base 77: the base's clock, for an event's seconds
 extern "C" unsigned op1f_ms() { return mock_ms; }
 
+// The allocator deliberately reuses the same internal handle. Only the
+// current ticket of the calling card may reach it.
+static unsigned calling, requests, releases, sample_word;
+static bool ready;
+extern "C" int op1f_cards_slot(const Op1fCard* card) {
+    for (unsigned i = 0; i < op1f_cards_2.count; ++i)
+        if (op1f_cards_2.slots[i].card == card) return (int)i;
+    return -1;
+}
+extern "C" unsigned op1f_cards_calling() { return calling; }
+extern "C" int op1f_memory_more(unsigned bytes, unsigned align, const char*) {
+    ++requests;
+    if (bytes > OP1F_MEMORY_MOST) return OP1F_TOO_LARGE;
+    if (!bytes || align != 32) return OP1F_FAILED;
+    ready = false;
+    return 17;
+}
+extern "C" void* op1f_memory_block(int handle) { return ready && handle == 17 ? &sample_word : 0; }
+extern "C" int op1f_memory_less(int handle, const char*) {
+    ++releases;
+    return handle == 17 ? 0 : OP1F_FAILED;
+}
+
+#include "../../../module/build_pack_memory.cpp"
 #include "../../../module/build_b75_usage.cpp"
 
 // Base 77: the guard's answers for the events (tools/tests/test_b76_guard.py tests the guard's own).
@@ -155,6 +179,38 @@ static void next_period(u32 cycles) {
 
 int main() {
     static_assert(sizeof(void*) == 4, "the card header's addresses are four bytes");
+    {
+        CASE("on-demand memory: frame, ownership, cancellation, reuse and PERFS");
+        fresh_start();
+        CHECK(op1f_memory_request(&cards[0], 1024, 32) == OP1F_NOT_NOW);
+        calling = 1;
+        CHECK(op1f_memory_request(0, 1024, 32) == OP1F_NOT_NOW);
+        CHECK(op1f_memory_request(&cards[1], 1024, 32) == OP1F_NOT_NOW && !requests);
+        CHECK(op1f_memory_request(&cards[0], OP1F_MEMORY_MOST + 1u, 32) == OP1F_TOO_LARGE);
+        CHECK(op1f_memory_request(&cards[0], 1024, 3) == OP1F_FAILED);
+        CHECK(!op1f_pack_memory_bytes(0));
+        int a = op1f_memory_request(&cards[0], 1024, 32);
+        CHECK(a > 0 && !op1f_memory_ready(&cards[0], a));
+        next_period(1600000000u);
+        CHECK(op1f_usage_of(0)->working == 1024 && op1f_usage_all()->held == 1024);
+        CHECK(op1f_memory_release(&cards[0], a) == 0 && releases == 1);
+        CHECK(op1f_memory_release(&cards[0], a) == OP1F_FAILED);
+        int b = op1f_memory_request(&cards[0], 512, 32);
+        ready = true;
+        CHECK(b > 0 && b != a && !op1f_memory_ready(&cards[0], a));
+        CHECK(op1f_memory_release(&cards[0], a) == OP1F_FAILED);
+        calling = 2;
+        CHECK(!op1f_memory_ready(&cards[0], b) && !op1f_memory_ready(&cards[1], b));
+        CHECK(op1f_memory_release(&cards[0], b) == OP1F_NOT_NOW);
+        CHECK(op1f_memory_release(&cards[1], b) == OP1F_FAILED && releases == 1);
+        calling = 1;
+        CHECK(op1f_memory_ready(&cards[0], b) == &sample_word);
+        CHECK(op1f_memory_release(&cards[0], b) == 0 && releases == 2);
+        CHECK(!op1f_memory_ready(&cards[0], b));
+        next_period(1600000000u);
+        CHECK(!op1f_usage_of(0)->working && !op1f_usage_all()->held);
+        calling = 0;
+    }
     {
         CASE("per mille from cycles and microseconds");
         CHECK(per_mille(0, 1600000000u) == 0);
