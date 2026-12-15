@@ -1,0 +1,31 @@
+{
+  "id": "meet-water",
+  "author": "ha1dcre",
+  "status": "listed",
+  "categories": [
+    "effects"
+  ],
+  "description": "Random pitch drift, a touch-sensitive gate and cassette wear in series with a dark stereo echo.",
+  "repository": "https://github.com/ha1dcre/field-packs",
+  "commit": "40357d7330ae46e1e421ca9cac7d4b62d70775a5",
+  "path": "meet-water/meet-water.pack",
+  "sha256": "4598d4239c62c1fa72967aa9f0955b9a50031acc6ef1f7634b7aa2b2d1b5b8aa",
+  "bytes": 53456,
+  "version": 1,
+  "firmware": "1.7.3",
+  "places": 0,
+  "needs": [],
+  "level": 10,
+  "folders": [],
+  "picture": {
+    "path": "meet-water/picture.png",
+    "sha256": "cee52bf23eb89798d7bbd0a9f328807470e5463b60db3660c7ce0100bb44bd2f",
+    "bytes": 3667
+  },
+  "changes": {
+    "path": "meet-water/changes.json"
+  },
+  "manual": {
+    "path": "meet-water/README.md"
+  }
+}

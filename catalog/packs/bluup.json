@@ -1,0 +1,36 @@
+{
+  "id": "bluup",
+  "author": "ha1dcre",
+  "status": "listed",
+  "categories": [
+    "effects"
+  ],
+  "description": "Stereo looper with four undo steps, four save slots and modifiers you can print into a loop.",
+  "repository": "https://github.com/ha1dcre/field-packs",
+  "commit": "40357d7330ae46e1e421ca9cac7d4b62d70775a5",
+  "path": "bluup/bluup.pack",
+  "sha256": "f17199afb86371040c2063acb90d8b017ac2cc65c88a9a069571cbe8d61e81f1",
+  "bytes": 83880,
+  "version": 1,
+  "firmware": "1.7.3",
+  "places": 0,
+  "needs": [],
+  "level": 10,
+  "folders": [
+    {
+      "name": "bluup",
+      "place": "bluup"
+    }
+  ],
+  "picture": {
+    "path": "bluup/picture.png",
+    "sha256": "96fcad1fc72e92fcf71c2560e4e3869c9dd22384f5789e99c7e7f264180f7720",
+    "bytes": 4647
+  },
+  "changes": {
+    "path": "bluup/release-notes.json"
+  },
+  "manual": {
+    "path": "bluup/README.md"
+  }
+}
