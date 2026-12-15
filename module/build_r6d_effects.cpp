@@ -139,7 +139,8 @@
 //       firmware's object's own `process` for every other
 //   after the effect (the audio thread, op1f_effects_after, from the stages unit): an effect that keeps its tails, for
 //       a place that rides it switched off
-//   a pick (the key thread: W2 for a sound, W3 for the master): a ride begun or ended, then the firmware's own pick
+//   a pick (the key thread: W2 for a sound, W3 for the master): a ride begun or ended, then the firmware's own pick,
+//       and a sound's start values (base 78)
 //   the firmware's switch of the effect (W5, W6, W7, W8): the files never say that a riding place's effect is on
 //   the knob names of the LFO pages (W4): the pack's names of its values for a place that rides; for an engine's
 //       values, what a unit of a later level offers (op1f_engines_names, weak)
@@ -520,7 +521,7 @@ static volatile u32 picked;                            // a ride begun by a pick
 static volatile u32 ended;                             // a ride ended by a pick
 static volatile u32 told;                              // the values unit told a load, a start, a drop
 static volatile u32 told_load;                         // R6d: the loads among them, whose apply may come after the tell
-static volatile u32 back;                              // R11: a pick of a layer's row, or of the row ridden: the switch put back at the frame
+static volatile u32 back;                              // R11: a pick of a layer's row, or of the row ridden: the on byte put back at the frame
 static u32 back_on[PLACES];                            // R11: that switch
 // Base 65 (the display thread's): the places whose member was read since the more unit was last told (read_member: a
 // load, the start), and the table each place's ride was last told to it with (more_rides).
@@ -1194,9 +1195,10 @@ static void snap_take(u32 place) {
 
 // R11: a pick of a pack's row at `place` (the key thread; W2 with the record, W3 with the controller): 1 when it is
 // done here, 0 when the pick goes on as before. A layer's row: the place rides it (the mark first), then the firmware's
-// pick of the row of the type the place held as its list opened, and that list's eight words put back; its switch at
-// the next frame. The row the place rode as its list opened and rides still, the type word still the one of the
-// opening (the list's own pick of the row it opened on): nothing picked again, the switch put back at the next frame;
+// pick of the row of the type the place held as its list opened, and that list's eight words put back, with the file's
+// switch (base 78: here, on the key thread); its on byte at the next frame. The row the place rode as its list opened
+// and rides still, the type word still the one of the opening (the list's own pick of the row it opened on): nothing
+// picked again, the file's switch put back here (base 78) and the on byte at the next frame;
 // a row whose ride began after the opening is picked again as any pick (the review's S3). No stand-in pair is written
 // for a layer: its page is the cards unit's to place, while stand() says so. The switch's put-back is asked only once
 // the firmware's pick has returned: the key thread may wait inside it (the unit, 2026-11-24: the display thread's frame
@@ -1224,14 +1226,21 @@ static int layer_pick(u32 place, u32 id, u32 record, void* controller) {
         back |= bit;
     }
     MASK_ON(mask);
-    if (same) return 1;
+    if (same) {
+        if (place < (u32)MASTER) STOCK_SET_ACTIVE(record, s->on);                   // base 78: the file's switch here, on the key thread (issue 314)
+        return 1;
+    }
     u32 stock = s->type < (u32)STOCK_COUNT ? stock_ids[s->type] : 0u;
     if (stock != 0 && controller != 0) STOCK_MASTER_PICK(controller, stock - 1u);
     else if (stock != 0) ROOM_PICK(record, stock - 1u);
     u32 at = place_words(place);
     for (u32 i = 0; i < 8u; ++i) WR32(at + 4u * i, s->words[i]);
-    if (place < (u32)MASTER) STOCK_SET_PARAMS(record, s->words);
-    else set_place_on(place, s->on);                                                // the master's pick switched it on before it returned
+    if (place < (u32)MASTER) {
+        STOCK_SET_PARAMS(record, s->words);
+        STOCK_SET_ACTIVE(record, s->on);                                            // base 78: the file's switch here, on the key thread (issue 314)
+    } else {
+        set_place_on(place, s->on);                                                 // the master's pick switched it on before it returned
+    }
     MASK_OFF(mask);
     back_on[place] = s->on;                                                         // a frame that ran inside the pick put back nothing
     back |= bit;
@@ -1277,6 +1286,19 @@ extern "C" unsigned op1f_fx_master_start(unsigned database, const char* key, con
     return found;
 }
 
+// Base 78 (open-field issue 314): a pack's effect picked in a sound's list gets its start values at once, on the key
+// thread, after the firmware's pick has returned. The rule at this boundary: while the owner turns a list, the setters
+// of a sound's document (STOCK_SET_PARAMS, STOCK_SET_ACTIVE; each asks the slot's save) are called on the key thread,
+// in the pick, as the firmware's own rows are. Called from the display thread at the next frame (until base 77), they
+// stopped the unit ("json_value.cpp:464 false" on its screen; on an emulated unit after 100 to 3,700 turns back and
+// forth between a pack's row and the next).
+static void set_words(u32 place, const u32* four, u32 mask);
+static EFFECTS_APART void pick_start(u32 place, const Effect* e) {
+    u32 four[4] = {0, 0, 0, 0};
+    for (u32 i = 0; i < e->count; ++i) four[i] = word_of(e, i, e->start[i]);
+    set_words(place, four, (1u << e->count) - 1u);
+}
+
 // The instruments' pick, from its entry (module/build_r5_effects.s) once an effect is registered: R0 the slot's
 // record, R1 the id the owner picked. The key thread.
 extern "C" void op1f_fx_pick_do(unsigned record, unsigned id) OP1F_NAMED("op1f_fx_pick_do");
@@ -1301,6 +1323,7 @@ extern "C" void op1f_fx_pick_do(unsigned record, unsigned id) {
         MASK_ON(mask);
         ROOM_PICK(record, e->ridden_id);
         STOCK_SET_ACTIVE(record, 0);                                                // the file says the unit's effect is off
+        if (places[place].ride == id - (u32)ID_FIRST + 1u) pick_start(place, e);    // base 78: its start values here, on the key thread (issue 314)
         return;
     }
     if (places[place].ride != 0) {
@@ -1832,8 +1855,8 @@ static const char* stock_name(u32 type) {
     return type < (u32)STOCK_COUNT ? STOCK_NAMES[type] : "another effect";
 }
 
-// The place's knob words as the frame sets them: the place's own word, and for a sound the record's document through
-// the firmware's setter, as a knob would write them.
+// The place's knob words as a pick or the frame sets them: the place's own word, and for a sound the record's
+// document through the firmware's setter, as a knob would write them.
 static void set_words(u32 place, const u32* four, u32 mask) {
     u32 words = place_words(place);
     u32 eight[8];
@@ -2684,8 +2707,7 @@ static void frame_work() {
             write_member(p);
         }
         if ((put_back & bit) && places[p].ride != 0) {                              // R11: the switch of the list's opening put back
-            set_place_on(p, back_on[p]);
-            if (p < (u32)MASTER) STOCK_SET_ACTIVE(place_record(p), back_on[p]);
+            set_place_on(p, back_on[p]);                                            // base 78: the on byte alone; the file's switch was the pick's (issue 314)
             if (!rides_layer(p) && places[p].on != back_on[p]) {                    // the review's S3: the member follows
                 places[p].on = back_on[p];
                 places[p].member_dirty = 1;
@@ -2694,11 +2716,9 @@ static void frame_work() {
         if ((began & bit) && rides_layer(p)) {                                      // R11: a layer's pick: no values, the member
             say_ride(p, effects[places[p].ride - 1u].name, 0, 0);
             write_member(p);
-        } else if ((began & bit) && places[p].ride != 0) {                          // a pick: its start values, the on state the pick set
+        } else if ((began & bit) && places[p].ride != 0) {                          // a pick: the on state the pick set
             const Effect* e = &effects[places[p].ride - 1u];
-            u32 four[4] = {0, 0, 0, 0};
-            for (u32 i = 0; i < e->count; ++i) four[i] = word_of(e, i, e->start[i]);
-            set_words(p, four, (1u << e->count) - 1u);
+            if (p == (u32)MASTER) pick_start(p, e);                                 // the master's start values (no document); a sound's came with its pick (base 78)
             places[p].on = place_on(p);
             say_ride(p, e->name, 0, 0);
             write_member(p);
