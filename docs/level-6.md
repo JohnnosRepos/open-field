@@ -107,7 +107,7 @@ For a feature used only some of the time, such as a sequencer's sound capture, r
 
 Call these functions only from the requesting card's frame callback. The base checks the calling frame and the owner of the ticket.
 
-- `op1f_memory_request(card, bytes, align)` returns a positive ticket. The size and alignment limits above apply. Up to 64 tickets can be live across all packs, sharing the base's pool of reusable blocks with effects and engines. A request can fail at runtime. Handle `OP1F_TOO_LARGE` or `OP1F_FAILED` by keeping the feature off and telling the user. Retry on a new user action.
+- `op1f_memory_request(card, bytes, align)` returns a positive ticket. The size and alignment limits above apply. Up to 64 tickets can be live across all packs, sharing the base's pool of reusable blocks with effects and engines. The pool has a place for each of them, so tickets never take one an effect or engine needs. A request can fail at runtime. Handle `OP1F_TOO_LARGE` or `OP1F_FAILED` by keeping the feature off and telling the user. Retry on a new user action.
 - `op1f_memory_ready(card, ticket)` returns the zeroed address once clearing finishes. Poll once per frame with the same ticket. A null result means clearing is pending, the ticket is invalid or the caller is outside the owning frame.
 - `op1f_memory_release(card, ticket)` returns 0 on success or `OP1F_FAILED` for an invalid ticket. It can cancel a pending request. Both request and release return `OP1F_NOT_NOW` outside the card's frame.
 

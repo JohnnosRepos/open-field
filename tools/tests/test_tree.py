@@ -208,10 +208,11 @@ class TheRecipes(unittest.TestCase):
         effects = one(r"\bOP1F_EFFECTS_MOST = (\d+)\b", "module", "build_r6e_card.h")
         runs = one(r"\bRACKS = (\d+),", "module", "build_r6d_effects.cpp")
         drums = one(r"\bOP1F_DRUM_ENGINES_MOST = (\d+)\b", "module", "build_r6e_card.h")
+        tickets = one(r"\bOP1F_DYNAMIC_BLOCKS_MOST = (\d+)\b", "module", "build_r6e_card.h")
         counts = {
             "module/build_r6e_card.h": one(r"\bOP1F_ENGINES_MOST = (\d+)\b", "module", "build_r6e_card.h"),
             "module/build_r6_card.h": one(r"\bOP1F_ENGINES_MOST = (\d+)\b", "module", "build_r6_card.h"),
-            "module/build_r5_base.h": one(r"\bOP1F_MEMORY_MORE = (\d+)\b", "module", "build_r5_base.h") - 2 * effects - runs - drums,     # base 63: one a drum engine that sounds
+            "module/build_r5_base.h": one(r"\bOP1F_MEMORY_MORE = (\d+)\b", "module", "build_r5_base.h") - 2 * effects - runs - drums - tickets,     # base 63: one a drum engine that sounds; one a live on-demand ticket
             "tools/pack_build.py": one(r"^ENGINE_VALUES_MOST, ENGINE_CYCLES_MOST, ENGINE_VOICE_MOST, ENGINES_MOST = \d+, \d+, 1 << 20, (\d+)\b",
                                        "tools", "pack_build.py"),
             "builder/room.mjs": one(r"^export const ENGINES_MOST = (\d+);", "builder", "room.mjs"),
@@ -243,7 +244,8 @@ class TheRecipes(unittest.TestCase):
         engines = one(r"\bOP1F_ENGINES_MOST = (\d+)\b", "module", "build_r6e_card.h")
         more = one(r"\bOP1F_MEMORY_MORE = (\d+)\b", "module", "build_r5_base.h")
         drums = one(r"\bOP1F_DRUM_ENGINES_MOST = (\d+)\b", "module", "build_r6e_card.h")
-        self.assertEqual(more, 2 * effects + runs + engines + drums, (more, effects, runs, engines, drums))     # base 63: one a drum engine that sounds
+        tickets = one(r"\bOP1F_DYNAMIC_BLOCKS_MOST = (\d+)\b", "module", "build_r6e_card.h")
+        self.assertEqual(more, 2 * effects + runs + engines + drums + tickets, (more, effects, runs, engines, drums, tickets))     # base 63: one a drum engine that sounds; one a live on-demand ticket
         self.assertIn("MORE = OP1F_MEMORY_MORE,", text("module", "build_r5_memory.cpp"))
 
     def test_every_copy_of_the_count_of_drum_engines_is_the_same(self):

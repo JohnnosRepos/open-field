@@ -16,7 +16,7 @@
 //   - op1f_memory_more hands out first the FREE block with the least room that holds the ask on its alignment, cleared
 //     again over the frames as a new block is, under that record's handle; only when none holds it does it take a new
 //     block, inside the same limits as before (the heap's bytes counted once, when the block is first taken);
-//   - the base may hold MORE blocks of its own at once (OP1F_MEMORY_MORE, 576 from base 63, 448 from base 49, 224 in bases 47 and 48): what the
+//   - the base may hold MORE blocks of its own at once (OP1F_MEMORY_MORE, 640 with on-demand tickets, 576 from base 63, 448 from base 49, 224 in bases 47 and 48): what the
 //     units that ask can hold together (module/build_r5_base.h). With the table full and every FREE block too small,
 //     the FREE record with the least room takes a new block, and its old one is left behind, with a line (the spare
 //     memory's pointer only moves forward, and the base gives the heap nothing back);
@@ -128,14 +128,14 @@ enum { MOST = 64, MORE = OP1F_MEMORY_MORE, RECORDS = MOST + MORE, CARDS = OP1F_S
 //   SPARE_BYTES  the spare memory, both stretches (OP1F_MEMORY_SPARE)
 //   MOST, MORE   how many asks the packs may make (OP1F_MEMORIES_MOST), and how many blocks the base may hold for its
 //                own at once (16 asks a session up to base 45; base 46: 144 asks a session, 16 + one an engine of the
-//                packs, in one pool; bases 47 and 48: 224 held, OP1F_MEMORY_MORE; base 49: 448, for 128 effects of packs; base 63: 576, for 128 drum engines that sound)
+//                packs, in one pool; bases 47 and 48: 224 held, OP1F_MEMORY_MORE; base 49: 448, for 128 effects of packs; base 63: 576, for 128 drum engines that sound; 640 with the packs' 64 live tickets)
 static const u32 BYTES_MOST = 32u << 20, HEAP_MOST = 16u << 20, EARLY_MOST = (u32)OP1F_MEMORY_MOST, SPARE_BYTES = 66846720u;
 static const u32 KEPT = (u32)OP1F_MEMORY_KEPT, ALIGN_MOST = (u32)OP1F_MEMORY_ALIGN_MOST;
 static const u32 BASES = 0xffffffffu;                  // the slot of a record of the base's own: no card's
 static_assert(sizeof(Op1fMemory) == TABLE_BYTES, "a memory's table is 36 bytes at level 6");
 static_assert(EARLY_MOST == (16u << 20) && BYTES_MOST >= EARLY_MOST && (u32)MOST >= (u32)OP1F_MEMORIES_MOST && (u32)MORE >= 16u,
               "base 41 gives every ask base 40 gave");
-static_assert((u32)MORE == 576u, "the count the refusal's line names");                    // 224 in bases 47 and 48, 448 in 49 to 62
+static_assert((u32)MORE == 640u, "the count the refusal's line names");                    // 224 in bases 47 and 48, 448 in 49 to 62, 576 from 63
 
 // The spare memory: the room our base hands out first for working memory, 63.75 MiB (95.75 MiB from base 41 to base
 // 49). Two stretches, in this order, written as 64 KiB block numbers (the port to 1.7.3 stops on a word that
@@ -156,7 +156,7 @@ static const char HEAP_KEPT[] = "no room for it in the spare memory, and less th
 static const char HEAP_NONE[] = "no room for it in the spare memory, and the heap has no such room";
 // Base 47: the base's own asks' other two (op1f_memory_more answers OP1F_FAILED).
 static const char NOT_IN_ORDER_ASK[] = "its alignment or its size is not in order";
-static const char ALL_HELD[] = "the base holds 576 blocks of its own already";         // MORE's (224 in bases 47 and 48, 448 in 49 to 62)
+static const char ALL_HELD[] = "the base holds 640 blocks of its own already";         // MORE's (224 in bases 47 and 48, 448 in 49 to 62, 576 from 63)
 
 // Base 41: the mark of a base with these limits. A pack that counts on 32 MiB an ask or more than 16 asks names it, and
 // an older base's loader then leaves the pack out with the name in its line.
