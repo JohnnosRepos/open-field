@@ -1,6 +1,17 @@
 {
   "changes": [
     {
+      "version": 81,
+      "release": "0.53",
+      "date": "2026-12-16",
+      "items": [
+        "Maestro 21 gets its undo: hold the sequencer key and press the left arrow to take back a change to your chords, the right arrow to bring it back.",
+        "With maestro 21, a tap on the sequencer key starts and stops the sequencer when you let go; shift + the sequencer key still opens the list.",
+        "For pack makers: op1f_key_pass hands a press your pack took on to the unit later, so a held key can do something new and its tap still works.",
+        "For pack makers: up to four packs that host effects can each run them at up to 32 places of their own instead of 8 (op1f_rack_places)."
+      ]
+    },
+    {
       "version": 79,
       "release": "0.52",
       "date": "2026-12-15",
