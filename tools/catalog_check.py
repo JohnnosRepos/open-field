@@ -140,14 +140,17 @@ repository has a profile for the new one. A pinned entry may come to follow a br
 any other. With `--fetch`, only the entries that are new or name another file or another branch are downloaded then,
 a followed entry whose version, firmware, needs or folders changed, and an entry whose beta changed.
 
-From base 81 on, every new effect runs on a host's wagons (WAGONS_SINCE). So with `--before`, a listed entry whose file
-is read is held to one rule more. Listed for the first time in the change (new, a reserved entry listed at last, or a
-pack that takes a new name with `formerly`), each effect its card asks for, but a layer, declares wagons ("wagons":
-true). Offered before and naming another file (another repository, commit, path, branch, SHA-256, version or firmware),
-an effect whose file listed before declared wagons still declares them: held with `--fetch`, which then downloads the
-file listed before too, from where the listing before named it, when the new file has an effect without wagons. A pack
-listed before whose effects never declared them keeps its listing and its new versions; an entry that names the same
-file is never refused for it. A beta's file and a followed entry's later heads are not held to it.
+Every new effect the listing takes runs on a host's wagons (WAGONS_SINCE, a rule of the listing). So with `--before`, a
+listed entry whose file is read is held to one rule more: an effect new to the listing, but a layer, declares wagons
+("wagons": true). Listed for the first time in the change (new, or a reserved entry listed at last), each effect its
+card asks for is new. Updating an entry offered before (one of the same id, or for a pack that takes a new name with
+`formerly`, its former entry) with another file (another repository, commit, path, branch, SHA-256, version or
+firmware), an effect its file listed before did not have is new, and an effect that file declared wagons on still
+declares them; one that file had without them may stay so. That is held with `--fetch`, which then downloads the file
+listed before too, from where the listing before named it, when the new file has an effect without wagons. What cannot
+be held so is not refused but said on the entry's ok line, "its wagons not held: why", for the review: that file not
+downloaded or not read, or the new file's card not read. An entry that names the same file is never refused for it. A
+beta's file and a followed entry's later heads are not held to it.
 
 What it does not hold, and the review does: that the source at the commit is what the author says, and that the
 pack does what its description says on a unit. Nobody holds a followed entry's later versions so: each new commit on
@@ -373,30 +376,39 @@ def declared(data):
     return "; ".join(said) or None
 
 
-WAGONS_SINCE = 81                                               # the base from which a new listing's effects declare wagons
-NO_WAGONS = ("its effect '%s' does not declare wagons: a pack listed for the first time from base 81 on declares "
-             "\"wagons\": true on each of its effects but a layer, so that every new effect runs on a host's wagons "
-             "(docs/level-8.md)")
+WAGONS_SINCE = 81                                               # the base from which every new effect listed declares wagons
+NO_WAGONS = ("its effect '%s' is new to the listing and does not declare wagons: \"wagons\": false keeps an effect that "
+             "runs without wagons today as it is, one its file listed before had; \"wagons\": true is for code written to "
+             "take places 32 to 95 (OP1F_PLACE_HOSTED + n) and keep its own settings per wagon, and a new effect is "
+             "written that way and says true (docs/level-8.md, \"Your effect on a wagon\")")
 DROPPED_WAGONS = ("its effect '%s' declared wagons and no longer does: a new version keeps \"wagons\": true on an effect "
                   "whose file listed before declared it (docs/level-8.md)")
+WAGONS_NOT_HELD = ", its wagons not held: %s"                   # on the ok line, for the review: what the check could not hold
 
 
 def effect_wagons(data):
     """The effects a file's card asks for, but layers, each with whether it declares wagons ("wagons": true, base 44):
-    {name: True or False}. Empty for a file whose card asks for no effect or cannot be read; an ask not in order is left
-    out (the card's faults say it). A file too large, or with a name that would cost its reading dear, is not read, as
-    `declared` reads none."""
+    {name: True or False}, empty for a file whose card asks for no effect; an ask not in order is left out (the card's
+    faults say it). None for a file whose card or asks cannot be read (`unread` says why): a file too large, or with a
+    name that would cost its reading dear, is not read, as `declared` reads none."""
     if len(data) > LARGEST or long_name(data):
-        return {}
+        return None
     try:
         card = pack_build.card_in(data)
         tables = pack_build.ask_tables(data) if card is not None and card["level"] >= PLACES_KIND else []
     except UNREADABLE:
-        return {}
+        return None
     effect = pack_build.ASK_KINDS_OF_LEVEL[max(pack_build.ASK_KINDS_OF_LEVEL)]["effect"]
     return {ask[1]: bool(ask[4].get("wagons")) for kind, _size, _what, ask, wrong in tables
             if kind == effect and ask is not None and not wrong and len(ask) >= 5 and isinstance(ask[4], dict)
             and not ask[2] & pack_build.EFFECT_LAYER}
+
+
+def unread(data):
+    """Why effect_wagons reads no effect of a file, as a text."""
+    if len(data) > LARGEST:
+        return "the file has more than %d bytes" % LARGEST
+    return long_name(data) or "its card or its asks cannot be read"
 
 
 def is_int(value):
@@ -1330,13 +1342,15 @@ def changed(entry, before):
 
 
 def offered_before(entry, before):
-    """The entry of the same id that the listing before offered (listed, or bundled), or None: then the entry is listed
-    for the first time in this change, new, a reserved one listed at last, or a pack that takes a new name (`formerly`,
-    a new id)."""
-    for old in before.get("packs", []):
-        if isinstance(old, dict) and old.get("id") == entry["id"]:
-            return old if old.get("status") in ("listed", "bundled") else None
-    return None
+    """The entry of the listing before that this one updates, or None: then the entry is listed for the first time in
+    this change, new or a reserved one listed at last. The entry of the same id, listed or bundled before; for a pack
+    that takes a new name (`formerly`), the entry of its former id, listed or retired before, which it updates."""
+    was = {old["id"]: old for old in before.get("packs", []) if isinstance(old, dict) and isinstance(old.get("id"), str)}
+    old = was.get(entry["id"])
+    if old is not None and old.get("status") in ("listed", "bundled"):
+        return old
+    former = was.get(entry[FORMERLY]) if isinstance(entry.get(FORMERLY), str) else None
+    return former if former is not None and former.get("status") in FORMERLY_HOLDERS else None
 
 
 def renewed(entry, old):
@@ -1347,29 +1361,41 @@ def renewed(entry, old):
 
 def wagons_held(entry, data, before, download, get):
     """The rule of wagons (WAGONS_SINCE) for a listed entry whose file `data` was read as its own, against the listing
-    before the change, as texts. An entry listed for the first time: each of its effects but a layer declares wagons.
-    An entry offered before that names another file: an effect whose file listed before declared wagons still declares
-    them, held when that file is downloaded too (`download`, from where the listing before named it; nothing is
-    downloaded when every effect of the new file declares them, or when it lies at the same link). An entry that
-    names the same file is not held to it, so that the packs listed before keep their files and their bug fixes."""
-    found = effect_wagons(data)
+    before the change: (faults, what the entry's ok line adds), as beta_held. Every effect new to the listing declares
+    wagons (NO_WAGONS): each effect but a layer of an entry listed for the first time, and in an entry that updates one
+    (offered_before, a new name's former entry included) and names another file, an effect its file listed before did
+    not have. An effect that file had keeps wagons if it declared them (DROPPED_WAGONS), and may stay without them if it
+    did not. That file is downloaded (`download`, from where the listing before named it) only when the new file has an
+    effect without wagons. What cannot be held so is never refused but said on the ok line, "its wagons not held", for
+    the review: the file listed before not downloaded or not read, or the new file's card not read (a file the other
+    checks refuse shows their faults alone). An entry that names the same file is not held to it, so that the packs
+    listed before keep their files and their bug fixes."""
     old = offered_before(entry, before)
+    if old is not None and not renewed(entry, old):
+        return [], ""
+    found = effect_wagons(data)
+    if found is None:
+        return [], WAGONS_NOT_HELD % ("its card's asks were not read: %s" % unread(data))
     if old is None:
-        return [NO_WAGONS % name for name, declares in found.items() if not declares]
-    if not renewed(entry, old) or all(found.values()) or not download or not old.get("repository"):
-        return []
+        return [NO_WAGONS % name for name, declares in found.items() if not declares], ""
+    if all(found.values()):
+        return [], ""
+    if not download:
+        return [], WAGONS_NOT_HELD % "its file listed before is read with --fetch only"
     try:
         link = raw_link(old)
-    except (AttributeError, KeyError, TypeError):               # the listing before out of form: its own faults said why
-        return []
-    if link == raw_link(entry):                                 # a followed entry's own branch head: the same file
-        return []
+    except (AttributeError, KeyError, TypeError):               # no file named, or the listing before out of form
+        return [], WAGONS_NOT_HELD % "the listing before names no link to its file listed before"
+    if link == raw_link(entry):                                 # a followed entry's own branch head: the file listed before is gone
+        return [], WAGONS_NOT_HELD % ("its file listed before lay at its file's link now, %s" % link)
     try:
         earlier = effect_wagons(get(link))
-    except Exception as problem:                                # a link that does not answer is the entry's fault
-        return ["its file listed before could not be downloaded from %s, to see which of its effects declared wagons: %s"
-                % (link, problem)]
-    return [DROPPED_WAGONS % name for name, declares in found.items() if not declares and earlier.get(name)]
+    except Exception as problem:                                # gone, or a link that does not answer: the review reads it
+        return [], WAGONS_NOT_HELD % ("its file listed before could not be downloaded from %s: %s" % (link, problem))
+    if earlier is None:
+        return [], WAGONS_NOT_HELD % ("its file listed before, from %s, could not be read" % link)
+    return ([(DROPPED_WAGONS if name in earlier else NO_WAGONS) % name       # it dropped them, or it is new to the listing
+             for name, declares in found.items() if not declares and earlier.get(name, True)], "")
 
 
 def raw_link(entry, path=None):
@@ -1546,8 +1572,10 @@ def check(listing, known_firmwares, before=None, folders=(), download=False, get
             # only a file read as the entry's: a followed one, or a pinned one of the entry's SHA-256 (file_faults reads no other)
             if data is not None and (followed or hashlib.sha256(data).hexdigest() == entry.get("sha256")):
                 told = declared(data)
-                if before is not None and entry["status"] == "listed":     # a new listing's effects declare wagons (WAGONS_SINCE)
-                    faults += wagons_held(entry, data, before, download, get)
+                if before is not None and entry["status"] == "listed":     # every new effect listed declares wagons (WAGONS_SINCE)
+                    found_faults, said = wagons_held(entry, data, before, download, get)
+                    faults += found_faults
+                    held += said
             if PICTURE in entry:
                 picture, shown = entry[PICTURE], None
                 if entry["status"] == "bundled":

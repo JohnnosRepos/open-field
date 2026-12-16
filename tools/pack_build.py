@@ -1715,10 +1715,11 @@ def effect_of_card(number, ask, earlier):
     if flags & EFFECT_LAYER and ask.get("wagons"):
         raise ValueError("%s: a layer runs on no wagon: its wagons is false or left out" % said)
     if not flags & EFFECT_LAYER and "wagons" not in ask:   # the tool's own rule: an effect says it, true or false
-        raise ValueError('%s says neither "wagons": true nor "wagons": false. With wagons, a host pack (a train\'s wagons, a mixer\'s '
-                         "lanes) runs the effect at a place of its own for each wagon (OP1F_PLACE_HOSTED + n), with that wagon's own "
-                         'values, page and settings. Write "wagons": true for a new effect, written to docs/level-8.md\'s rules; '
-                         'false keeps an effect written before base 44 as it is (docs/level-8.md, "Your effect on a wagon")' % said)
+        raise ValueError('%s, says neither "wagons": true nor "wagons": false. "wagons": true is for code written to take places 32 '
+                         "to 95 (OP1F_PLACE_HOSTED + n), where a host pack (a train's wagons, a mixer's lanes) runs it once for each "
+                         'wagon, and to keep its own settings per wagon: a new effect is written that way and says true. "wagons": '
+                         'false keeps an effect that runs without wagons today as it is (docs/level-8.md, "Your effect on a wagon")'
+                         % said)
     if flags & EFFECT_LAYER and ask.get("more", []) != []:  # since base 65: more values are an effect's beside its knob values
         raise ValueError("%s: it is a layer, and a layer has no values of its own: its more is left out or []" % said)
     if flags & EFFECT_LAYER:                                # since R11 (base 35): the rest of a layer's check

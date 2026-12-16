@@ -130,9 +130,9 @@ class WagonsDeclared(unittest.TestCase):
         with self.assertRaises(ValueError) as refused:
             held(ask)
         said = str(refused.exception)
-        for words in ('an effect \'smear\' says neither "wagons": true nor "wagons": false', "OP1F_PLACE_HOSTED + n",
-                      'Write "wagons": true for a new effect, written to docs/level-8.md\'s rules; false keeps an effect written '
-                      "before base 44 as it is"):
+        for words in ('an effect \'smear\', says neither "wagons": true nor "wagons": false', "places 32 to 95 (OP1F_PLACE_HOSTED + n)",
+                      'a new effect is written that way and says true. "wagons": false keeps an effect that runs without wagons '
+                      "today as it is"):
             self.assertIn(words, said)
         with self.assertRaisesRegex(ValueError, "says neither"):
             pack_build.render_card(recipe(ask), "bloom.json")

@@ -3,7 +3,7 @@
 // was) including the header of level 10, module/build_r6e_card.h, which declares op1f_param_heard and its mark, in
 // place of declaring the helper by hand, and the words on where the unit's lists of effects show it mended:
 // among the unit's own effects, by name.
-// Its code is version 2's. What version 2 said follows and holds, but where these words say otherwise.
+// Its code is version 3's. What version 2 said follows and holds, but where these words say otherwise.
 //
 // Step R6d (base 30), the example pack `ping`, version 2: version 1 (the source of ping 1, which stays as it was)
 // with its page drawing each value as the sound plays it (level 10's op1f_param_heard: an LFO aimed at a value moves
