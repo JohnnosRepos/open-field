@@ -896,7 +896,8 @@ enum { OP1F_CARD_LEVEL_8_BYTES = 64 };
 //   0 to 7                   a sound of the synth, by its slot
 //   OP1F_PLACE_DRUM + slot   a sound of the drum, by its slot (8 to 15)
 //   OP1F_PLACE_MASTER        the master (16)
-//   OP1F_PLACE_HOSTED + n    run inside a pack's own sound work, at that pack's place `n` (op1f_rack_run; 32 to 39)
+//   OP1F_PLACE_HOSTED + n    run inside a pack's own sound work, at that pack's place `n` (op1f_rack_run; 32 to 39,
+//                            up to 63 at a host given places past 7, base 81)
 enum { OP1F_PLACE_DRUM = 8, OP1F_PLACE_MASTER = 16, OP1F_PLACE_HOSTED = 32 };
 
 // An effect's flags, in its head's `flags`.
@@ -915,7 +916,8 @@ enum { OP1F_EFFECT_MONO = 1, OP1F_EFFECT_TAILS = 2 };
 //                            (an effect takes the place of the unit's own effect there, which costs as much)
 //   OP1F_EFFECTS_MOST        how many effects the packs may register in all: 128 from base 49, 16 before
 //   OP1F_EFFECT_STATE_MOST   the most working memory one instance of an effect may ask
-//   OP1F_RACK_PLACES         how many places of its own a pack may run effects at (op1f_rack_run's `which`)
+//   OP1F_RACK_PLACES         how many places of its own a pack may run effects at (op1f_rack_run's `which`); from
+//                            base 81 up to op1f_rack_places for the first four packs that ask past 7 ("Base 81")
 //   OP1F_NOT_HERE            what the helpers answer when the place does not ride this effect, or when no instance is
 //                            ready there
 // An ask beyond a limit is left aside at the start with a line, and its card is used.
@@ -3604,5 +3606,76 @@ extern "C" int op1f_remove_folder(const Op1fCard* card, unsigned folder, const c
 // The mark of a base whose file calls take a name with a sub folder and that offers op1f_folders, op1f_list_in and
 // op1f_remove_folder (a constant 1).
 extern "C" const unsigned op1f_sub_folders_1 OP1F_NAMED("op1f_sub_folders_1");
+
+// Base 80: a key's press handed on later (module/build_b80_key_pass.cpp). Up to here every word is the earlier bases'
+// (base 79's tapes and sub folders last); this part only adds behind it. No new level or kind of ask.
+//
+// A pack that took a key's down in its input function (answered not 0) may hand that press to the unit later, as if it
+// had not taken it: a key that does one thing when held with another key and the unit's own thing when pressed alone
+// takes the press, and hands it on when the key is let go with no other key pressed meanwhile.
+//   1. op1f_key_pass(card, event): `event` names the press, a key's OP1F_DOWN or OP1F_DOWN_SHIFT (the pack's own copy of
+//      the event it took serves; the base reads its `what` and `key`). The base keeps its own copy of the firmware's
+//      record of the press (the pack's `record` pointer is long gone) and at the call does with it what an answer of 0
+//      at the press would have done, as things stand at the call, but for the other packs, which are not offered it
+//      again: in order, the base's top page (while it is up and takes the key), T1 back to the list of packs (while a
+//      pack's settings show under PACKS), the LFO page's red tap, the hosted page (a knob's click or press dropped while
+//      it is up); and where none takes it, the unit's own key-down function, plain or shifted as the press came. The
+//      unit's handling runs inside the call, on the caller's thread: what it starts (a sequencer, a page, a sound) may
+//      call the pack's other functions before op1f_key_pass comes back. Its time is counted to no pack.
+//   2. What the unit sees: the press arrives later than the key went down, at the hand-on, with the press's own clock in
+//      its record. Then the key's up: an up goes where its down went, so once the down was handed on the up goes where
+//      the press went (the unit, the top page, the LFO page; the hosted page drops it), after the pack that took the
+//      down was told it as before (its answer to the up does not matter, as before). A pack never hands on an up: the
+//      press it hands on is always followed by its own up, and an up the unit never had the down of is never handed to
+//      it. A new down of the key before that up has the owed up sent first.
+//   3. From the card's own input function only: in the call that tells it that key's up (OP1F_UP of the same key), on
+//      whichever thread it came; or in any call whose event came on the key thread (the input's `thread`
+//      OP1F_KEY_THREAD), for a key outside 13 to 53. A press is handed on at most once, and not after its up has gone
+//      by: the base lets the press go at the up, whether it was handed on or not.
+//   4. Answers 0 when the press was handed on (to the unit or one of the base's takers in 1), or less than 0, nothing
+//      handed:
+//        OP1F_NOT_NOW    not from the card's own input function, or not from a call that may hand that key on (3)
+//        OP1F_BAD_NAME   the card not in use; `event` 0, a turn or an up; a key past 64
+//        OP1F_EMPTY      no press of that key is kept for this card: it did not take the down (another pack did, or the
+//                        unit; or it answered OP1F_SEEN), it handed it on already, or the up has gone by
+//   An input function's rules stand: the call waits for nothing of the base's, and the unit's handling is what the unit
+//   does at a press on that thread.
+//
+// A pack that also runs on an older base takes these names as optional (weak) ones on its own declarations, and uses
+// them only while the mark's address is not 0 (an older base has no way to hand a press on: such a pack lets the press
+// go at the down, with OP1F_SEEN or 0, as before):
+//   extern "C" const unsigned op1f_key_pass_1 OP1F_NAMED("op1f_key_pass_1") __attribute__((weak));
+//   extern "C" int op1f_key_pass(const Op1fCard*, const Op1fInput*) OP1F_NAMED("op1f_key_pass") __attribute__((weak));
+extern "C" int op1f_key_pass(const Op1fCard* card, const Op1fInput* event) OP1F_NAMED("op1f_key_pass");
+
+// The mark of a base that offers op1f_key_pass (a constant 1).
+extern "C" const unsigned op1f_key_pass_1 OP1F_NAMED("op1f_key_pass_1");
+
+// Base 81: more places of a pack's own (module/build_r6d_effects.cpp). Up to here every declaration and value is the
+// earlier bases' (base 80's key handed on last; two comments above, on OP1F_PLACE_HOSTED and OP1F_RACK_PLACES, name base
+// 81); this part only adds behind it. No new level or kind of ask.
+//
+// A host pack may run effects at up to op1f_rack_places places of its own (`which` 0 to op1f_rack_places - 1) in
+// op1f_rack_ready, op1f_rack_run, op1f_rack_place, op1f_rack_kept, op1f_rack_page and op1f_rack_page_show, instead of
+// OP1F_RACK_PLACES (8, which stays the number a base before 81 holds).
+//   1. Places 0 to 7 are every pack's, as before. Places 8 to op1f_rack_places - 1 go to the first four packs that ask
+//      for one: a pack's first op1f_rack_ready or op1f_rack_place past 7 gives it its own table of them, kept until the
+//      unit starts again. A fifth pack's op1f_rack_ready or op1f_rack_place past 7 answers OP1F_TOO_LARGE (one line the
+//      first time); its places 0 to 7 work.
+//   2. Until a pack holds that table, a place past 7 holds nothing: op1f_rack_run, op1f_rack_kept, op1f_rack_page and
+//      op1f_rack_page_show answer OP1F_NOT_HERE there, the buffers untouched. A host may still call op1f_rack_place
+//      before op1f_rack_ready, as before: past 7 that call takes the table.
+//   3. A `which` of op1f_rack_places or more answers OP1F_BAD_NAME, as 8 or more does on a base before 81.
+//   4. An effect that does not declare wagons is told OP1F_PLACE_HOSTED + which: 40 to 63 at places 8 to 31. One that
+//      declares them keeps its own place, OP1F_PLACE_HOSTED + n (32 to 95).
+//   5. All packs together run at most 64 pack effects at once, as before: op1f_rack_ready answers OP1F_FAILED past that,
+//      with the line "the base keeps 64 runs inside packs". The unit's processor runs out long before for most effects
+//      (the guard switches the heaviest off, base 76).
+//
+// A pack that also runs on an older base takes the name as an optional (weak) one on its own declaration, and holds to
+// 8 places while its address is 0:
+//   extern "C" const unsigned op1f_rack_places OP1F_NAMED("op1f_rack_places") __attribute__((weak));
+//   static unsigned places_of_mine() { return &op1f_rack_places != 0 ? op1f_rack_places : OP1F_RACK_PLACES; }
+extern "C" const unsigned op1f_rack_places OP1F_NAMED("op1f_rack_places");
 
 #endif

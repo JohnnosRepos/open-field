@@ -785,6 +785,21 @@ extern "C" int op1f_lfo_more_down(const unsigned* record, int shifted) OP1F_NAME
 extern "C" int op1f_lfo_more_up(int key) OP1F_NAMED("op1f_lfo_more_up") __attribute__((weak));
 #endif
 
+// Base 80: a key's press handed on later (module/build_b80_key_pass.cpp). Told every down offered to the packs, with
+// the slot + 1 that took it (0: none), so that a press a pack took is kept for it to hand on; and asked, at the up of a
+// key a pack took (after its taker was told) and before any new down of a key, where an up is owed: 0 none, else where
+// the press handed on went (KEY_TO_..., op1f_cards_key_hand), and the up goes there too, as an up goes where its down
+// went. The press kept is let go at that ask. Weak: away, a taken down's up is taken, as before.
+#if defined(OP1F_HOST) && !defined(OP1F_KEY_PASS_HOST)
+static void (*const b80_none_key_pass_took)(const unsigned* record, int shifted, unsigned who) = 0;
+#define op1f_key_pass_took (*b80_none_key_pass_took)
+static unsigned (*const b80_none_key_pass_owed)(unsigned key) = 0;
+#define op1f_key_pass_owed (*b80_none_key_pass_owed)
+#else
+extern "C" void op1f_key_pass_took(const unsigned* record, int shifted, unsigned who) OP1F_NAMED("op1f_key_pass_took") __attribute__((weak));
+extern "C" unsigned op1f_key_pass_owed(unsigned key) OP1F_NAMED("op1f_key_pass_owed") __attribute__((weak));
+#endif
+
 // R5: the effects unit's (base 28's effects unit): its frame work, once a frame on the display thread behind the
 // values' unit's and before the frame functions; and whether an effect's page stands in for a screen now. Weak: away,
 // nothing of level 8 is done here.
@@ -1314,9 +1329,11 @@ unsigned op1f_cards_stand_in_shown;
 // from any thread, in no order. `missed`: calls that found every place taken, since the start.
 // R17 (base 39): and for an input call, the event's `thread` word, written by the dispatch once the place is taken and
 // cleared with it (0 for every other kind), for op1f_cards_input_keyed.
+// Base 80: and the event's what and key (EVENT_OF), written and cleared with the thread word, for op1f_cards_input_now.
 enum { RECORDS_MOST = 8 };
 static struct {
-    volatile u32 kind, who, sp, thread;
+    volatile u32 kind, who, sp, thread, event;
+    volatile u32 aside;                                                             // base 80: the unit's turn inside it: no call inside takes its time off it
     u32 began, busy;                                                                // base 75: the cycles and the audio's at the call's start
 } records[RECORDS_MOST];
 
@@ -1894,6 +1911,8 @@ extern "C" OP1F_APART void op1f_cards_call_in(unsigned kind, unsigned slot, Op1f
         records[i].kind = kind;
         records[i].sp = sp;
         records[i].thread = 0;                                                      // R17: the dispatch writes an input call's
+        records[i].event = 0;                                                       // base 80: and its event
+        records[i].aside = 0;
         records[i].who = slot + 1u;
         records[i].busy = AUDIO_BUSY();                                             // base 75
         records[i].began = stamp();
@@ -1918,13 +1937,14 @@ extern "C" OP1F_APART void op1f_cards_call_out(unsigned kind, const Op1fCallKept
         u32 sp = records[place - 1u].sp, nearest = 0xffffffffu, outer = 0;         // a call inside another (a note heard inside a
         for (u32 i = 0; i < (u32)RECORDS_MOST; ++i) {                               // tick): off the nearest one around it
             u32 w = records[i].who, at = records[i].sp;
-            if (i == place - 1u || w == 0 || records[i].kind == (u32)OP1F_CALL_SHOWN || at < sp || !around(at, sp) || at >= nearest) continue;
+            if (i == place - 1u || w == 0 || records[i].kind == (u32)OP1F_CALL_SHOWN || records[i].aside || at < sp || !around(at, sp) || at >= nearest) continue;
             nearest = at;
             outer = w;
         }
         if (outer - 1u < (u32)OP1F_SLOTS_MOST) USAGE_CALLS_SUB(outer - 1u, took);
     }
     records[place - 1u].thread = 0;                                                 // R17: the input call's mark cleared with it
+    records[place - 1u].event = 0;                                                  // base 80: and its event
     records[place - 1u].who = 0;                                                    // exactly the place this call took
     MASK_ON(mask);
 }
@@ -1971,27 +1991,56 @@ extern "C" int op1f_cards_inside(const Op1fCard* card) {
 // function, a tick, another card's input call, an event of the keys that play notes. nearest_call's walk, with the
 // thread word read in the same masked instant as the record's other words. For op1f_sample_drop
 // (module/build_r17_sample.cpp), which posts to the firmware's queue only from the key thread.
-extern "C" int op1f_cards_input_keyed(const Op1fCard* card) OP1F_NAMED("op1f_cards_input_keyed");
-extern "C" OP1F_APART int op1f_cards_input_keyed(const Op1fCard* card) {
-    int slot = slot_of(card);
-    if (slot < 0) return 0;
-    u32 here = stack_here(), nearest = 0xffffffffu, best = 0, best_thread = 0;
+// Base 80: nearest_call's walk for an input call of the card in `slot`: 1 when the nearest of the base's calls into
+// packs around the caller is one, with its record's thread and event words read in the same masked instant as its
+// other words (and its place + 1, for the unit's turn inside it); 0 otherwise (a frame function, a tick, another card's
+// input call, no call).
+static OP1F_APART u32 nearest_input(u32 slot, u32* thread_out, u32* event_out, u32* place_out = 0) {
+    u32 here = stack_here(), nearest = 0xffffffffu, best = 0, best_thread = 0, best_event = 0, best_place = 0;
     for (u32 i = 0; i < (u32)RECORDS_MOST; ++i) {
-        u32 mask, who, at, kind, thread;
+        u32 mask, who, at, kind, thread, event;
         MASK_OFF(mask);
         who = records[i].who;
         at = records[i].sp;
         kind = records[i].kind;
         thread = records[i].thread;
+        event = records[i].event;
         MASK_ON(mask);
         if (who == 0 || !around(at, here) || at >= nearest) continue;
         nearest = at;
         best = (kind + 1u) << 16 | who;
         best_thread = thread;
+        best_event = event;
+        best_place = i + 1u;
     }
     u32 calling = state.calling, at = state.calling_sp;
     if (calling != 0 && around(at, here) && at < nearest) return 0;                 // inside a frame function
-    return best == (((u32)OP1F_CALL_INPUT + 1u) << 16 | ((u32)slot + 1u)) && best_thread == (u32)OP1F_KEY_THREAD ? 1 : 0;
+    if (best != (((u32)OP1F_CALL_INPUT + 1u) << 16 | (slot + 1u))) return 0;
+    *thread_out = best_thread;
+    *event_out = best_event;
+    if (place_out != 0) *place_out = best_place;
+    return 1;
+}
+
+extern "C" int op1f_cards_input_keyed(const Op1fCard* card) OP1F_NAMED("op1f_cards_input_keyed");
+extern "C" OP1F_APART int op1f_cards_input_keyed(const Op1fCard* card) {
+    int slot = slot_of(card);
+    if (slot < 0) return 0;
+    u32 thread = 0, event = 0;
+    return nearest_input((u32)slot, &thread, &event) && thread == (u32)OP1F_KEY_THREAD ? 1 : 0;
+}
+
+// Base 80: the event of the input call of this card nearest around the caller, for op1f_key_pass
+// (module/build_b80_key_pass.cpp): INPUT_NOW_IN, INPUT_NOW_KEYED when the event came on the key thread, its what in
+// bits 8 to 15 and its key in bits 16 to 23; 0 when the nearest call is not an input call of this card.
+enum { INPUT_NOW_IN = 1, INPUT_NOW_KEYED = 2 };
+extern "C" unsigned op1f_cards_input_now(const Op1fCard* card) OP1F_NAMED("op1f_cards_input_now");
+extern "C" OP1F_APART unsigned op1f_cards_input_now(const Op1fCard* card) {
+    int slot = slot_of(card);
+    if (slot < 0) return 0;
+    u32 thread = 0, event = 0;
+    if (!nearest_input((u32)slot, &thread, &event)) return 0;
+    return (u32)INPUT_NOW_IN | (thread == (u32)OP1F_KEY_THREAD ? (u32)INPUT_NOW_KEYED : 0u) | event;
 }
 
 // R1: a page asked for, by op1f_page_open and op1f_page_show alike, from any thread: the document, how it was asked
@@ -3673,6 +3722,9 @@ static OP1F_APART void paint_name(void* canvas, u32 slot, u32 ask, u32 how, u32 
 
 // ---------------------------------------------------------------- keys and knobs
 
+// Base 80: an event's what and key as a record holds them, op1f_cards_input_now's bits 8 to 23.
+#define EVENT_OF(what, key) (((u32)(what) & 0xffu) << 8 | ((u32)(key) & 0xffu) << 16)
+
 // An event offered: first to the pack whose page is shown, then to every card with an input function in the list's
 // order, until one takes it. The slot + 1 of the pack that took it, or 0.
 // R1: what a card's input function answered, as the offer takes it: 1 taken. 0 not taken: an answer of 0, and
@@ -3684,7 +3736,10 @@ static OP1F_APART void paint_name(void* canvas, u32 slot, u32 ask, u32 how, u32 
 static inline __attribute__((always_inline)) int input_call(u32 i, const Op1fCard* card, Op1fInput* e) {
     Op1fCallKept kept;
     op1f_cards_call_in(OP1F_CALL_INPUT, i, &kept);
-    if (kept.who != 0 && kept.who <= (u32)RECORDS_MOST) records[kept.who - 1u].thread = e->thread;
+    if (kept.who != 0 && kept.who <= (u32)RECORDS_MOST) {
+        records[kept.who - 1u].thread = e->thread;
+        records[kept.who - 1u].event = EVENT_OF(e->what, e->key);                  // base 80: for op1f_cards_input_now
+    }
     int answer = card->input(e);
     op1f_cards_call_out(OP1F_CALL_INPUT, &kept);
     return answer;
@@ -3779,6 +3834,86 @@ static void event_of(Op1fInput* e, u32 what, u32 key, int turn, const u32* recor
     e->thread = what == (u32)OP1F_TURN || key < (u32)KEYS_OF_NOTES_FIRST || key > (u32)KEYS_OF_NOTES_LAST ? (u32)OP1F_KEY_THREAD : 0u;   // R1: by the key's number
 }
 
+// Base 80: a press a pack took, handed on by op1f_key_pass (module/build_b80_key_pass.cpp) from the card's input call:
+// what an answer of 0 at the press would have done, now, but for the packs, which are not offered it again: the top
+// page, T1 back to the list of packs, the LFO page's red tap and the hosted page, in op1f_input_down's order, and the
+// unit's own key-down function where none takes it. Where it went (KEY_TO_...), so that its up goes there too; 0 when
+// not from the card's input call (nothing done). The key's mark in input.held stays the taking pack's: it is told its
+// up as before. The time it takes is left out of the pack's call (the record's start moved by it, the calls inside it
+// taking nothing off the pack's), so that PERFS counts the unit's work to no pack.
+enum { KEY_TO_UNIT = 1, KEY_TO_TOP = 2, KEY_TO_OPTIONS = 3, KEY_TO_LFO = 4, KEY_TO_HOSTED = 5 };
+#if defined(OP1F_HOST)
+extern "C" void op1f_host_unit_down(int shifted, const u32* record);       // the harness's stand-ins for the unit's own
+extern "C" void op1f_host_unit_up(u32 key);                                // key-down and key-up functions
+#define UNIT_DOWN(shifted, record) op1f_host_unit_down((int)(shifted), record)
+#define UNIT_UP(key) op1f_host_unit_up(key)
+#else
+// The rooms the input stub's trampolines run the unit's key functions from (module/build_r5_input.s): called as the
+// function itself, the record (a down) or the key's number (an up) its argument. None of the stub's calls uses what
+// they answer.
+extern "C" char op1f_input_down_room[] OP1F_NAMED("op1f_input_down_room");
+extern "C" char op1f_input_shift_room[] OP1F_NAMED("op1f_input_shift_room");
+extern "C" char op1f_input_up_room[] OP1F_NAMED("op1f_input_up_room");
+typedef void (*UnitDownFn)(const u32* record);
+typedef void (*UnitUpFn)(u32 key);
+#define UNIT_DOWN(shifted, record) (((UnitDownFn)(u32)((shifted) ? op1f_input_shift_room : op1f_input_down_room))(record))
+#define UNIT_UP(key) (((UnitUpFn)(u32)op1f_input_up_room)(key))
+#endif
+
+extern "C" unsigned op1f_cards_key_hand(const Op1fCard* card, const u32* record, int shifted) OP1F_NAMED("op1f_cards_key_hand");
+extern "C" OP1F_APART unsigned op1f_cards_key_hand(const Op1fCard* card, const u32* record, int shifted) {
+    int slot = slot_of(card);
+    u32 thread = 0, event = 0, place = 0, mask, to;
+    if (slot < 0 || record == 0 || record[0] >= (u32)HELD_KEYS) return 0;
+    if (!nearest_input((u32)slot, &thread, &event, &place) || place == 0 || place > (u32)RECORDS_MOST) return 0;
+    u32 key = record[0], what = shifted ? (u32)OP1F_DOWN_SHIFT : (u32)OP1F_DOWN;
+    u8 was = input.held[key];
+    MASK_OFF(mask);
+    records[place - 1u].aside = 1;
+    MASK_ON(mask);
+    u32 began = stamp(), busy = AUDIO_BUSY();
+    if (top_input(what, key, 0, record)) to = (u32)KEY_TO_TOP;                     // S1: the base's top page
+    else if (&op1f_options_down != 0 && op1f_options_down(key)) to = (u32)KEY_TO_OPTIONS;   // R8: T1 back to the list of packs
+    else if (&op1f_lfo_more_down != 0 && op1f_lfo_more_down(record, shifted)) to = (u32)KEY_TO_LFO;   // base 65: the red tap
+    else {
+        Op1fInput e;
+        event_of(&e, what, key, 0, record);
+        if (hosted_takes(&e)) to = (u32)KEY_TO_HOSTED;                              // R22: a knob's click or press under the hosted page
+        else {
+            UNIT_DOWN(shifted, record);
+            to = (u32)KEY_TO_UNIT;
+        }
+    }
+    input.held[key] = was;                                                          // the taking pack is told the up, as before
+    u32 took = stamp() - began, audio = AUDIO_BUSY() - busy;
+    MASK_OFF(mask);
+    if (records[place - 1u].who == (u32)slot + 1u) {
+        records[place - 1u].began += took;
+        records[place - 1u].busy += audio;
+    }
+    records[place - 1u].aside = 0;
+    MASK_ON(mask);
+    return to;
+}
+
+// Base 80: the up owed for a press handed on, sent where the press went. `in_up`, from op1f_input_up: what it answers
+// (0 lets the stub run the unit's own key-up function). Else, before a new down of the key: the unit's is called here.
+static OP1F_APART int owed_up(u32 key, u32 to, int in_up) {
+    if (to == (u32)KEY_TO_TOP) {
+        input.held[key] = (u8)TOP_HELD;
+        top_input(OP1F_UP, key, 0, 0);
+        return 1;
+    }
+    if (to == (u32)KEY_TO_LFO) {
+        if (&op1f_lfo_more_up != 0) op1f_lfo_more_up((int)key);
+        return 1;
+    }
+    if (to != (u32)KEY_TO_UNIT && to != (u32)KEY_TO_OPTIONS) return 1;              // the hosted page drops the up too
+    if (in_up) return 0;
+    UNIT_UP(key);
+    return 1;
+}
+
 // From our call at the two key-down functions (M2's input stub): the firmware's record, and whether it came
 // through the shifted one. Not 0: a pack took the key, and the firmware never sees it.
 extern "C" int op1f_input_down(const u32* record, int shifted) OP1F_NAMED("op1f_input_down");
@@ -3788,6 +3923,10 @@ extern "C" int op1f_input_down(const u32* record, int shifted) {
     input.last_down = key;
     input.last_down_ms = state.ms;
     count(&input.down);                                                             // M3: masked for the instant
+    if (&op1f_key_pass_owed != 0 && key < (u32)HELD_KEYS) {                        // base 80: an up still owed for a press of this
+        u32 to = op1f_key_pass_owed(key);                                           // key handed on goes first
+        if (to != 0) owed_up(key, to, 0);
+    }
     if (top_input(shifted ? (u32)OP1F_DOWN_SHIFT : (u32)OP1F_DOWN, key, 0, record)) return 1;   // S1: the base's top page
     if (&op1f_options_down != 0 && op1f_options_down(key)) return 1;               // R8 (base 32): T1 back to the list of packs
     if (!checked() || !op1f_slot_any(&state.inputs))
@@ -3795,6 +3934,7 @@ extern "C" int op1f_input_down(const u32* record, int shifted) {
     Op1fInput e;
     event_of(&e, shifted ? (u32)OP1F_DOWN_SHIFT : (u32)OP1F_DOWN, key, 0, record);
     u32 who = offer(&e);
+    if (&op1f_key_pass_took != 0) op1f_key_pass_took(record, shifted, who);        // base 80: the press kept for its taker to hand on, or let go
     if (who == 0) {
         if (&op1f_lfo_more_down != 0 && op1f_lfo_more_down(record, shifted)) return 1;   // base 65: the LFO page's red tap, its up taken there too
         if (key >= (u32)HELD_KEYS || !hosted_takes(&e)) return 0;                  // R22 (base 44): a knob's click or press under the hosted page
@@ -3826,6 +3966,10 @@ extern "C" int op1f_input_up(int key) {
         event_of(&e, OP1F_UP, (u32)key, 0, 0);
         e.mine = input_page(&e) == who ? 1u : 0u;                                   // base 57
         input_call(who - 1, op1f_cards_2.slots[who - 1].card, &e);                    // told; what it answers does not matter (R3: inside a record)
+    }
+    if (&op1f_key_pass_owed != 0) {                                                 // base 80: its taker handed the down on, so the up
+        u32 to = op1f_key_pass_owed((u32)key);                                      // goes where the down went
+        if (to != 0) return owed_up((u32)key, to, 1);
     }
     count(&input.took_up[who - 1]);
     count(&input.taken);
