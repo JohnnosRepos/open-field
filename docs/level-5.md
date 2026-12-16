@@ -263,6 +263,25 @@ The firmware saves the selected sequencer by name. The base also mirrors that se
 
 **One edge case where your sequencer is restored unexpectedly:** if the user selects `endless` while both your pack **and the base** are uninstalled, the base cannot observe that change. When both are reinstalled, the base sees `endless` alongside your sequencer's name in `user/pf/.seq` and switches back to yours.
 
+## Hosting other packs' sequencers
+
+A sequencer may play other packs' sequencers as parts of its own (a train of cars, each car another pack's sequencer). It never calls another pack's table itself; it asks the base, which calls the guest as it calls a chosen sequencer and hands the notes the guest begins and ends to the host's sink instead of the instrument. The guest runs as built and knows nothing of it. The full rules are in `module/build_r6e_card.h`, "Sequencers hosted by a sequencer".
+
+- `op1f_seq_other(card, which)`: the other packs' sequencers, one by one (`0` past the last).
+- `op1f_guest_tick`, `op1f_guest_key`, `op1f_guest_run`: one call of the guest's `tick`, `key` or `run`, its notes to your sink (`Op1fNoteSink`). Only from inside your own `tick`, `key`, `run`, `octave` or input function; `OP1F_NOT_NOW` otherwise, `OP1F_BUSY` while the guest is chosen for an instrument or in another hosted call. Notes your sink plays on with `op1f_note_on` are yours, and the base ends them when your sequencer stops.
+- `op1f_guest_bends(card)`: from then on a guest's `op1f_note_bend` inside a hosted call reaches your sink as `OP1F_NOTE_BENDS`, the cents in `velocity` (without it, a guest's bend answers `0`). A guest that tunes its notes (a maqam) needs it.
+- `op1f_guest_show(card, guest)`: while your sequencer is chosen and its screen is up, the guest's own page stands in for the sequencer's screen in place of yours, with the keys and knobs; `guest` `0`, or leaving the screen, gives your page back.
+
+An older base has none of them. Import the mark `op1f_seqhost_1` and the names weakly, and play no guest while the mark's address is `0`:
+
+```cpp
+extern "C" const unsigned op1f_seqhost_1 OP1F_NAMED("op1f_seqhost_1") __attribute__((weak));
+extern "C" const Op1fSequencer* op1f_seq_other(const Op1fCard*, unsigned) OP1F_NAMED("op1f_seq_other") __attribute__((weak));
+const Op1fSequencer* guest = (&op1f_seqhost_1 != 0) ? op1f_seq_other(&card, 0) : 0;
+```
+
+A pack in a repository of its own declares these itself (with `OP1F_NAMED`, as the examples of `op1f_key_pass_1` and `op1f_sub_folders_1` do), without `module/build_r6e_card.h`.
+
 ## Your sequencer's settings
 
 Store sequencer settings and patterns in your pack's own folder ([level 3](base.md#level-3-folders-files-and-text)), reading them in your frame function into shared words. Never write to the base's internal files or stock firmware settings. `echo` stores its two parameters in `echo.bin` inside a hidden folder (not visible in disk mode). It reads the file on its first frame and writes it once values have changed and remained steady for one second, or when its page closes—and never while disk mode is open.
