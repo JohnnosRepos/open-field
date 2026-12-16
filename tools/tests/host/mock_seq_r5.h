@@ -52,6 +52,7 @@ static void* mock_json_assign(void*, const void*) { return 0; }
 static void mock_json_destroy(void*) {}
 static void mock_json_text(void*, const char*) {}
 static void mock_json_number(void*, int) {}
+static int mock_json_int(const void*) { return 0; }
 static int mock_file_size(const char*) { return -1; }
 static int mock_file_open(const char*, const char*) { return -1; }
 static int mock_file_read(void*, int, int, int) { return 0; }
@@ -80,6 +81,7 @@ static int mock_file_close(int) { return 0; }
 #define STOCK_JSON_TEXT mock_json_text
 #define STOCK_JSON_NUMBER mock_json_number
 #define STOCK_JSON_TRUTH mock_json_number
+#define STOCK_JSON_INT mock_json_int
 #define STOCK_FILE_SIZE mock_file_size
 #define STOCK_FILE_OPEN mock_file_open
 #define STOCK_FILE_READ mock_file_read

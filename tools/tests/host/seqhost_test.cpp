@@ -9,6 +9,9 @@
 #include <cassert>
 #include <string>
 #include "../../../module/build_r6_seq.cpp"
+
+extern "C" volatile u32 op1f_usage_seq[256];   // the usage unit's per-card tick counts, which seq_tick bumps
+volatile u32 op1f_usage_seq[256];
 #include "seq_sim_r5.h"
 
 static Op1fCard GUEST, HOST, SOLO;
