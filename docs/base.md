@@ -475,8 +475,8 @@ When the base switches a pack's part off or leaves it aside ([the red box of bas
 - **For packs (mark `op1f_usage_1`).** `const Op1fUsage* op1f_usage_of(unsigned slot)` (the record of the card in slot `slot` of the base's list of cards, 0 past the last one) and `const Op1fUsageAll* op1f_usage_all()` are exported (module/build_b75_usage.h has the records); they were not before, so a pack's weak import of them was 0 on every base. Test the mark, not the function, so that a pack still runs on a base without them:
 
 ```c
-extern "C" const Op1fUsage* op1f_usage_of(unsigned slot) __attribute__((weak));
-extern "C" const unsigned op1f_usage_1 __attribute__((weak));
+extern "C" const Op1fUsage* op1f_usage_of(unsigned slot) OP1F_NAMED("op1f_usage_of") __attribute__((weak));
+extern "C" const unsigned op1f_usage_1 OP1F_NAMED("op1f_usage_1") __attribute__((weak));
 const Op1fUsage* u = (&op1f_usage_1 != 0) ? op1f_usage_of(slot) : 0;
 ```
 
