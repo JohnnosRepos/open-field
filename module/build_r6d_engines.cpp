@@ -116,6 +116,7 @@
 #include "build_b59_extra_limits.h"                     // Base 59: extra sounds: OP1F_EXTRAS, how many at once
 #include "build_b76_guard.h"                            // Base 76: the guard of the unit's whole sound: an engine's part (stand-ins on the PC)
 #include "build_b70_lost.h"                             // Base 76: the red box's reasons, for an engine switched off
+#include "build_b82_label.h"                            // Base 82: a label in the unit's lists
 #ifdef __GNUC__
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"     // the gate's half for the power popup: this unit is handed no frame to see it by
@@ -420,6 +421,10 @@ struct Engine {
     volatile u32 want_x[OP1F_EXTRAS];
 };
 static Engine engines[ENGINES];
+// Base 82: an engine's label, by its number: the text its row shows (in its pack's table), 0 for its name; and why one it
+// carries does not show (OP1F_B82_...). Beside the records.
+static const char* labels[ENGINES];
+static u8 label_why[ENGINES];
 
 // What the check found, said at the first frame.
 enum { WHY_ORDER = 1, WHY_NAME = 2, WHY_TAKEN = 3, WHY_COST = 4, WHY_FULL = 5, WHY_NO_DSYNTH = 6 };
@@ -1268,6 +1273,29 @@ static const void* row_named(const void* list, const char* name) {
     return 0;
 }
 
+// Base 82: whether a label is a text of the unit's own rows: a row of the list as the first read holds it (the unit's
+// own, before the packs' rows), or a name the base refuses an engine.
+static int label_theirs(const void* list, const char* label) {
+    return row_named(list, label) != 0 || in_list(label, REFUSED_NAMES);
+}
+
+// Base 82: a row's number in the list (its `id`), or -1 for a row with none. The base knows its own rows by it: their
+// text is a label where one shows.
+static int row_number(const void* row) {
+    if (kind(row) != (u32)KIND_OBJECT) return -1;
+    const void* id = STOCK_JSON_MEMBER(row, KEY_ID);
+    if (id == 0 || (kind(id) != (u32)KIND_INT && kind(id) != (u32)KIND_UINT)) return -1;
+    return STOCK_JSON_INT(id);
+}
+
+// Base 82: whether `list` holds the row of number `id`.
+static int row_there(const void* list, u32 id) {
+    u32 count = STOCK_JSON_SIZE(list);
+    for (u32 i = 0; i < count; ++i)
+        if (row_number(STOCK_JSON_ELEMENT(list, i)) == (int)id) return 1;
+    return 0;
+}
+
 // The candidates registered in order, each with its id; a name a row of the catalog already holds is left aside, and
 // all of them when the catalog holds no row for dsynth.
 static void enrol(const void* list) {
@@ -1310,8 +1338,12 @@ static void enrol(const void* list) {
             set_aside(candidates[c].slot, WHY_ORDER, (u32)VOICES * e->stride, MEMORY_MOST, t->head.name);
             continue;
         }
+        u32 why = 0;                                                                // base 82: its label, behind base 65's tail
+        labels[n] = op1f_b82_label_in(t, t->head.bytes, (u32)OP1F_B82_AT_ENGINE, 1, &why);
+        label_why[n] = (u8)why;
         ++n;
     }
+    op1f_b82_hold(labels, label_why, n, engines[0].name, (u32)sizeof(Engine), list, label_theirs);   // base 82: before any row is added
     BARRIER();                                                                      // every record whole before the word that counts them
     op1f_engines_registered = n;
     if (n) op1f_engines_awake = 1;
@@ -1320,7 +1352,7 @@ static void enrol(const void* list) {
 static void add_row(void* list, u32 n, const void* dsynth) {
     u32 row[3], value[3];
     STOCK_JSON_MAKE(row, KIND_OBJECT);
-    STOCK_JSON_TEXT(value, engines[n].name);
+    STOCK_JSON_TEXT(value, labels[n] ? labels[n] : engines[n].name);             // base 82: its label where one shows
     STOCK_JSON_ASSIGN(STOCK_JSON_PLACE(row, KEY_TYPE), value);
     STOCK_JSON_DESTROY(value);
     STOCK_JSON_NUMBER(value, (int)((u32)ID_FIRST + n));
@@ -1355,20 +1387,18 @@ extern "C" void op1f_engines_catalog_read(void* document) {
     const void* dsynth = row_named(list, DSYNTH_NAME);
     if (dsynth == 0) return;
     for (u32 i = 0; i < n; ++i) {
-        if (row_named(list, engines[i].name)) continue;
+        if (row_there(list, (u32)ID_FIRST + i)) continue;                           // base 82: by its number, not its text
         add_row(STOCK_JSON_PLACE(document, KEY_LIST), i, dsynth);
         rows_added = rows_added + 1u;
     }
 }
 
+// Base 82: a row the base added is known by its number, ids 32 to 32 + the count - 1, whatever its text (a label).
 extern "C" int op1f_engines_row_is(const void* row) {
     u32 n = op1f_engines_registered;
-    if (n == 0 || kind(row) != (u32)KIND_OBJECT) return 0;
-    const char* text = text_of(STOCK_JSON_MEMBER(row, KEY_TYPE));
-    if (text == 0) return 0;
-    for (u32 i = 0; i < n; ++i)
-        if (same_text(text, engines[i].name, NAME)) return 1;
-    return 0;
+    if (n == 0) return 0;
+    int id = row_number(row);
+    return id >= (int)ID_FIRST && (u32)id - (u32)ID_FIRST < n ? 1 : 0;
 }
 
 // ---------------------------------------------------------------- the base's member, op1f_engine
@@ -1715,8 +1745,17 @@ static void first_frame() {
     // crowd the start's first lines out of the log's file.
     for (u32 k = 0; k < n && k < (u32)SAID_ONE_BY_ONE; ++k) {
         Engine* e = &engines[k];
-        op1f_log(3, LOG_FILE, 11, "engine: '%s' of '%s' rides dsynth, entry %u of the engine list, %u cycles a voice declared, %u bytes a voice", e->name,
-                 op1f_cards_2.slots[e->slot].card->name, (u32)ID_FIRST + k, e->cycles, e->voice_bytes);
+        op1f_log(3, LOG_FILE, 11, "engine: '%s' of '%s' rides dsynth, entry %u of the engine list, %u cycles a voice declared, %u bytes a voice%s%s%s", e->name,
+                 op1f_cards_2.slots[e->slot].card->name, (u32)ID_FIRST + k, e->cycles, e->voice_bytes, labels[k] ? ", shown as '" : "",
+                 labels[k] ? labels[k] : "", labels[k] ? "'" : "");                  // base 82: its label
+    }
+    for (u32 k = 0; k < n; ++k) {                                                   // base 82: a label that does not show, each
+        if (label_why[k] == (u8)OP1F_B82_TAKEN)
+            op1f_log(2, LOG_FILE, 40, "engine: the label '%s' of '%s' of '%s' is left aside: another row of the engine list shows it or is named so; its row shows its name",
+                     (const char*)engines[k].table + (u32)OP1F_B82_AT_ENGINE, engines[k].name, op1f_cards_2.slots[engines[k].slot].card->name);
+        else if (label_why[k] == (u8)OP1F_B82_NOT_IN_ORDER)
+            op1f_log(2, LOG_FILE, 40, "engine: the label of '%s' of '%s' is left aside: it is not 1 to 15 characters of a-z, 0-9, ' ', '-' and '_'; its row shows its name",
+                     engines[k].name, op1f_cards_2.slots[engines[k].slot].card->name);
     }
     if (n > (u32)SAID_ONE_BY_ONE)
         op1f_log(3, LOG_FILE, 11, "engine: %u more ride dsynth, entries %u to %u of the engine list, from '%s' to '%s': not said one by one",

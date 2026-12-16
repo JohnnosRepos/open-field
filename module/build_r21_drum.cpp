@@ -76,6 +76,7 @@
 // mask. Nothing here says a line but from the display thread, nothing waits, and nothing runs on the audio thread.
 
 #include "build_r6d_base.h"
+#include "build_b82_label.h"                            // Base 82: a label in the unit's lists
 
 typedef unsigned int u32;
 typedef unsigned char u8;
@@ -92,6 +93,7 @@ typedef void* (*JsonAssignFn)(void* to, const void* from);
 typedef void (*JsonDestroyFn)(void* value);
 typedef void (*JsonTextFn)(void* value, const char* text);
 typedef void (*JsonNumberFn)(void* value, int number);
+typedef int (*JsonIntFn)(const void* value);            // Base 82: a row's number
 
 // The room of the pick's entry (module/build_r21_drum.s): the firmware's pick as it always was.
 extern "C" u8 op1f_drum_pick_room[] OP1F_NAMED("op1f_drum_pick_room");
@@ -111,6 +113,7 @@ extern "C" u8 op1f_drum_row_room[] OP1F_NAMED("op1f_drum_row_room");
 #define STOCK_JSON_DESTROY ((JsonDestroyFn)0x8c0844e0u)
 #define STOCK_JSON_TEXT ((JsonTextFn)0x8c084430u)
 #define STOCK_JSON_NUMBER ((JsonNumberFn)0x8c083b1cu)
+#define STOCK_JSON_INT ((JsonIntFn)0x8c084840u)          // Base 82: an integer value's number, as the engines unit reads a row's id
 #define STOCK_DRUM_KIT_ID ((KitIdFn)(void*)op1f_drum_row_room)  // the firmware's own answer, through the trampoline
 #define ROOM_PICK ((PickFn)(void*)op1f_drum_pick_room)
 
@@ -136,6 +139,7 @@ enum { OP1F_ASK_DRUM_ENGINE = 12 };
 #undef STOCK_JSON_DESTROY
 #undef STOCK_JSON_TEXT
 #undef STOCK_JSON_NUMBER
+#undef STOCK_JSON_INT
 #undef STOCK_DRUM_KIT_ID
 #undef ROOM_PICK
 #define RD32(a) mock_word(a)
@@ -152,6 +156,7 @@ enum { OP1F_ASK_DRUM_ENGINE = 12 };
 #define STOCK_JSON_DESTROY mock_json_destroy
 #define STOCK_JSON_TEXT mock_json_text
 #define STOCK_JSON_NUMBER mock_json_number
+#define STOCK_JSON_INT mock_json_int
 #define STOCK_DRUM_KIT_ID mock_kit_id
 #define ROOM_PICK mock_pick
 #endif
@@ -165,7 +170,7 @@ enum : u32 {
 
 enum {
     SLOTS = 8, DRUM_SAMPLER = 9, ID_FIRST = 32, NAME = OP1F_KIND_NAME, HEAD_BYTES = 28, CARDS = OP1F_SLOTS_MOST,
-    KIND_STRING = 4, KIND_ARRAY = 6, KIND_OBJECT = 7, KIND_AT = 4, MEMBER_ROOM = 64, RIDE_LINES = 32,
+    KIND_INT = 1, KIND_UINT = 2, KIND_STRING = 4, KIND_ARRAY = 6, KIND_OBJECT = 7, KIND_AT = 4, MEMBER_ROOM = 64, RIDE_LINES = 32,
     DRUMS = 128,                        // base 47: the most drum engines of packs, the header's OP1F_DRUM_ENGINES_MOST (this unit reads base 29's header)
     ROW_WORDS = (DRUMS + 31) / 32, ASIDES_KEPT = 16, SAID_ONE_BY_ONE = 16,
     GRACE_FRAMES = 150,                // frames after a pick of an engine, or after a load kept, in which a load keeps the ride
@@ -227,6 +232,10 @@ enum { WHY_NONE = 0, WHY_TAKEN = 1, WHY_NAME = 2, WHY_LIST = 3, WHY_DBOX = 4, WH
 // The engines registered, in the order of their ids (32 on). Written at the first catalog read, before the count.
 struct Drum { char name[NAME]; u8 slot, ask; };         // the card's slot, its ask (base 63: its table, the card's ask)
 static Drum drums[DRUMS];
+// Base 82: an engine's label, by its number: the text its row shows (in its pack's table), 0 for its name; and why one it
+// carries does not show (OP1F_B82_...). Beside the records.
+static const char* labels[DRUMS];
+static u8 label_why[DRUMS];
 static volatile u32 drum_count;                        // the engines registered: 0 before the first catalog read and without any
 static u32 held[CARDS];                                // a bit an ask of each card's slot: a drum engine registered (op1f_drum_holds)
 static_assert(OP1F_ASKS_MOST <= 32, "a card's asks are bits of one word");
@@ -378,6 +387,21 @@ static void set_aside(u32 slot, u32 ask, u32 why) {
     s->why = (u8)why;
 }
 
+// Base 82: whether a label is a text of the unit's own rows: a row of the list as the first read holds it (the unit's
+// own, before the packs' rows), or a name the base refuses a drum engine.
+static int label_theirs(const void* list, const char* label) {
+    return (list != 0 && row_named(list, label) != 0) || refused_name(label);
+}
+
+// Base 82: a row's number in the list (its `id`), or -1 for a row with none. The base knows its own rows by it: their
+// text is a label where one shows.
+static int row_number(const void* row) {
+    if (kind(row) != (u32)KIND_OBJECT) return -1;
+    const void* id = STOCK_JSON_MEMBER(row, KEY_ID);
+    if (id == 0 || (kind(id) != (u32)KIND_INT && kind(id) != (u32)KIND_UINT)) return -1;
+    return STOCK_JSON_INT(id);
+}
+
 // The engines: every ask of this kind whose table is a head, of every card the base uses of level 8 or later, in the
 // list's order and each card's; registered in that order while their names are free and the list has room. The cards
 // unit takes the pages by the same rule (module/build_r6d_cards.cpp, head_of, through op1f_drum_holds).
@@ -416,10 +440,14 @@ static void find_drums(const void* document) {
                 drums[n].slot = (u8)i;
                 drums[n].ask = (u8)k;
                 held[i] |= 1u << k;
+                u32 why = 0;                                                        // base 82: its label, behind base 65's tail
+                labels[n] = op1f_b82_label_in(head, a->bytes, (u32)OP1F_B82_AT_DRUM_ENGINE, 1, &why);
+                label_why[n] = (u8)why;
                 ++n;
             }
         }
     }
+    op1f_b82_hold(labels, label_why, n, drums[0].name, (u32)sizeof(Drum), list, label_theirs);   // base 82: before any row is added
     for (u32 s = 0; s < (u32)SLOTS; ++s) kit_now[s] = kit_kept[s] = KIT_UNKNOWN;    // no kit picked since the start
     BARRIER();                                                                      // every record whole before the word that counts them
     drum_count = n;
@@ -429,7 +457,7 @@ static void find_drums(const void* document) {
 static void add_row(void* list, u32 e, const void* dbox) {
     u32 row[3], value[3];
     STOCK_JSON_MAKE(row, KIND_OBJECT);
-    STOCK_JSON_TEXT(value, drums[e].name);
+    STOCK_JSON_TEXT(value, labels[e] ? labels[e] : drums[e].name);               // base 82: its label where one shows
     STOCK_JSON_ASSIGN(STOCK_JSON_PLACE(row, KEY_TYPE), value);
     STOCK_JSON_DESTROY(value);
     STOCK_JSON_NUMBER(value, (int)((u32)ID_FIRST + e));
@@ -450,7 +478,8 @@ extern "C" void op1f_drum_catalog_read(void* document) {
     if (n == 0 || kind(document) != (u32)KIND_OBJECT) return;
     const void* list = STOCK_JSON_MEMBER(document, KEY_LIST);
     if (kind(list) != (u32)KIND_ARRAY) return;
-    // One pass over the list's rows: the dbox row, and which engines' rows are there already.
+    // One pass over the list's rows: the dbox row, and which engines' rows are there already (base 82: by their numbers,
+    // not their text, which is a label where one shows).
     u32 there[ROW_WORDS];
     for (u32 w = 0; w < (u32)ROW_WORDS; ++w) there[w] = 0;
     const void* dbox = 0;
@@ -458,11 +487,14 @@ extern "C" void op1f_drum_catalog_read(void* document) {
     for (u32 i = 0; i < count; ++i) {
         const void* row = STOCK_JSON_ELEMENT(list, i);
         if (kind(row) != (u32)KIND_OBJECT) continue;
+        int id = row_number(row);
+        if (id >= (int)ID_FIRST && (u32)id - (u32)ID_FIRST < n) {
+            u32 e = (u32)id - (u32)ID_FIRST;
+            there[e >> 5] |= 1u << (e & 31u);
+            continue;
+        }
         const char* text = text_of(STOCK_JSON_MEMBER(row, KEY_TYPE));
-        if (text == 0) continue;
-        u32 e = 0;
-        if (dbox == 0 && same_text(text, DBOX_NAME, NAME)) dbox = row;
-        else if (engine_named(text, n, &e)) there[e >> 5] |= 1u << (e & 31u);
+        if (text != 0 && dbox == 0 && same_text(text, DBOX_NAME, NAME)) dbox = row;
     }
     if (dbox == 0) return;
     for (u32 e = 0; e < n; ++e)
@@ -470,11 +502,12 @@ extern "C" void op1f_drum_catalog_read(void* document) {
 }
 
 extern "C" int op1f_drum_row_is(const void* row) OP1F_NAMED("op1f_drum_row_is");
+// Base 82: a row the base added is known by its number, ids 32 to 32 + the count - 1, whatever its text (a label).
 extern "C" int op1f_drum_row_is(const void* row) {
-    u32 n = drum_count, e = 0;
-    if (n == 0 || kind(row) != (u32)KIND_OBJECT) return 0;
-    const char* text = text_of(STOCK_JSON_MEMBER(row, KEY_TYPE));
-    return text != 0 && engine_named(text, n, &e) ? 1 : 0;
+    u32 n = drum_count;
+    if (n == 0) return 0;
+    int id = row_number(row);
+    return id >= (int)ID_FIRST && (u32)id - (u32)ID_FIRST < n ? 1 : 0;
 }
 
 // ---------------------------------------------------------------- D1: a pick in the drum's engine list, or by MIDI
@@ -706,8 +739,17 @@ static const char* why_text(u32 why) {
 // start's first lines out of the log's file.
 static void say_start(u32 n) {
     for (u32 e = 0; e < n && e < (u32)SAID_ONE_BY_ONE; ++e)
-        op1f_log(3, LOG_FILE, 1, "drum: '%s' of '%s' rides the drum sampler, entry %u of the drum's engine list", drums[e].name, pack_of(drums[e].slot),
-                 (u32)ID_FIRST + e);
+        op1f_log(3, LOG_FILE, 1, "drum: '%s' of '%s' rides the drum sampler, entry %u of the drum's engine list%s%s%s", drums[e].name, pack_of(drums[e].slot),
+                 (u32)ID_FIRST + e, labels[e] ? ", shown as '" : "", labels[e] ? labels[e] : "", labels[e] ? "'" : "");   // base 82: its label
+    for (u32 e = 0; e < n; ++e) {                                                   // base 82: a label that does not show, each
+        if (label_why[e] == (u8)OP1F_B82_TAKEN)
+            op1f_log(2, LOG_FILE, 40, "drum: the label '%s' of '%s' of '%s' is left aside: another row of the drum's engine list shows it or is named so; its row shows its name",
+                     (const char*)op1f_cards_2.slots[drums[e].slot].card->asks[drums[e].ask].what + (u32)OP1F_B82_AT_DRUM_ENGINE, drums[e].name,
+                     pack_of(drums[e].slot));
+        else if (label_why[e] == (u8)OP1F_B82_NOT_IN_ORDER)
+            op1f_log(2, LOG_FILE, 40, "drum: the label of '%s' of '%s' is left aside: it is not 1 to 15 characters of a-z, 0-9, ' ', '-' and '_'; its row shows its name",
+                     drums[e].name, pack_of(drums[e].slot));
+    }
     if (n > (u32)SAID_ONE_BY_ONE)
         op1f_log(3, LOG_FILE, 6, "drum: %u more ride the drum sampler, entries %u to %u of the drum's engine list, from '%s' to '%s': not said one by one",
                  n - (u32)SAID_ONE_BY_ONE, (u32)ID_FIRST + (u32)SAID_ONE_BY_ONE, (u32)ID_FIRST + n - 1u, drums[SAID_ONE_BY_ONE].name, drums[n - 1u].name);
