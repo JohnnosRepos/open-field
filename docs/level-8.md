@@ -29,7 +29,7 @@ A card that adds an effect targets level 8 or later and includes one `effect` as
   {
     "kind": "effect", "name": "ping", "rides": "delay", "mono": false, "tails": true,
     "cycles": 42000, "state_bytes": 1048576, "state_align": 32,
-    "process": "ping_process", "reset": "ping_reset", "shown": "ping_shown",
+    "process": "ping_process", "reset": "ping_reset", "shown": "ping_shown", "wagons": true,
     "params": [
       {"name": "time", "low": 1, "high": 4, "start": 3},
       {"name": "feedback", "low": 0, "high": 90, "start": 40},
@@ -53,6 +53,7 @@ The tool generates an `Op1fEffect` struct:
 | `process` | `process` | DSP callback, invoked once per block on the audio thread |
 | `reset` | `reset` | Clears instance memory on the display thread. May be null |
 | `params` | `count`, `params` | 1 to 4 parameters, mapped to the four knobs |
+| `wagons` | with `true`, the word at `+184`; with `false`, none | Required: `true` or `false`, whether your effect plays on a host's wagons at places of its own ([below](#your-effect-on-a-wagon-its-own-page-and-settings-base-44)) |
 
 **Name constraints.** The name cannot match any of the eleven built-in effects: `delay`, `grid`, `punch`, `phone`, `spring`, `mother`, `nitro`, `cwo`, `vocoder`, `terminal`, `fazer`. **If two packs register the same name, the pack whose filename sorts earlier keeps it**, and the later ask is ignored with a log message; the rest of that pack still runs. Up to 128 pack effects can be registered in total; the 129th and beyond are ignored. Before base 49 the limit was 16.
 
@@ -269,25 +270,28 @@ Three details to keep in mind:
 {"kind": "effect", "name": "boost", "rides": "punch", "wagon": "wagon_art", ...}
 ```
 
-The pack tool then emits a 184-byte `Op1fEffect` table with the artwork pointer at offset `+180`. Any level 8 base accepts the extended table as is. Artwork is at most 80 × 64 pixels: 1 byte per pixel indexing a palette of up to 256 RGB565 colors, with index `0` transparent. Match the train's visual style: `#A2A4A6` line art, near-black `#000005` opaque fills to hide what lies behind, and soft edges premixed against black. Supporting trains render it on `canvas` in the character position, following wagon motion and sway, and dimming it to grey on the siding. If `"wagon"` is omitted or violates the header limits, the train falls back to the underlying stock effect's artwork.
+With `"wagons": false` the pack tool then emits a 184-byte `Op1fEffect` table with the artwork pointer at offset `+180`; with `"wagons": true`, a 188-byte one with the same pointer ([below](#your-effect-on-a-wagon-its-own-page-and-settings-base-44)). Any level 8 base accepts the extended table as is. Artwork is at most 80 × 64 pixels: 1 byte per pixel indexing a palette of up to 256 RGB565 colors, with index `0` transparent. Match the train's visual style: `#A2A4A6` line art, near-black `#000005` opaque fills to hide what lies behind, and soft edges premixed against black. Supporting trains render it on `canvas` in the character position, following wagon motion and sway, and dimming it to grey on the siding. If `"wagon"` is omitted or violates the header limits, the train falls back to the underlying stock effect's artwork.
 
 ## Your effect on a wagon: its own page and settings (base 44)
 
 Starting in base 44, a host train can display your effect's T3 page for an individual wagon and persist per-wagon settings. See the "Base 44: hosted pages" section of `module/build_r6e_card.h` for the complete interface.
 
-**Declare `"wagons": true` in every new effect pack:**
+**Every effect ask says `"wagons"`, `true` or `false`; a new effect says `true`:**
 
 ```json
 {"kind": "effect", "name": "boost", "rides": "punch", "wagons": true, ...}
 ```
 
-The pack tool then emits a 188-byte `Op1fEffect` table: the artwork pointer at `+180` (`0` if `"wagon"` is omitted) and `OP1F_HOSTED_WAGONS` at `+184`. Because this is an appended field rather than a flag bit, bases prior to 44 read the table as a standard level 8 descriptor and run your effect normally—the same `.pack` file works on base 43 as well. With `"wagons": true`, your effect identifies each hosted wagon instance by its index `n` (`0` to `63`):
+The pack tool refuses an effect ask that leaves the key out (an effect layer may leave it out, and may not say `true`). `"wagons": false` keeps an effect that runs without wagons today as it is, on the fallback below. `"wagons": true` is for code written to take places 32 to 95 (`OP1F_PLACE_HOSTED + n`) and keep its own settings per wagon, by the rules below; a new effect is written that way and says `true`. The catalog takes a new effect, in a new pack or in a new version of a listed one, only when it says `true`; an effect it listed without wagons may stay so ([catalog](catalog.md)).
+
+With `"wagons": true` the pack tool emits a 188-byte `Op1fEffect` table: the artwork pointer at `+180` (`0` if `"wagon"` is omitted) and `OP1F_HOSTED_WAGONS` at `+184`. Because this is an appended field rather than a flag bit, bases prior to 44 read the table as a standard level 8 descriptor and run your effect normally—the same `.pack` file works on base 43 as well. With `"wagons": true`, your effect identifies each hosted wagon instance by its index `n` (`0` to `63`):
 
 - `process`, `reset`, and `shown` receive `place = OP1F_PLACE_HOSTED + n`, and `op1f_param_get`, `op1f_param_heard`, and `op1f_param_set` operate on that wagon's parameters at that `place`. `op1f_param_set` works while that wagon's page is visible.
 - `op1f_value_get` and `op1f_value_set` with `where = OP1F_KEEP_HOSTED` and `which = n` read and write per-wagon settings: members of a single small JSON object up to 44 bytes total (sized so three wagons on a patch always fit inside a saved train). Any valid level 7 key name works. The train saves this object with the wagon in its files and saved trains.
 - When the train loads another wagon's settings, your keeps ask's `changed` callback receives `changed(OP1F_KEEP_HOSTED, n, 0)` before your frame function.
+- Nothing in your pack may assume a place below 17: a table indexed by `place` or `where` holds an entry for every place up to 95, or maps the hosted places itself; no bit mask by place (`1u << place`) is sized for 17 places; and a setting your effect keeps by sound (`OP1F_KEEP_SYNTH`, `OP1F_KEEP_DRUM`, `OP1F_KEEP_MASTER`) it keeps by wagon with `OP1F_KEEP_HOSTED` at a hosted place. `examples/crush/` and `examples/ping/` declare wagons and keep nothing by place.
 
-**Backward-compatibility fallback for pre-base-44 packs.** An effect without `"wagons": true` still gets its page on a wagon. While the wagon's patch rides the train, the base presents the wagon to your pack as if the patch itself rode your effect: `process`, `reset`, and `shown` receive the patch's `place`, `op1f_riding` sets that patch's bit, and parameter helpers at that `place` access the wagon whose page is visible. Extra level 7 settings remain patch-scoped, so two wagons of the same effect on one patch share them. This fallback exists only for packs written before base 44; do not rely on it in new packs, as it will eventually be deprecated or removed (which would leave legacy packs without a wagon page, with no other breakage).
+**Backward-compatibility fallback for pre-base-44 packs.** An effect without `"wagons": true` (a pack built before base 44, or an ask that says `false`: an effect that runs without wagons today, kept as it is) still gets its page on a wagon. While the wagon's patch rides the train, the base presents the wagon to your pack as if the patch itself rode your effect: `process`, `reset`, and `shown` receive the patch's `place`, `op1f_riding` sets that patch's bit, and parameter helpers at that `place` access the wagon whose page is visible. Extra level 7 settings remain patch-scoped, so two wagons of the same effect on one patch share them. This fallback exists only for effects that run without wagons today; do not rely on it in a new effect, as it will eventually be deprecated or removed (which would leave legacy packs without a wagon page, with no other breakage).
 
 **Writing a host train** requires three helpers called from the frame function and the capability symbol `op1f_hosted_1`: `op1f_rack_place` binds a wagon to a patch and supplies its saved settings before `op1f_rack_ready`; `op1f_rack_kept` retrieves what the effect pack wrote so the train can save it with the wagon; and `op1f_rack_page` requests the effect's page for a wagon each frame and returns any knob words changed by that page.
 

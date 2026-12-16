@@ -23,8 +23,8 @@
    "sha256": "12a6465065d6fd1f8ee9d6bf43fccc334446669ac8d94d115470d663d6169f0b"
   },
   "examples/crush.pack": {
-   "bytes": 2668,
-   "sha256": "a417e9012a0734b7ab60d739d95b9fa63cd7beb01c8843e1c8fefaa2c500a2dd"
+   "bytes": 2772,
+   "sha256": "652c8f2ca0f3335d17f8378e08705cda08a20903a36d3200063dfa3793626d4d"
   },
   "examples/dub.pack": {
    "bytes": 11196,
@@ -43,8 +43,8 @@
    "sha256": "39e1aa2190c646a214d0f95e28de3214372051826104707d7f9555fc24b626d7"
   },
   "examples/ping.pack": {
-   "bytes": 3232,
-   "sha256": "3b20570aa78c4d3f3d8de1d9846cc8d723eaeccec3169c26b2ef3baecb63c3c0"
+   "bytes": 3340,
+   "sha256": "40ed2914d3c2e3c4a71d707607c5c5cd6071c8a693603f48dd47cc4643cdc93d"
   },
   "examples/pluck.pack": {
    "bytes": 3848,
