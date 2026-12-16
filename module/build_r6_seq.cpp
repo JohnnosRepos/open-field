@@ -1070,6 +1070,16 @@ static int to_sink(int n, u32 what, u32 note, u32 velocity, u32 flags) {
     return answer ? 1 : 0;
 }
 
+// A guest's bend handed to its host's sink, where the host takes bends (op1f_guest_bends): the cents held to -4800 to
+// 4800, as op1f_seq_pitch holds them. 0 where the host takes none.
+static int bend_to_sink(int n, u32 note, int cents) {
+    int h = registration_of_slot((int)hosting[n].host_slot);
+    if (h < 0 || !bends_taken[h]) return 0;
+    if (cents > (int)CENTS_MOST) cents = CENTS_MOST;
+    if (cents < -(int)CENTS_MOST) cents = -(int)CENTS_MOST;
+    return to_sink(n, OP1F_NOTE_BENDS_, note, (u32)cents, 0);
+}
+
 // One hosted call: checked, the guest taken, its function called under a record of its own, the guest given back.
 static int guest_call(const Op1fCard* card, const Op1fSequencer* guest, u32 kind, u32 host, const void* event, u32 how,
                       Op1fNoteSink sink, void* context) {
@@ -1117,8 +1127,9 @@ extern "C" int op1f_guest_run(const Op1fCard* card, const Op1fSequencer* guest, 
     return guest_call(card, guest, OP1F_CALL_RUN, host, 0, how, sink, context);
 }
 
-// The host's sink takes its guests' bends from now on: what OP1F_NOTE_BENDS, `velocity` the cents as an int.
-// Without it a guest's op1f_note_bend answers 0, as before. 1 taken; OP1F_BAD_NAME for a card with no sequencer.
+// The host's sink takes its guests' bends from now on: what OP1F_NOTE_BENDS, `velocity` the cents as an int (-4800 to
+// 4800), for a guest's op1f_note_bend and, behind the begin, for the pitch of its op1f_note_on_at.
+// Without it a guest's op1f_note_bend answers 0, as before, and its op1f_note_on_at begins a plain note. 1 taken; OP1F_BAD_NAME for a card with no sequencer.
 extern "C" int op1f_guest_bends(const Op1fCard* card) OP1F_NAMED("op1f_guest_bends");
 extern "C" int op1f_guest_bends(const Op1fCard* card) {
     int h = registration_of_slot(slot_of(card));
@@ -1193,7 +1204,11 @@ static int drum_semitones(int cents) {
 static int begin(const Op1fCard* card, u32 note, u32 velocity, u32 flags, int cents, int at) {
     if (note > 127u || velocity == 0 || velocity > 127u) return 0;
     int guest = hosted(card);                                                      // a hosted sequencer's note goes to its host
-    if (guest >= 0) return to_sink(guest, OP1F_NOTE_BEGINS, note, velocity, flags);
+    if (guest >= 0) {
+        int answer = to_sink(guest, OP1F_NOTE_BEGINS, note, velocity, flags);
+        if (answer && at && cents) bend_to_sink(guest, note, cents);               // op1f_note_on_at: its pitch as a bend behind the begin
+        return answer;
+    }
     u32 host;
     int n = playing_for(card, &host);
     if (n < 0) return 0;
@@ -1280,10 +1295,7 @@ extern "C" u32 op1f_seq_pitch(u32 note, int cents) {
 extern "C" int op1f_note_bend(const Op1fCard* card, unsigned note, int cents) {
     if (note > 127u) return 0;
     int guest = hosted(card);                                                      // a hosted sequencer bends nothing
-    if (guest >= 0) {                                                              // unless its host takes bends
-        int h = registration_of_slot((int)hosting[guest].host_slot);
-        return h >= 0 && bends_taken[h] ? to_sink(guest, OP1F_NOTE_BENDS_, note, (u32)cents, 0) : 0;
-    }
+    if (guest >= 0) return bend_to_sink(guest, note, cents);                       // unless its host takes bends
     u32 host;
     if (playing_for(card, &host) < 0) return 0;
     // The bend is asked on the synth only: the instrument word first, then the synth's list of this pack's notes.

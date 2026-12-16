@@ -2280,9 +2280,11 @@ extern "C" int op1f_guest_key(const Op1fCard* card, const Op1fSequencer* guest, 
 extern "C" int op1f_guest_run(const Op1fCard* card, const Op1fSequencer* guest, unsigned host, unsigned how, Op1fNoteSink sink, void* context) OP1F_NAMED("op1f_guest_run");
 
 // A host whose sink takes its guests' bends: from this call on, a guest's op1f_note_bend inside a
-// hosted call reaches the sink as `what` OP1F_NOTE_BENDS, the note, and the cents (-4800 to 4800) in `velocity` as an
-// int; the sink answers 1 when it moved a note. Without the call a guest's bend answers 0, as before. 1, or
-// OP1F_BAD_NAME for a card that has no sequencer. A host that calls it handles OP1F_NOTE_BENDS in its sink.
+// hosted call reaches the sink as `what` OP1F_NOTE_BENDS, the note, and the cents (-4800 to 4800, beyond: the nearer)
+// in `velocity` as an int; the sink answers 1 when it moved a note. A guest's op1f_note_on_at reaches the sink as a
+// begin and then, when the sink took it and the cents are not 0, as such a bend of the note. Without the call a guest's
+// bend answers 0, as before, and its op1f_note_on_at begins a plain note. 1, or OP1F_BAD_NAME for a card that has no
+// sequencer. A host that calls it handles OP1F_NOTE_BENDS in its sink.
 enum { OP1F_NOTE_BENDS = 2 };
 extern "C" int op1f_guest_bends(const Op1fCard* card) OP1F_NAMED("op1f_guest_bends");
 // The guest's own page in place of the host's: while the host is the chosen sequencer of the instrument
