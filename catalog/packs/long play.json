@@ -19,6 +19,9 @@
       "place": "long play"
     }
   ],
+  "picture": {
+    "path": "long play/picture.png"
+  },
   "changes": {
     "path": "long play/changes.json"
   },
