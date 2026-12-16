@@ -896,7 +896,8 @@ enum { OP1F_CARD_LEVEL_8_BYTES = 64 };
 //   0 to 7                   a sound of the synth, by its slot
 //   OP1F_PLACE_DRUM + slot   a sound of the drum, by its slot (8 to 15)
 //   OP1F_PLACE_MASTER        the master (16)
-//   OP1F_PLACE_HOSTED + n    run inside a pack's own sound work, at that pack's place `n` (op1f_rack_run; 32 to 39)
+//   OP1F_PLACE_HOSTED + n    run inside a pack's own sound work, at that pack's place `n` (op1f_rack_run; 32 to 39,
+//                            up to 63 at a host given places past 7, base 81)
 enum { OP1F_PLACE_DRUM = 8, OP1F_PLACE_MASTER = 16, OP1F_PLACE_HOSTED = 32 };
 
 // An effect's flags, in its head's `flags`.
@@ -915,7 +916,8 @@ enum { OP1F_EFFECT_MONO = 1, OP1F_EFFECT_TAILS = 2 };
 //                            (an effect takes the place of the unit's own effect there, which costs as much)
 //   OP1F_EFFECTS_MOST        how many effects the packs may register in all: 128 from base 49, 16 before
 //   OP1F_EFFECT_STATE_MOST   the most working memory one instance of an effect may ask
-//   OP1F_RACK_PLACES         how many places of its own a pack may run effects at (op1f_rack_run's `which`)
+//   OP1F_RACK_PLACES         how many places of its own a pack may run effects at (op1f_rack_run's `which`); from
+//                            base 81 up to op1f_rack_places for the first four packs that ask past 7 ("Base 81")
 //   OP1F_NOT_HERE            what the helpers answer when the place does not ride this effect, or when no instance is
 //                            ready there
 // An ask beyond a limit is left aside at the start with a line, and its card is used.
@@ -3625,5 +3627,32 @@ extern "C" int op1f_key_pass(const Op1fCard* card, const Op1fInput* event) OP1F_
 
 // The mark of a base that offers op1f_key_pass (a constant 1).
 extern "C" const unsigned op1f_key_pass_1 OP1F_NAMED("op1f_key_pass_1");
+
+// Base 81: more places of a pack's own (module/build_r6d_effects.cpp). Up to here every declaration and value is the
+// earlier bases' (base 80's key handed on last; two comments above, on OP1F_PLACE_HOSTED and OP1F_RACK_PLACES, name base
+// 81); this part only adds behind it. No new level or kind of ask.
+//
+// A host pack may run effects at up to op1f_rack_places places of its own (`which` 0 to op1f_rack_places - 1) in
+// op1f_rack_ready, op1f_rack_run, op1f_rack_place, op1f_rack_kept, op1f_rack_page and op1f_rack_page_show, instead of
+// OP1F_RACK_PLACES (8, which stays the number a base before 81 holds).
+//   1. Places 0 to 7 are every pack's, as before. Places 8 to op1f_rack_places - 1 go to the first four packs that ask
+//      for one: a pack's first op1f_rack_ready or op1f_rack_place past 7 gives it its own table of them, kept until the
+//      unit starts again. A fifth pack's op1f_rack_ready or op1f_rack_place past 7 answers OP1F_TOO_LARGE (one line the
+//      first time); its places 0 to 7 work.
+//   2. Until a pack holds that table, a place past 7 holds nothing: op1f_rack_run, op1f_rack_kept, op1f_rack_page and
+//      op1f_rack_page_show answer OP1F_NOT_HERE there, the buffers untouched. A host may still call op1f_rack_place
+//      before op1f_rack_ready, as before: past 7 that call takes the table.
+//   3. A `which` of op1f_rack_places or more answers OP1F_BAD_NAME, as 8 or more does on a base before 81.
+//   4. An effect that does not declare wagons is told OP1F_PLACE_HOSTED + which: 40 to 63 at places 8 to 31. One that
+//      declares them keeps its own place, OP1F_PLACE_HOSTED + n (32 to 95).
+//   5. All packs together run at most 64 pack effects at once, as before: op1f_rack_ready answers OP1F_FAILED past that,
+//      with the line "the base keeps 64 runs inside packs". The unit's processor runs out long before for most effects
+//      (the guard switches the heaviest off, base 76).
+//
+// A pack that also runs on an older base takes the name as an optional (weak) one on its own declaration, and holds to
+// 8 places while its address is 0:
+//   extern "C" const unsigned op1f_rack_places OP1F_NAMED("op1f_rack_places") __attribute__((weak));
+//   static unsigned places_of_mine() { return &op1f_rack_places != 0 ? op1f_rack_places : OP1F_RACK_PLACES; }
+extern "C" const unsigned op1f_rack_places OP1F_NAMED("op1f_rack_places");
 
 #endif

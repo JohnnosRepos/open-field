@@ -110,6 +110,7 @@ Starting with base 33, new capabilities are added without incrementing the level
 | 78 | [A drum engine's own rides](drum-engine.md#a-drum-engines-own-rides-base-78): `op1f_riding` answers for a drum engine ask (a bit a drum sound that rides the pack's own engine), and `op1f_drum_engine_pick` puts a drum sound that plays the drum sampler and rides no engine on the pack's own engine; nothing of any other engine is told | `op1f_drum_rides_1` (imported weak) |
 | 79 | [The tapes on the unit, and sub folders](#base-79-the-tapes-on-the-unit-and-sub-folders): `op1f_tape_place` tells a pack which places of the unit's tape list hold a tape, which one is loaded, and the pack's own kept value in each; the file calls take `<sub>/<file>`, and `op1f_folders`, `op1f_list_in` and `op1f_remove_folder` list and remove a pack's sub folders; `op1f_sound_set_save` does its work over frames | `op1f_tapes_1` and `op1f_sub_folders_1` (imported weak) |
 | 80 | [A key's press handed on later](#base-80-a-keys-press-handed-on-later): a pack that took a key's press in its input function hands it to the unit later with `op1f_key_pass`, as if it had not taken it, and the key's up then goes where the press went; so a key can do one thing held with another key and the unit's own thing pressed alone | `op1f_key_pass_1` (imported weak) |
+| 81 | [More places of a pack's own](#base-81-more-places-of-a-packs-own): a host runs pack effects at up to 32 places of its own (`which` 0 to 31) instead of 8; places 8 to 31 go to the first four packs that ask, and a fifth gets `OP1F_TOO_LARGE` there while its places 0 to 7 work | `op1f_rack_places` (imported weak) |
 
 A pack with a card does not need to list `base` in its recipe's `works_with`—the level mark handles that dependency. The four packs in [open-field-packs](https://github.com/LaP0573/open-field-packs) (`8 tracks`, `fx train`, `lfo`, and `sidechain`) only list each other in `works_with` for symbols they exchange directly (`8 tracks` with `sidechain`, and `fx train` with `lfo`).
 
@@ -555,6 +556,26 @@ extern "C" int my_input(const Op1fInput* e) {
     }
     if (e->what != OP1F_TURN && e->what != OP1F_UP) other = 1;   // keys the top page or T1 takes never come here
     return 0;
+}
+```
+
+### Base 81: more places of a pack's own
+
+A host pack may run effects at up to `op1f_rack_places` (32) places of its own, `which` 0 to 31, in `op1f_rack_ready`, `op1f_rack_run`, `op1f_rack_place`, `op1f_rack_kept`, `op1f_rack_page` and `op1f_rack_page_show`, instead of `OP1F_RACK_PLACES` (8, still the number an older base holds). No new level and no new kind of ask: this part only adds a name behind the earlier bases'.
+
+- **Who gets them.** Places 0 to 7 are every pack's, as before. Places 8 to 31 go to the first four packs that ask for one: a pack's first `op1f_rack_ready` or `op1f_rack_place` past 7 gives it its own table of them, kept until the unit starts again. A fifth pack's `op1f_rack_ready` or `op1f_rack_place` past 7 answers `OP1F_TOO_LARGE`, with one line in the log the first time; its places 0 to 7 still work.
+- **Before the table.** A place past 7 of a pack that holds no table holds nothing: `op1f_rack_run`, `op1f_rack_kept`, `op1f_rack_page` and `op1f_rack_page_show` answer `OP1F_NOT_HERE` there, the buffers untouched. A host may still call `op1f_rack_place` before `op1f_rack_ready`: past 7, that call takes the table.
+- **Past the count.** A `which` of 32 or more answers `OP1F_BAD_NAME`, as 8 or more does on an older base.
+- **The place an effect is told.** An effect that does not declare wagons is told `OP1F_PLACE_HOSTED + which`: 40 to 63 at places 8 to 31. An effect that declares them keeps its own place, `OP1F_PLACE_HOSTED + n` (32 to 95).
+- **The shared limit.** All packs together run at most 64 pack effects at once, as before: past that `op1f_rack_ready` answers `OP1F_FAILED`, with the line `the base keeps 64 runs inside packs`. For most effects the unit's processor runs out long before; the base then switches the heaviest off (base 76), and `op1f_rack_run` answers `OP1F_NOT_HERE` for it.
+
+A pack that also runs on an older base takes the name as an optional (weak) one, and holds to 8 places while its address is 0:
+
+```cpp
+extern "C" const unsigned op1f_rack_places OP1F_NAMED("op1f_rack_places") __attribute__((weak));
+
+static unsigned places_of_mine() {
+    return &op1f_rack_places != 0 ? op1f_rack_places : OP1F_RACK_PLACES;
 }
 ```
 
