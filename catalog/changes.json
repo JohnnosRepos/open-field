@@ -1,6 +1,31 @@
 {
   "changes": [
     {
+      "version": 81,
+      "release": "0.53",
+      "date": "2026-12-16",
+      "items": [
+        "Maestro 21 gets its undo: hold the sequencer key and press the left arrow to take back a change to your chords, the right arrow to bring it back.",
+        "With maestro 21, a tap on the sequencer key starts and stops the sequencer when you let go; shift + the sequencer key still opens the list.",
+        "For pack makers: op1f_key_pass hands a press your pack took on to the unit later, so a held key can do something new and its tap still works.",
+        "For pack makers: up to four packs that host effects can each run them at up to 32 places of their own instead of 8 (op1f_rack_places)."
+      ]
+    },
+    {
+      "version": 79,
+      "release": "0.52",
+      "date": "2026-12-15",
+      "items": [
+        "Changing tapes with tape recall stutters less: saving a set of sounds no longer holds the screen for a tenth of a second.",
+        "With tape recall 7, a deleted tape's sounds are cleared at the next start. The sounds of the tapes still on the unit are never touched.",
+        "Turning quickly through a sound's effect list with a pack effect in it no longer stops the unit.",
+        "Moving between a sound's pack pages (engine, effect, LFO) no longer flashes the unit's own page in between.",
+        "A pack drum engine can be picked on a dbox sound, and the drum list opens on the engine the sound rides.",
+        "For pack makers: a drum engine learns which drum sounds ride it and can put one on itself.",
+        "For pack makers: op1f_tape_place tells which tapes are on the unit, and a pack can keep files in sub folders of its own."
+      ]
+    },
+    {
       "version": 77,
       "release": "0.51",
       "date": "2026-12-14",

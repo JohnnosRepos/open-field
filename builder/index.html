@@ -942,6 +942,7 @@
                     <label><input type="radio" name="what" value="back"> my backup of the original firmware</label></p>
                   <p id="backupLine">A copy of your current firmware called <code id="stockName">os-1.7.3-yours.ldr</code> has been created in the folder you picked, make sure to back this up somewhere.</p>
                   <p class="note hidden" id="planBl">Planned for bootloader 1000.2.0.</p>
+                  <p class="note hidden" id="placeNote"></p>
                   <p><button type="button" class="btn" id="go" disabled>put the files on your OP-1</button></p>
                 </div>
                 <p class="warn" id="planError"></p>
@@ -972,7 +973,10 @@
                   </svg>
                   <div class="legend"><span><span class="num">1</span>hold <b>COM</b> and switch on</span><span><span class="num">2</span><b>3</b> for the developer menu</span><span><span class="num">3</span><b>4</b> writes</span><span class="warn">never <b>1</b></span></div>
                 </div>
-                <p class="note" id="stopNote">If small text shows up instead, naming a source file and a line (<code>rsi.c</code> and a number), the write stopped before it could install the firmware. You can switch it off. Your firmware is intact, and your OP-1 still runs the firmware it had before. You can run the install again from step 1.</p>
+                <p class="note" id="stopNote">If small text shows up instead, naming a source file and a line (<code>rsi.c</code> and a number), the write stopped before it could install the firmware. Your firmware is intact, and your OP-1 still runs the firmware it had before. Press <b>the write stopped</b> here, switch your OP-1 off, and run the install again from step 1 in this browser: the page then aims the write at another place. If it stops at four places in a row, stop there and <a href="https://github.com/LaP0573/open-field/issues/new/choose" target="_blank" rel="noopener">tell us on GitHub ↗</a>.</p>
+                <p><button type="button" class="btn line small" id="stopped">the write stopped</button>
+                  <button type="button" class="btn line small hidden" id="stoppedUndo">undo</button>
+                  <span class="note" id="stoppedStatus"></span></p>
               </div>
             </li>
             <li class="step later" id="s8">
@@ -1077,6 +1081,7 @@
   import { MidiFrame } from "./door.mjs";
   import { buildImage, ours } from "./patch.mjs";
   import { NAMES, prepare, readHelper, checkFolder, sha256 } from "./install.mjs";
+  import { PLACES, nextPlace } from "./placement.mjs";
   import { LISTING_FILE, readListing, resolveFollowed } from "./catalog.mjs";
 
   const $ = (id) => document.getElementById(id);
@@ -1642,6 +1647,66 @@
     await showPlan(h);
   }
 
+  // ---- after a stop: the next place (placement.mjs's PLACES) ----
+  // A plan that stopped is never made again the same way. The owner presses "the write stopped" in step 7 for the
+  // last plan this browser wrote, and the next plan for that OP-1 aims the write at the next place, going round after
+  // four. A plan whose write wasn't reported as stopped counts as landed: its place stays for that OP-1's next
+  // install, and the count of stops in a row starts again. Kept in this browser, under a digest of the serial step 1
+  // read (the unit's disk cannot keep it: the helper takes the old pad files off before it lists the disk). A browser
+  // that keeps nothing plans every run at the first place, as before.
+  const STOPS_KEY = "open-field-stops";
+  const placeWords = (place) => "place " + (PLACES.indexOf(place) + 1) + " of " + PLACES.length;
+  function readStops() {
+    try {
+      const v = JSON.parse(localStorage.getItem(STOPS_KEY) || "null");
+      if (v && typeof v.unit === "string" && PLACES.includes(v.place) && Number.isInteger(v.count) && v.count >= 0)
+        return { unit: v.unit, place: v.place, count: v.count, planned: typeof v.planned === "string" ? v.planned : null,
+          made: typeof v.made === "string" ? v.made : null, stopped: typeof v.stopped === "string" ? v.stopped : null };
+    } catch { /* nothing kept */ }
+    return { unit: null, place: 0, count: 0, planned: null, stopped: null };
+  }
+  function writeStops(v) { try { localStorage.setItem(STOPS_KEY, JSON.stringify(v)); return true; } catch { return false; } }
+  const unitKey = async (g) => (await sha256(new TextEncoder().encode("open-field unit " + (g?.unit ?? "")))).slice(0, 16);
+  async function placeNow(g) { const s = readStops(); return g && s.unit === (await unitKey(g)) ? s.place : 0; }
+  async function notePlanned(g, plan) {                         // at go: the plan this browser wrote, and its place
+    const k = await unitKey(g);
+    let s = readStops();
+    if (s.unit !== k) s = { unit: k, place: 0, count: 0, planned: null, stopped: null };
+    else if (s.planned && s.planned !== plan.run && s.stopped !== s.planned) s.count = 0;  // the write before wasn't reported as stopped: it landed
+    writeStops({ ...s, place: plan.place, planned: plan.run, made: plan.made, stopped: null });
+    showStops();
+  }
+  function showStops() {
+    const s = readStops(), noted = !!s.planned && s.stopped === s.planned;
+    const when = s.made ? " for the plan of " + new Date(s.made).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+    show("stoppedUndo", noted);
+    $("stoppedStatus").textContent = !noted ? "" : s.count % PLACES.length === 0
+      ? "Noted" + when + ". That's " + s.count + " stops in a row, one at each place. Please stop here and tell us on GitHub: your OP-1 does something before the write that this page can't see."
+      : "Noted" + when + ": " + s.count + " stop" + (s.count === 1 ? "" : "s") + " in a row. The next run from step 1 aims the write at " + placeWords(s.place) + ".";
+  }
+  async function remakePreview() {                              // the plan step 5 shows, made again for what changed
+    $("go").disabled = true; preview = null;
+    const h = await readHelper(folder).catch(() => null);
+    if (h && h.state === "listed" && h.page === PAGE_ID) await showPlan(h);
+  }
+  $("stopped").addEventListener("click", async () => {
+    const s = readStops();
+    if (!s.planned) { $("stoppedStatus").textContent = "This browser hasn't put a plan on an OP-1 yet, so there's no stop to note."; return; }
+    if (s.stopped === s.planned) { showStops(); return; }      // one stop for one plan
+    if (!writeStops({ ...s, stopped: s.planned, count: s.count + 1, place: nextPlace(s.place, 1) })) { $("stoppedStatus").textContent = "This browser keeps nothing for this page, so the next run will be planned the same way. Tell us on GitHub."; return; }
+    log("the write stopped: the next plan for this OP-1 aims at " + placeWords(readStops().place), "warn");
+    showStops();
+    if (preview) await remakePreview();
+  });
+  $("stoppedUndo").addEventListener("click", async () => {
+    const s = readStops();
+    if (!s.planned || s.stopped !== s.planned) return;
+    writeStops({ ...s, stopped: null, count: Math.max(0, s.count - 1), place: nextPlace(s.place, -1) });
+    showStops();
+    if (preview) await remakePreview();
+  });
+  showStops();
+
   let preview = null;
   const wayBack = () => document.querySelector("input[name=what]:checked").value === "back";
   async function showPlan(h) {
@@ -1655,22 +1720,21 @@
     }
     const asked = gate;
     try {
-      preview = await prepare(memory, { build: (s) => buildImage(s, manifest, loader), stock: keptStock, wayBack: wayBack(), base: basePack, bootloader: asked.bl });
+      preview = await prepare(memory, { build: (s) => buildImage(s, manifest, loader), stock: keptStock, wayBack: wayBack(), base: basePack, bootloader: asked.bl, place: await placeNow(asked) });
       refusePlan(preview.plan, asked, h);
     } catch (e) { if (gate !== asked) return; preview = null; $("go").disabled = true; $("planError").textContent = "Something's wrong: " + e.message + ". Run the line of step 4 again to start over."; return; }
     const p = preview.plan;
     $("stockName").textContent = keptStock ? NAMES.stock : h.stock.file;
     log("what would be written: " + (p.wayBack ? "your backup of the original firmware, " + p.image.file : "open-field, built with the loader " + (preview.report?.loader?.version ?? "?")) +
       ", " + p.counts.files + " files and " + p.counts.folders + " folders on the disk, " + p.counts.nodeBatches + " and " + p.counts.recordBatches + " batches, " +
-      (p.pad ? "the pad file " + p.pad.name + " of " + p.pad.bytes.toLocaleString() + " bytes" : "no pad file") + (p.packs.length ? ", packs: " + p.packs.map((x) => x.name).join(", ") : ""));
+      (p.pad ? "the pad file " + p.pad.name + " of " + p.pad.bytes.toLocaleString() + " bytes" : "no pad file") + (p.packs.length ? ", packs: " + p.packs.map((x) => x.name).join(", ") : "") +
+      (p.place ? ", the write aimed at " + placeWords(p.place) : ""));
+    $("placeNote").textContent = p.place ? "The write stopped on your OP-1 before, so this plan aims it at " + placeWords(p.place) + "." : "";
+    show("placeNote", !!p.place);
     show("planBox");
     $("go").disabled = false;
   }
-  for (const radio of document.querySelectorAll("input[name=what]")) radio.addEventListener("change", async () => {
-    $("go").disabled = true; preview = null;
-    const h = await readHelper(folder).catch(() => null);
-    if (h && h.state === "listed" && h.page === PAGE_ID) await showPlan(h);
-  });
+  for (const radio of document.querySelectorAll("input[name=what]")) radio.addEventListener("change", remakePreview);
   $("chooseKept").addEventListener("click", () => $("keptFile").click());
   $("keptFile").addEventListener("change", async (e) => {
     const f = e.target.files[0];
@@ -1692,23 +1756,36 @@
   $("go").addEventListener("click", async () => {
     if (!gate || !preview) return;
     $("go").disabled = true;
-    const asked = gate, into = folder;
+    $("stopped").disabled = $("stoppedUndo").disabled = true;    // the place stays as it is while a plan is made
+    const asked = gate, into = folder, shown = preview;
     try {
+      if (shown.plan.place !== await placeNow(asked)) {       // a stop noted (or undone) after this plan was shown
+        await remakePreview();
+        $("planError").textContent = "The place for the write changed since this plan was shown, so step 5 now shows a new plan. Look at it, then press again.";
+        return;
+      }
       const h = await readHelper(into);
       if (!h || h.state !== "listed" || !belongs(h)) throw new Error("the helper isn't waiting any more");
       const checked = { ...into, async writeText(name, text) {        // the plan is written last, and refused as the preview is
-        if (name === NAMES.plan) refusePlan(JSON.parse(text), asked, h);
+        if (name === NAMES.plan) {
+          const p = JSON.parse(text);
+          refusePlan(p, asked, h);
+          if (p.place !== await placeNow(asked)) throw new Error("the place for the write changed while the plan was made. Press again");
+        }
         await into.writeText(name, text);
       } };
-      const done = await prepare(checked, { build: (s) => buildImage(s, manifest, loader), stock: keptStock, wayBack: wayBack(), base: basePack, bootloader: asked.bl });
+      const done = await prepare(checked, { build: (s) => buildImage(s, manifest, loader), stock: keptStock, wayBack: wayBack(), base: basePack, bootloader: asked.bl, place: shown.plan.place });
       planned = done.plan;
+      await notePlanned(asked, planned);
       if (done.left?.length) log("left in the folder, not copied: " + done.left.join(", ") + (planned.wayBack ? "." : ". Add packs from the packs section once open-field is on your OP-1."));
       if (done.base?.kept) log("the base.pack that was in the folder's packs is kept as " + done.base.kept);
       log("plan written for the helper's run " + planned.run + (planned.wayBack ? " (the way back: your backup of the original firmware)" : "") +
-        (planned.pad ? ", with the pad file " + planned.pad.name : ", no pad file") + (done.base ? ", with this page's base.pack" : ""), "ok");
+        (planned.pad ? ", with the pad file " + planned.pad.name : ", no pad file") + (done.base ? ", with this page's base.pack" : "") +
+        (planned.place ? ", the write aimed at " + placeWords(planned.place) : ""), "ok");
       status("putStatus", "wait", "The helper takes it from here…");
       helperNow = "planned"; refresh();
     } catch (e) { $("planError").textContent = "Nothing was written: " + e.message; $("go").disabled = !gate; }
+    finally { $("stopped").disabled = $("stoppedUndo").disabled = false; }
   });
 
   if (location.hash === "#install") openInstall(false);
@@ -1754,6 +1831,7 @@
   const say = (msg, cls) => (window.openFieldLog ? window.openFieldLog(msg, cls) : null);
   // leaving: the page has let go on the answer that says the unit restarts, until it looks for the unit again (backCheck)
   let access = null, input = null, output = null, stopFlag = false, leaving = false, running = false, cancelAsked = false;
+  let pickedWaiting = false;      // a file was picked during a talk, and its place on the unit is read once the talk ends (readPickedPlaces)
   let ble = null, bleFollow = false;     // the Bluetooth io in use (null: the page talks over USB); a restart over Bluetooth followed
   let files = null, listing = null, known = new Map(), base = null;
   let unit = null, rowsNow = null, choices = null, resolved = null, filter = "all", onlyMine = false;
@@ -2519,17 +2597,30 @@
 
   // ---------- reading the unit ----------
 
+  // Fingerprints read before ({ name, size, sha256 }) that the next readUnit takes again for a file of the same name and
+  // size instead of reading it again (packs-live.mjs rule 22): after the restart, the ones the check read; after "nothing
+  // changed", the ones read when the page last read the unit. Never a fingerprint assumed from a header. Set right before
+  // readUnit is called; readUnit takes them once and forgets them, so a later connect reads afresh.
+  let readAgain = [];
+
   // sayTo: the line of the screen in front, which shows how far the reading is (connect, back after a restart, asks)
   async function readUnit(sayTo = "connectSay") {
-    const list = await client.listPacks(0, false, client.canHeader());   // with each file's own version from a door of build 5 or later
-    const hashes = [];
-    const packs = list.entries.filter((e) => e.isPack && !e.sizeUnknown && !e.nameCut);
-    for (const e of packs) {
-      $(sayTo).textContent = "Reading " + e.name + " on your OP-1 (" + (hashes.length + 1) + " of " + packs.length + ")…";
+    const reuse = readAgain;
+    readAgain = [];
+    const headers = client.canHeader();
+    const list = await client.listPacks(0, false, headers);   // with each file's own version from a door of build 5 or later
+    // packs-live.mjs rule 22: a file whose own header says it is the page's base or a listed pack is not read on the unit
+    // (a round trip for each 16 KB, 4 KB over Bluetooth): it takes the page's file's SHA-256 when its version and size are
+    // that file's. The others are read, but for those read before; and so is a file a picked one would take the place of.
+    const fp = P.fingerprintPlan({ list, listing, base, hello: client.hello, headers, reuse, picked });
+    const hashes = [...fp.reused];
+    let n = 0;
+    for (const e of fp.read) {
+      $(sayTo).textContent = "Reading " + e.name + " on your OP-1 (" + (++n) + " of " + fp.read.length + ")…";
       try { hashes.push(await client.hashPack(e.name)); }
       catch (err) { if (err instanceof D.DoorError && ["unreadable", "name", "status"].includes(err.kind)) hashes.push({ name: e.name, error: err.message }); else throw err; }
     }
-    const onUnit = P.unitFiles(list, hashes);
+    const onUnit = P.unitFiles(list, hashes, fp.assumed);
     // the files of the listed packs on the unit, each looked for with hash 02's first answer (a door of build 9): a missing
     // one, or one of another size, is offered again as a repair (packs-live.mjs rule 10). Its whole SHA-256 is read only
     // when the file is about to be sent: a bank of 3 MB took about 20 s over Bluetooth on every connect.
@@ -2674,6 +2765,11 @@
       if (!leaving) { releasePorts(); dropAccess(); }
       if (gone) unitWentAway();
       refreshButtons();
+      // a file picked during this talk: its place on the unit is read now, while the page still shows the unit's packs
+      if (pickedWaiting && !leaving) {
+        pickedWaiting = false;
+        setTimeout(() => { if (["ours", "packs", "loader", "update"].includes(document.body.dataset.moment)) readPickedPlaces($("pickSay").textContent); }, 0);
+      }
     }
   }
 
@@ -3821,7 +3917,55 @@
     }
     for (const words of refused) say(words, "warn");
     choose(() => { $("pickSay").textContent = refused.join(" "); });
+    readPickedPlaces(refused.join(" "));
   });
+
+  // packs-live.mjs rules 8 and 22: the unit read already, a file on it that a picked file would take the place of, of
+  // the picked file's size, whose SHA-256 its header settled without reading (pickedToRead), is read now, so that the
+  // very same file is said as such and not sent again. One guarded talk, the ports taken as a send takes them; during
+  // another talk it waits for that one's end (pickedWaiting, guarded). A file that can't be read stays as it was, said in
+  // the log only, and the others read are kept. The owner's ticks are kept.
+  function readPickedPlaces(words) {
+    if (leaving) return;
+    if (running) { pickedWaiting = true; return; }     // a connect may still be reading the unit: looked at again at its end
+    if (!unit || !unit.files || !listing) return;
+    const names = P.pickedToRead(unit.files, picked);
+    if (!names.length) return;
+    guarded(async () => {
+      try {
+        if (ble) { if (!ble.connected) throw new D.DoorError("gone", "Your OP-1 isn't connected over Bluetooth any more."); }
+        else {
+          await midiAccess();
+          if (!takePorts()) throw new D.DoorError("gone", "Your OP-1 isn't on USB any more.");
+        }
+        stopFlag = false;
+        const hashes = [];
+        let fault = null;
+        for (const name of names) {
+          $("pickSay").textContent = "Reading " + name + " on your OP-1, to see if it's the same file…";
+          try { hashes.push(await client.hashPack(name)); }
+          catch (err) {
+            if (!(err instanceof D.DoorError && ["unreadable", "name", "status"].includes(err.kind))) { fault = err; break; }
+            say("couldn't read " + name + " on your OP-1 (" + err.message + "): your picked file goes on in its place with your next send", "warn");
+          }
+        }
+        if (leaving || !unit || !unit.files) return;
+        if (hashes.length) {
+          unit = Object.assign({}, unit, { files: P.filesWithHashes(unit.files, hashes) });
+          rowsNow = P.readRows({ listing, base, unit, known });
+          resolved = rowsNow && choices ? P.resolve(rowsNow, choices, listing, base, picked) : null;
+          render();
+        }
+        if (fault) throw fault;
+      } catch (e) {
+        if (leaving) return;
+        say("couldn't read the file on your OP-1 that your picked file replaces (" + (e && e.message ? e.message : e) + "): your file goes on in its place with your next send", "warn");
+      } finally {
+        // the words from before the read, unless a later pick has put its own there meanwhile
+        if (!leaving && $("pickSay").textContent.startsWith("Reading ")) $("pickSay").textContent = words;
+      }
+    });
+  }
 
   function renderAlso(live) {
     const box = $("alsoBox"), rowsEl = $("alsoRows");
@@ -4214,6 +4358,10 @@
     $("asksSay").textContent = "";
     // read the unit again and go back to the list, the owner's ticks kept for another go
     const kept = choices;
+    // packs-live.mjs rule 22: the fingerprints read before are taken again only when the unit asked and the answer was T2,
+    // the minute, or the page's cancel (untouchedAfter): its user/pk is as the page read it then. After any other end
+    // (the page's own refusal that the folder changed, a failed send, the unit's refusal) every file is read afresh.
+    readAgain = P.untouchedAfter(out) && unit && unit.files ? unit.files.filter((f) => f.sha256 && !f.shaAssumed).map((f) => ({ name: f.name, size: f.size, sha256: f.sha256 })) : [];
     try { await readUnit("asksSay"); } catch (e) { $("asksSay").textContent = ""; /* the list stays as it was */ }
     // every choice kept, the switches pressed among them (packs-live.mjs rule 17)
     if (kept && choices) choices = { ticked: new Set(kept.ticked), updates: new Set(kept.updates) };
@@ -4291,6 +4439,7 @@
       // during the next go before that go's own record): not checked again, its verdict not shown as new; on to the rest
       const resting = D.recordRestWaits(rec);
       let allGood = !!(rec.checked && rec.checked.allGood);
+      let readBack = [];                               // the fingerprints the check read, not read again (packs-live.mjs rule 22)
       if (!resting) {
         $("backSay").textContent = "Your OP-1 is back. Checking what's on it…";
         const c = await client.checkAfterRestart(rec, { onHash: (name) => { $("backSay").textContent = "Reading " + name + " on your OP-1…"; } });
@@ -4308,8 +4457,10 @@
         allGood = c.verdict.allGood;
         D.saveRecord(store(), FW, rec);                  // with a rest waiting it stays pending (door.mjs recordRestWaits)
         for (const s of rec.sent) if (s.id && Number.isInteger(s.version)) known.set(s.sha256, { id: s.id, version: s.version });
+        readBack = (c.hashes || []).filter((h) => h && h.sha256);
       }
       $("changeSay").textContent = "";                 // words from before the restart: the page stayed, so they would stay too
+      readAgain = readBack;
       await readUnit("backSay");                       // the screen in front says how far the reading is
       $("backSay").textContent = "";
       showStart(r.hello);

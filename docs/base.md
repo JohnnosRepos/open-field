@@ -109,6 +109,8 @@ Starting with base 33, new capabilities are added without incrementing the level
 | 77 | [The sound's block split, and what is free](#base-77-the-sounds-block-split-and-what-is-free): the base splits the sound's block into the unit's own parts (its engine, its effect, the master effect, the tape, each extra sound, the rest) and each pack's part by name and place, now and at the heaviest moment; `op1f_sound_free()` tells a pack how much of a block is free under the guard's line at that moment replayed with what runs now, the figure PERFS shows as FREE | `op1f_sound_free_1` |
 | 78 | [A drum engine's own rides](drum-engine.md#a-drum-engines-own-rides-base-78): `op1f_riding` answers for a drum engine ask (a bit a drum sound that rides the pack's own engine), and `op1f_drum_engine_pick` puts a drum sound that plays the drum sampler and rides no engine on the pack's own engine; nothing of any other engine is told | `op1f_drum_rides_1` (imported weak) |
 | 79 | [The tapes on the unit, and sub folders](#base-79-the-tapes-on-the-unit-and-sub-folders): `op1f_tape_place` tells a pack which places of the unit's tape list hold a tape, which one is loaded, and the pack's own kept value in each; the file calls take `<sub>/<file>`, and `op1f_folders`, `op1f_list_in` and `op1f_remove_folder` list and remove a pack's sub folders; `op1f_sound_set_save` does its work over frames | `op1f_tapes_1` and `op1f_sub_folders_1` (imported weak) |
+| 80 | [A key's press handed on later](#base-80-a-keys-press-handed-on-later): a pack that took a key's press in its input function hands it to the unit later with `op1f_key_pass`, as if it had not taken it, and the key's up then goes where the press went; so a key can do one thing held with another key and the unit's own thing pressed alone | `op1f_key_pass_1` (imported weak) |
+| 81 | [More places of a pack's own](#base-81-more-places-of-a-packs-own): a host runs pack effects at up to 32 places of its own (`which` 0 to 31) instead of 8; places 8 to 31 go to the first four packs that ask, and a fifth gets `OP1F_TOO_LARGE` there while its places 0 to 7 work | `op1f_rack_places` (imported weak) |
 
 A pack with a card does not need to list `base` in its recipe's `works_with`—the level mark handles that dependency. The four packs in [open-field-packs](https://github.com/LaP0573/open-field-packs) (`8 tracks`, `fx train`, `lfo`, and `sidechain`) only list each other in `works_with` for symbols they exchange directly (`8 tracks` with `sidechain`, and `fx train` with `lfo`).
 
@@ -514,6 +516,69 @@ if (&op1f_tapes_1 != 0 && &op1f_tape_place != 0) {
 
 `op1f_folders` and `op1f_list_in` are declared the same way.
 
+### Base 80: a key's press handed on later
+
+A pack that took a key's press in its input function (answered not 0) may hand that press to the unit later, as if it had not taken it. A key that does one thing when held with another key and the unit's own thing when pressed alone takes the press, and hands it on when the key is let go with no other key pressed meanwhile. "No other key" means no other key the pack was offered: a key the base's top page takes, or `T1` going back to the list of packs in the settings, never reaches a pack's input function, so the pack cannot see it. No new level and no new kind of ask: this part only adds names behind the earlier bases'.
+
+- **The call.** `op1f_key_pass(card, event)`: `event` names the press, a key's `OP1F_DOWN` or `OP1F_DOWN_SHIFT`; the pack's own copy of the event it took serves (the base reads its `what` and `key`). The base keeps its own copy of the firmware's record of that press, and at the call does with it what an answer of `0` at the press would have done, as things stand at the call, except that the other packs are not offered it again. In order: the base's own top page (PERFS) takes it if it is up and takes that key; then `T1` while a pack's settings show under PACKS goes back to the list of packs; then the LFO page's red tap; then, while a hosted effect page is up, a knob's click (54 to 57) or press (61 to 64) is dropped; and if none of these takes it, the unit's own key-down handling gets it, plain or shifted as the press came. The call answers `0` in every one of these cases.
+- **What the unit sees.** When the unit gets the press, it arrives later than the key went down, at the call, with the press's own time in its record. The unit's handling runs inside the call, on the caller's thread: what it starts (a sequencer, a page, a sound) may call the pack's other functions before `op1f_key_pass` returns. PERFS counts the time of the call's hand-on to no pack.
+- **The up.** An up goes where its down went: once the press was handed on, the key's up goes where the press went (the unit, the top page or the LFO page; the hosted page drops it, as it drops a knob's up), after the pack that took the press is told it as before (its answer to the up does not matter). A pack never hands on an up. Should a new press of the same key come before that up, the base sends the owed up first.
+- **Where from.** From the card's own input function only: in the call that tells it that key's up, on whichever thread it came; or in any call whose event came on the key thread (`thread` is `OP1F_KEY_THREAD`), for a key outside 13 to 53. A press is handed on at most once, and not after its up has gone by.
+- **The answers.** `0` when the press was handed on (to the unit or one of the base's takers above), or less than 0, nothing handed:
+
+| Answer | Cause |
+| --- | --- |
+| `OP1F_NOT_NOW` | Not from the card's own input function, or from a call that may not hand that key on (above) |
+| `OP1F_BAD_NAME` | The card is not in use; `event` is `0`, a turn or an up; the key is past 64 |
+| `OP1F_EMPTY` | No press of that key is kept for this card: it did not take the press (another pack or the unit did, or it answered `OP1F_SEEN`), it handed it on already, or the up has gone by |
+
+A pack that also runs on an older base takes these names as optional (weak) ones on its own declarations, and uses them only while the mark's address is not 0; on an older base it lets the press go at the down (`0` or `OP1F_SEEN`), as before:
+
+```cpp
+extern "C" const unsigned op1f_key_pass_1 OP1F_NAMED("op1f_key_pass_1") __attribute__((weak));
+extern "C" int op1f_key_pass(const Op1fCard*, const Op1fInput*) OP1F_NAMED("op1f_key_pass") __attribute__((weak));
+
+static Op1fInput press;                   // the press taken, the pack's own copy
+static volatile unsigned other;           // another key went down while it was held
+
+extern "C" int my_input(const Op1fInput* e) OP1F_NAMED("my_input");
+extern "C" int my_input(const Op1fInput* e) {
+    int can = &op1f_key_pass_1 != 0 && &op1f_key_pass != 0;
+    if (e->key == MY_KEY && e->what == OP1F_DOWN) {
+        if (!can) return 0;               // an older base: the unit has the key at once
+        press = *e;
+        other = 0;
+        return 1;
+    }
+    if (e->key == MY_KEY && e->what == OP1F_UP) {
+        if (!other) op1f_key_pass(&my_card, &press);   // pressed alone: the unit's own, now
+        return 0;
+    }
+    if (e->what != OP1F_TURN && e->what != OP1F_UP) other = 1;   // keys the top page or T1 takes never come here
+    return 0;
+}
+```
+
+### Base 81: more places of a pack's own
+
+A host pack may run effects at up to `op1f_rack_places` (32) places of its own, `which` 0 to 31, in `op1f_rack_ready`, `op1f_rack_run`, `op1f_rack_place`, `op1f_rack_kept`, `op1f_rack_page` and `op1f_rack_page_show`, instead of `OP1F_RACK_PLACES` (8, still the number an older base holds). No new level and no new kind of ask: this part only adds a name behind the earlier bases'.
+
+- **Who gets them.** Places 0 to 7 are every pack's, as before. Places 8 to 31 go to the first four packs that ask for one: a pack's first `op1f_rack_ready` or `op1f_rack_place` past 7 gives it its own table of them, kept until the unit starts again. A fifth pack's `op1f_rack_ready` or `op1f_rack_place` past 7 answers `OP1F_TOO_LARGE`, with one line in the log the first time; its places 0 to 7 still work.
+- **Before the table.** A place past 7 of a pack that holds no table holds nothing: `op1f_rack_run`, `op1f_rack_kept`, `op1f_rack_page` and `op1f_rack_page_show` answer `OP1F_NOT_HERE` there, the buffers untouched. A host may still call `op1f_rack_place` before `op1f_rack_ready`: past 7, that call takes the table.
+- **Past the count.** A `which` of 32 or more answers `OP1F_BAD_NAME`, as 8 or more does on an older base.
+- **The place an effect is told.** An effect that does not declare wagons is told `OP1F_PLACE_HOSTED + which`: 40 to 63 at places 8 to 31. An effect that declares them keeps its own place, `OP1F_PLACE_HOSTED + n` (32 to 95).
+- **The shared limit.** All packs together run at most 64 pack effects at once, as before: past that `op1f_rack_ready` answers `OP1F_FAILED`, with the line `the base keeps 64 runs inside packs`. For most effects the unit's processor runs out long before; the base then switches the heaviest off (base 76), and `op1f_rack_run` answers `OP1F_NOT_HERE` for it.
+
+A pack that also runs on an older base takes the name as an optional (weak) one, and holds to 8 places while its address is 0:
+
+```cpp
+extern "C" const unsigned op1f_rack_places OP1F_NAMED("op1f_rack_places") __attribute__((weak));
+
+static unsigned places_of_mine() {
+    return &op1f_rack_places != 0 ? op1f_rack_places : OP1F_RACK_PLACES;
+}
+```
+
 ### Base 40 and the next loader
 
 Base 40 adds support for loader N2, which has been the default on the install page since 2026-11-26. Under loader N1, the base management endpoint behaves as before. Packs do not need any changes for either loader.
@@ -734,7 +799,7 @@ Return non-zero to consume the event (suppressing it from later packs and the st
 ### The threads
 
 - **Frame callbacks run on the display thread.** They may log and (at level 3+) perform file I/O.
-- **Input callbacks run on the key-handling thread, never the display thread.** For musical keyboard keys, the firmware may dispatch events directly on the thread that generated them, **which can be the audio thread**. Therefore, an input callback must follow audio-thread rules: no logging, no blocking, no firmware calls, and fast return. Record state or counters and let the frame callback act on them. The only helpers safe to call from `input` are `op1f_page_open`, `op1f_page_close`, and (from base 39, on the key thread) `op1f_sample_drop`, which enqueues a drop request asynchronously ([your engine's sample](sample.md)).
+- **Input callbacks run on the key-handling thread, never the display thread.** For musical keyboard keys, the firmware may dispatch events directly on the thread that generated them, **which can be the audio thread**. Therefore, an input callback must follow audio-thread rules: no logging, no blocking, no firmware calls, and fast return. Record state or counters and let the frame callback act on them. The only helpers safe to call from `input` are `op1f_page_open`, `op1f_page_close`, and (from base 39, on the key thread) `op1f_sample_drop`, which enqueues a drop request asynchronously ([your engine's sample](sample.md)), and (from base 80) `op1f_key_pass`, which hands a press the pack took to the unit ([base 80](#base-80-a-keys-press-handed-on-later)).
 - Share only atomic single words between `input` and `frame`, never multi-word structs, since either thread can preempt the other mid-update. See `examples/yoyo/yoyo.cpp` for this pattern.
 
 ## Level 3: folders, files and text

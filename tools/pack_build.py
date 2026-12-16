@@ -1756,6 +1756,12 @@ def effect_of_card(number, ask, earlier):
         raise ValueError("%s: its wagons is true or false, not %r" % (said, ask["wagons"]))
     if flags & EFFECT_LAYER and ask.get("wagons"):
         raise ValueError("%s: a layer runs on no wagon: its wagons is false or left out" % said)
+    if not flags & EFFECT_LAYER and "wagons" not in ask:   # the tool's own rule: an effect says it, true or false
+        raise ValueError('%s, says neither "wagons": true nor "wagons": false. "wagons": true is for code written to take places 32 '
+                         "to 95 (OP1F_PLACE_HOSTED + n), where a host pack (a train's wagons, a mixer's lanes) runs it once for each "
+                         'wagon, and to keep its own settings per wagon: a new effect is written that way and says true. "wagons": '
+                         'false keeps an effect that runs without wagons today as it is (docs/level-8.md, "Your effect on a wagon")'
+                         % said)
     if flags & EFFECT_LAYER and ask.get("more", []) != []:  # since base 65: more values are an effect's beside its knob values
         raise ValueError("%s: it is a layer, and a layer has no values of its own: its more is left out or []" % said)
     if flags & EFFECT_LAYER:                                # since R11 (base 35): the rest of a layer's check
@@ -1797,7 +1803,7 @@ def effect_of_card(number, ask, earlier):
     extra = {"rides": rides, "cycles": cycles, "state_bytes": state, "state_align": align, "params": held}
     if ask.get("wagon"):                                    # a wagon's picture for a train that draws it, behind the 180 bytes
         extra["wagon"] = ask["wagon"]
-    if ask.get("wagons"):                                   # base 44: wagons declared, behind the picture's word (0 for none)
+    if ask["wagons"]:                                       # base 44: wagons declared, behind the picture's word (0 for none)
         extra["wagons"] = True
     if more:                                                # since base 65: the tail behind base 44's 188 bytes
         extra["more"] = more

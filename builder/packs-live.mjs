@@ -82,6 +82,23 @@
 //    header) is on that beta line, kept as it is: no update, no move by a new base nor by a later go (rule 14), its
 //    folder's files not repaired from the stable's. Only the owner's press on the stable side moves it, as rule 17 does
 //    (the stable file and its files).
+// 22. Reading the unit: a pack file's SHA-256 is computed on the unit (one round trip for each 16 KB, 4 KB over
+//    Bluetooth) only when its own header can't say what it is (fingerprintPlan). The header settles it on a door that
+//    gives each file's header (`rows.headers`), when it was read, names the unit's firmware, and names the pack of the
+//    file's name: base.pack whose header names "base", or a listed pack's file (the rows' entries, the staged ones too)
+//    whose header names that pack. A settled file of the version and size of the page's own base, of its listed file or
+//    of its beta line takes that file's SHA-256, marked as assumed (`shaAssumed`); any other settled file has none, and
+//    its row goes by its header's version (rules 3 and 16). Every other file is read: a door without headers, a header
+//    not read, another firmware, a pack the listing doesn't offer, a listed name whose header names another pack, an
+//    old name (rule 13), and a file a picked one would take the place of (rule 8: the unit's file of its name, or one
+//    whose header names its pack) when it is of the picked file's size: read when the page reads the unit, or as soon as
+//    the file is picked when the page has read the unit already (pickedToRead), so that the very same file is never sent
+//    again. A fingerprint read before (after the restart, or after a change that left the unit's folder as it was:
+//    untouchedAfter) is taken again for a file of the same name and size, settled or not, instead of being read again.
+//    An assumed SHA-256 is never taken as one read: not taken again, not the same file as a picked one (rule 8). Looked up
+//    in the known versions, it only ever gives the version of the page's own file, which its header says too. The price
+//    of a quicker read: a damaged file of the right size whose header is whole, or another build of the listed version
+//    and size (a maker who rebuilds without raising the version), shows as the listed file.
 
 import { checkName, N1_LOADER, pathWords } from "./door.mjs";
 import { fileName, withNeeds, neededBy, entryForFile, filesOf, changesSince, betaDay, buildDayWords } from "./catalog.mjs";
@@ -105,15 +122,93 @@ export const ACTION = Object.freeze({ keep: "keep", add: "add", update: "update"
 
 const key = (name) => String(name).toLowerCase();
 
-// The unit's files from the door: the list of user/pk and the hashes read, as { name, size, sha256 (or null), isPack, sizeUnknown, nameCut, hashError }.
-export function unitFiles(list, hashes = []) {
+// The unit's files from the door: the list of user/pk and the hashes read, as { name, size, sha256 (or null), shaAssumed,
+// isPack, sizeUnknown, nameCut, hashError }. assumed: fingerprintPlan's, the SHA-256 taken for a settled file without
+// reading it (rule 22); a hash read wins over it, and shaAssumed says which one a file has.
+export function unitFiles(list, hashes = [], assumed = []) {
   const byName = new Map(hashes.map((h) => [h.name, h]));
+  const taken = new Map((assumed || []).map((a) => [a.name, a]));
   return ((list && list.entries) || []).map((e) => {
     const h = byName.get(e.name);
-    return { name: e.name, size: e.sizeUnknown ? null : e.size, sha256: h && h.sha256 ? h.sha256.toLowerCase() : null, isPack: !!e.isPack && !e.nameCut, sizeUnknown: !!e.sizeUnknown, nameCut: !!e.nameCut, hashError: h && h.error ? h.error : null,
+    const read = h && h.sha256 ? h.sha256.toLowerCase() : null;
+    const a = read || !e.isPack || e.nameCut || e.sizeUnknown ? null : taken.get(e.name) ?? null;
+    return { name: e.name, size: e.sizeUnknown ? null : e.size, sha256: read ?? (a ? a.sha256.toLowerCase() : null), shaAssumed: !!a, isPack: !!e.isPack && !e.nameCut, sizeUnknown: !!e.sizeUnknown, nameCut: !!e.nameCut, hashError: h && h.error ? h.error : null,
       // the file's own header, from a door of build 5 or later (protocol section 14): null when not asked or not read
       headerVersion: e.headerRead ? e.version : null, headerName: e.headerRead ? e.packName : null, headerOsId: e.headerRead ? e.osId : null };
   });
+}
+
+// Rule 22: which of the unit's pack files the page fingerprints when it reads the unit, and what it takes for the others.
+// { read: [the list's entries to fingerprint on the unit], reused: [{ name, size, sha256 }] (read before, not read
+// again), assumed: [{ name, sha256 }] (settled by its header, the SHA-256 of the page's file of its version and size) }.
+// A settled file in none of the three keeps no SHA-256. list: the door's list of user/pk, with each file's header when
+// the door gives them; listing: readListing's, or null; base: the page's own base.pack { sha256, size, version }, or
+// null; hello: the door's (its osId); headers: whether the door gives each file's header (door.mjs's canHeader); reuse:
+// fingerprints read before ({ name, size, sha256 }: door.mjs's hashPack answers, or unitFiles' files whose SHA-256 was
+// read); picked: the files picked on the computer (checkPickedFile's answers), whose places on the unit are read.
+export function fingerprintPlan({ list, listing = null, base = null, hello = null, headers = false, reuse = [], picked = [] }) {
+  const unitOs = hello && hello.osId !== undefined && hello.osId !== null ? hello.osId : null;
+  // the listed packs by their file's name in small letters, as readRows lists them: the categories', then the staged
+  const listed = new Map();
+  const add = (entry) => { const k = key(fileName(entry)); if (!listed.has(k)) listed.set(k, []); listed.get(k).push(entry); };
+  for (const category of listing ? listing.categories : []) for (const entry of category.entries) add(entry);
+  for (const entry of listing && listing.staged ? listing.staged : []) add(entry);
+  // a fingerprint read before: never an assumed one, never one that couldn't be read
+  const before = new Map();
+  for (const h of reuse || []) if (h && typeof h.sha256 === "string" && h.sha256 && !h.error && !h.shaAssumed && Number.isInteger(h.size)) before.set(h.name, h);
+  // the files a settled file may be, each { version, bytes, sha256 }; null when its header doesn't settle it
+  const heldTo = (e) => {
+    const header = !!headers && !!e.headerRead && unitOs !== null && e.osId === unitOs;
+    if (key(e.name) === BASE) return header && e.packName === "base" ? (base ? [{ version: base.version, bytes: base.size, sha256: base.sha256 }] : []) : null;
+    if (!header) return null;
+    const entry = (listed.get(key(e.name)) || []).find((x) => e.packName === x.id);
+    return entry ? [entry, betaLine(entry)].filter(Boolean) : null;
+  };
+  const read = [], reused = [], assumed = [];
+  for (const e of (list && list.entries) || []) {
+    if (!e.isPack || e.sizeUnknown || e.nameCut) continue;
+    const h = before.get(e.name);
+    if (h && h.size === e.size) { reused.push({ name: e.name, size: h.size, sha256: h.sha256 }); continue; }
+    const held = heldTo(e);
+    if (!held || takenByPick(e.name, e.headerRead ? e.packName : null, e.size, picked)) { read.push(e); continue; }
+    const f = held.find((x) => typeof x.sha256 === "string" && x.sha256 !== "" && Number.isInteger(x.version) && x.version === e.version && x.bytes === e.size);
+    if (f) assumed.push({ name: e.name, sha256: f.sha256 });
+  }
+  return { read, reused, assumed };
+}
+
+// Rules 8 and 22: whether a pack file on the unit (its name, its header's pack name or null, its size) is a place one of
+// the picked files may take, of that file's own size: the unit's file of its name, or one whose header names its pack,
+// any capitals. Such a file is read, so that the very same file is known as such and not sent again.
+function takenByPick(name, headerName, size, picked) {
+  return Number.isInteger(size) && (picked || []).some((p) => !!p && size === p.size && key(p.file) !== BASE &&
+    (key(name) === key(p.file) || (!!headerName && key(headerName) === key(p.name))));
+}
+
+// Rules 8 and 22, once the page has read the unit: the names of the unit's pack files a picked file may take the place
+// of, of its size, whose SHA-256 was not read (settled by their header: assumed or none). The page reads them then.
+// files: unitFiles'; picked: checkPickedFile's answers.
+export function pickedToRead(files, picked) {
+  return (files || []).filter((f) => f.isPack && !(f.sha256 && !f.shaAssumed) && takenByPick(f.name, f.headerName, f.size, picked)).map((f) => f.name);
+}
+
+// The unit's files with the SHA-256 read since (door.mjs's hashPack answers): each answer of the file's name and size
+// takes the file's place as one read; an answer that failed, or of another size, leaves the file as it was.
+export function filesWithHashes(files, hashes) {
+  const byName = new Map((hashes || []).filter((h) => h && typeof h.sha256 === "string" && h.sha256 && !h.error).map((h) => [h.name, h]));
+  return (files || []).map((f) => {
+    const h = byName.get(f.name);
+    return h && h.size === f.size ? Object.assign({}, f, { sha256: h.sha256.toLowerCase(), shaAssumed: false, hashError: null }) : f;
+  });
+}
+
+// Rule 22: whether a change that went nowhere left the unit's user/pk as the page read it, so that the fingerprints read
+// then are taken again: only when the unit asked and the owner pressed T2 (outcome 2), the minute ran out (3), or the
+// page's cancel was taken (4), as door.mjs's applyOutcomeWords say them. Every other end reads afresh: the page's own
+// refusals (one of them says the folder changed since it was read), a send or a check that failed, a refusal by the
+// unit, a request it didn't take, and its other outcomes. out: door.mjs's changePacks answer.
+export function untouchedAfter(out) {
+  return !!out && out.stage === "ended" && !!out.apply && out.apply.asked === true && !out.apply.refused && [2, 3, 4].includes(out.apply.outcome);
 }
 
 // The paths under user/pf/ the page reads with hash 02 when it connects (rule 10): the files of each listed pack whose
@@ -151,6 +246,7 @@ function filesState(entry, placed) {
 // (filesState's of each line, beta null with none); its state, offerVersion and files are its line's.
 // listing: catalog.mjs's readListing() for the page's firmware. base: the page's own base.pack { sha256, size, version, release }.
 // unit: { hello: { baseVersion, release, canPlace }, files: unitFiles(...), placed: hashPlaced's answers }. known: catalog.mjs's knownVersions() (with the page's own records added).
+// A file's SHA-256 may be assumed from its header (rule 22): it is the page's own file's then, so the rows read it as one read.
 export function readRows({ listing, base, unit, known = new Map() }) {
   const files = new Map((unit.files || []).map((f) => [key(f.name), f]));
   const used = new Set();
@@ -390,7 +486,8 @@ function resolveWith(rows, choices, listing, base, picked, forceBase) {
   const pickedNames = new Set(picked.map((p) => key(p.name)));
   // a listed pack not on the unit that a picked file already is (one found on the unit by its header): never added beside it
   const pickedIsIt = (r) => !r.unit && !taken.has(r.key) && pickedNames.has(key(r.entry.id));
-  const same = (r) => !!(r.unit && r.unit.sha256 && r.unit.sha256 === taken.get(r.key).sha256);
+  // the same file by a fingerprint read on the unit, never by one assumed from its header (rule 22)
+  const same = (r) => !!(r.unit && r.unit.sha256 && !r.unit.shaAssumed && r.unit.sha256 === taken.get(r.key).sha256);
   // rules 16 and 17: the line each listed pack is on after the change (null with no beta line): the one its file is on
   // (the stable one for a pack not on the unit), the other where the owner pressed it; the entry of that line's file;
   // and whether the press moves a file on the unit to the other line
