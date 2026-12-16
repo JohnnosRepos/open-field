@@ -110,6 +110,8 @@ extern "C" volatile u32 op1f_usage_calls[SLOTS] OP1F_NAMED("op1f_usage_calls");
 volatile u32 op1f_usage_calls[SLOTS];
 extern "C" u32 op1f_usage_screen[SLOTS] OP1F_NAMED("op1f_usage_screen");
 u32 op1f_usage_screen[SLOTS];
+extern "C" volatile u32 op1f_usage_seq[SLOTS] OP1F_NAMED("op1f_usage_seq");
+volatile u32 op1f_usage_seq[SLOTS];                    // the ticks each card's sequencer was given, a total that only grows (module/build_r6_seq.cpp)
 extern "C" u32 op1f_usage_screen_most[SLOTS] OP1F_NAMED("op1f_usage_screen_most");
 u32 op1f_usage_screen_most[SLOTS];                     // the heaviest frame's microseconds since the last read
 
@@ -129,7 +131,7 @@ static struct {
     u32 began, began_high;                             // the cycles at the period's start, both words
     u32 busy_at;                                       // the audio handler's cycles at the period's start
     u32 frames;                                        // frames in the period so far
-    u32 sound_at[SLOTS], calls_at[SLOTS], screen_at[SLOTS];   // the totals at the period's start
+    u32 sound_at[SLOTS], calls_at[SLOTS], screen_at[SLOTS], seq_at[SLOTS];   // the totals at the period's start
     u32 off_said[SLOTS / 32];                          // a bit a slot: its pack's line `off` said
     u32 fresh;                                         // op1f_usage_new_peaks was called: the next period's figures are the peaks
     QuietGate gate;
@@ -843,6 +845,7 @@ static void period(u32 elapsed) {
         named(r, i);
         u32 cycles = added(grown(op1f_usage_sound[i].cycles, &unit.sound_at[i], elapsed), grown(op1f_usage_calls[i], &unit.calls_at[i], elapsed));
         u32 us = grown(op1f_usage_screen[i], &unit.screen_at[i], 0xffffffffu);
+        r->seq_ticks = grown(op1f_usage_seq[i], &unit.seq_at[i], 0xffffffffu);
         u32 mask, block;
         MASK_OFF(mask);                                                             // the heaviest block, read and cleared in one
         Op1fUsageSound* u = &op1f_usage_sound[i];                                   // masked instant: the last block's sum too
@@ -895,6 +898,7 @@ static void begin(u32 now, u32 high) {
         unit.sound_at[i] = op1f_usage_sound[i].cycles;
         unit.calls_at[i] = op1f_usage_calls[i];
         unit.screen_at[i] = op1f_usage_screen[i];
+        unit.seq_at[i] = op1f_usage_seq[i];
     }
     stack_begin();                                                                  // base 77
 }
@@ -1101,6 +1105,7 @@ extern "C" const Op1fUsageEvent* op1f_usage_event(unsigned back) {
 extern "C" unsigned op1f_sound_free() { return stack.line != 0 ? stack.free : SOUND_LINE; }
 extern "C" const unsigned op1f_sound_free_1 OP1F_NAMED("op1f_sound_free_1");
 const unsigned op1f_sound_free_1 = 1;
+const unsigned op1f_usage_1 = 1;
 
 // Once a frame, on the display thread: a pack's reason to be off as soon as base 70 has it (base 76: and its end, as
 // soon as base 70 has every part of it back in); a period's figures when
