@@ -1288,6 +1288,132 @@ class WhatAPackDeclares(unittest.TestCase):
         self.assertNotIn("info:", said)
 
 
+def effect_pack(name="tester", version=2, wagons=False, layer=False):
+    """A pack file made up for the tests, with a card of level 8 whose one ask is an effect 'smear', as the base reads
+    it: on delay with one value, declaring wagons or not, or a layer (the pack needs op1f_layer_1); its process four
+    bytes of zeros in the pack's own body."""
+    link, at = pb.ROOM_START, 4
+    ask = {"kind": "effect", "name": "smear", "process": "smear_process", "cycles": 2000}
+    ask.update({"layer": True} if layer else
+               {"rides": "delay", "params": [{"name": "k", "low": 0, "high": 10, "start": 1}], "wagons": wagons})
+    held = pb.asks_of_card_6([ask], 8)[0]
+    size = pb.table_bytes_of(held)
+    asks = at + pb.CARD_4_BYTES
+    table = asks + pb.ASK.size                                  # the effect's table, then its process
+    process = table + size
+    body = bytearray(process + 4)
+    pb.CARD_4.pack_into(body, at, pb.CARD_MARK, pb.CARD_4_BYTES, 8, version, name.encode("ascii"), 0, 0, 0, 0, 0, 0, link + asks, 1)
+    pb.ASK.pack_into(body, asks, 7, size, link + table)
+    words = pb.ask_table_words(held, lambda symbol: link + process)
+    raw = pb.KIND_HEAD.pack(size, b"smear", held[2], 0) + b"".join(
+        word if isinstance(word, bytes) else struct.pack("<I", word) for word in words)
+    assert len(raw) == size, (len(raw), size)
+    body[table:process] = raw
+    places = [(at + pb.CARD_3_BYTES, pb.KIND_WORD, None, link + asks), (asks + 8, pb.KIND_WORD, None, link + table),
+              (table + 56, pb.KIND_WORD, None, link + process)]
+    imports = [("op1f_level_8", True)] + ([(pb.LAYER_MARK, True)] if layer else [])
+    return pb.make3(bytes(body), link, len(body), 0, name, OS_173, (link, link), version=version, imports=imports,
+                    places=places, card_place=at, no_table=True)
+
+
+class EveryNewEffectOnWagons(unittest.TestCase):
+    """From base 81 on, every new effect runs on a host's wagons: a pack listed for the first time declares "wagons":
+    true on each of its effects but a layer, and a new version of a listed pack keeps them where its file listed before
+    declared them. Held against the listing before the change; an entry that names the same file is never refused for
+    it, and a pack whose effects never declared them keeps its new versions."""
+
+    NO = "REFUSED: tester: " + check.NO_WAGONS % "smear"
+    DROPPED = "REFUSED: tester: " + check.DROPPED_WAGONS % "smear"
+    OTHER = "fedcba9876543210fedcba9876543210fedcba98"
+
+    def held(self, entries, before_entries, served=None, **options):
+        """The listing of a base of level 8 and `entries`, held against the one before (the base and `before_entries`),
+        each file downloaded from `served`, {link: bytes}: (what the check says, whether in order)."""
+        before = dict(listing(), packs=[base_entry(8)] + list(before_entries))
+        if served is not None:
+            options.update(download=True, get=lambda url: served[url])
+        return run(dict(listing(), packs=[base_entry(8)] + list(entries)), before=before, **options)
+
+    def test_the_file_is_read_as_its_card_asks(self):
+        for data, found in ((effect_pack(), {"smear": False}), (effect_pack(wagons=True), {"smear": True}),
+                            (effect_pack(layer=True), {}), (pack(), {}), (stage_pack(), {}), (b"no pack at all", {})):
+            with self.subTest(found=found):
+                self.assertEqual(check.effect_wagons(data), found)
+        for data in (effect_pack(), effect_pack(wagons=True), effect_pack(layer=True)):
+            self.assertEqual(pb.card_faults(data), [])
+            self.assertEqual([table[4] for table in pb.ask_tables(data)], [None])
+
+    def test_a_new_entry_s_effects_declare_wagons_but_a_layer_s(self):
+        for data, in_order_then in ((effect_pack(), False), (effect_pack(wagons=True), True), (effect_pack(layer=True), True)):
+            for entry in (entry_for(data, level=8), followed_for(data)):
+                with self.subTest(wagons=check.effect_wagons(data), follows=check.FOLLOW in entry):
+                    said, in_order = self.held([entry], [], {check.raw_link(entry): data})
+                    self.assertEqual(in_order, in_order_then, said)
+                    self.assertEqual(self.NO in said.splitlines(), not in_order_then, said)
+                    if in_order_then:
+                        self.assertIn("ok: tester (listed", said)
+
+    def test_a_reserved_entry_listed_at_last_and_a_new_name_are_new_listings(self):
+        data = effect_pack()
+        entry = entry_for(data, level=8)
+        said, in_order = self.held([entry], [reserved("tester")], {check.raw_link(entry): data})
+        self.assertFalse(in_order, said)
+        self.assertIn(self.NO, said)
+        old = entry_for(effect_pack(name="old name", wagons=True), level=8)
+        renamed = entry_for(effect_pack(name="new name"), level=8, formerly="old name")
+        said, in_order = self.held([retired_entry("old name"), renamed], [old], {check.raw_link(renamed): effect_pack(name="new name")})
+        self.assertFalse(in_order, said)
+        self.assertIn("REFUSED: new name: " + check.NO_WAGONS % "smear", said)
+
+    def test_an_entry_that_names_the_same_file_is_never_refused_for_it(self):
+        data = effect_pack()
+        entry = entry_for(data, level=8)
+        said, in_order = self.held([entry], [entry], {})               # not downloaded: it did not change
+        self.assertTrue(in_order, said)
+        with tempfile.TemporaryDirectory() as folder:                   # held to its file, which it named before
+            with open(os.path.join(folder, "tester.pack"), "wb") as f:
+                f.write(data)
+            said, in_order = self.held([entry], [entry], folders=[folder])
+            self.assertTrue(in_order, said)
+            self.assertIn("ok: tester (listed, its file held)", said)
+            said, in_order = self.held([dict(entry, picture={"path": "p.png", "sha256": "0" * 64, "bytes": 10})], [entry], folders=[folder])
+            self.assertNotIn("wagons", said)                            # another picture, the same file
+            said, in_order = run(dict(listing(), packs=[base_entry(8), entry]), folders=[folder])     # no listing before
+            self.assertTrue(in_order, said)
+
+    def test_a_new_version_keeps_the_wagons_its_file_listed_before_declared(self):
+        for was, now, in_order_then in ((False, False, True), (True, False, False), (True, True, True), (False, True, True)):
+            with self.subTest(was=was, now=now):
+                old_data, new_data = effect_pack(wagons=was), effect_pack(version=3, wagons=now)
+                old = entry_for(old_data, level=8)
+                new = entry_for(new_data, level=8, commit=self.OTHER)
+                said, in_order = self.held([new], [old], {check.raw_link(old): old_data, check.raw_link(new): new_data})
+                self.assertEqual(in_order, in_order_then, said)
+                self.assertEqual(self.DROPPED in said.splitlines(), not in_order_then, said)
+                self.assertNotIn(self.NO, said)
+
+    def test_a_followed_entry_on_another_branch_keeps_them_too(self):
+        old_data, new_data = effect_pack(wagons=True), effect_pack(version=3)
+        old = followed_for(old_data)
+        for new, in_order_then in ((followed_for(new_data, follow="next", version=3), False),     # the file listed before: main's head
+                                   (followed_for(new_data, version=3), True)):                     # the same branch: no other file to compare
+            with self.subTest(follow=new["follow"]):
+                said, in_order = self.held([new], [old], {check.raw_link(old): old_data, check.raw_link(new): new_data})
+                self.assertEqual(in_order, in_order_then, said)
+                self.assertEqual(self.DROPPED in said.splitlines(), not in_order_then, said)
+
+    def test_a_file_listed_before_that_does_not_answer_is_the_entry_s_fault(self):
+        old = entry_for(effect_pack(wagons=True), level=8)
+        new_data = effect_pack(version=3)
+        new = entry_for(new_data, level=8, commit=self.OTHER)
+        said, in_order = self.held([new], [old], {check.raw_link(new): new_data})
+        self.assertFalse(in_order, said)
+        self.assertIn("REFUSED: tester: its file listed before could not be downloaded from %s" % check.raw_link(old), said)
+        said, in_order = self.held([entry_for(effect_pack(version=3, wagons=True), level=8, commit=self.OTHER)], [old],
+                                   {check.raw_link(new): effect_pack(version=3, wagons=True)})     # every effect declares them: nothing more read
+        self.assertTrue(in_order, said)
+
+
 class TheFormOfAnEntry(unittest.TestCase):
     def refused(self, entry, words):
         said, in_order = run(listing(entry))
