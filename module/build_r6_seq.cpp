@@ -71,7 +71,7 @@
 
 #include "build_r6_base.h"                             // R5: level 5's names (build_r3_base.h) and the effects unit's; R6: and the engines unit's
 #include "build_q_quiet.h"
-#include "build_b80_label.h"                            // Base 80: a label in the unit's lists
+#include "build_b82_label.h"                            // Base 82: a label in the unit's lists
 
 typedef unsigned int u32;
 typedef unsigned char u8;
@@ -99,7 +99,7 @@ typedef void* (*JsonAssignFn)(void* to, const void* from);
 typedef void (*JsonDestroyFn)(void* value);
 typedef void (*JsonTextFn)(void* value, const char* text);
 typedef void (*JsonNumberFn)(void* value, int number);
-typedef int (*JsonIntFn)(const void* value);            // Base 80: a row's number
+typedef int (*JsonIntFn)(const void* value);            // Base 82: a row's number
 typedef int (*FileSizeFn)(const char* path);
 typedef int (*FileOpenFn)(const char* path, const char* mode);
 typedef int (*FileReadFn)(void* buffer, int size, int count, int descriptor);
@@ -133,7 +133,7 @@ extern "C" void op1f_log(int level, const char* file, int line, const char* form
 #define STOCK_JSON_TEXT ((JsonTextFn)0x8c084430u)
 #define STOCK_JSON_NUMBER ((JsonNumberFn)0x8c083b1cu)
 #define STOCK_JSON_TRUTH ((JsonNumberFn)0x8c083aecu)
-#define STOCK_JSON_INT ((JsonIntFn)0x8c084840u)          // Base 80: an integer value's number, as the engines unit reads a row's id
+#define STOCK_JSON_INT ((JsonIntFn)0x8c084840u)          // Base 82: an integer value's number, as the engines unit reads a row's id
 #define STOCK_FILE_SIZE ((FileSizeFn)0x8c051f9cu)
 #define STOCK_FILE_OPEN ((FileOpenFn)0x8fc8a9d8u)
 #define STOCK_FILE_READ ((FileReadFn)0x8fc8a9a8u)
@@ -280,7 +280,7 @@ struct Registered {
 };
 static Registered reg[SEQ_MOST];
 static u32 checked;                                     // the asks were looked through (once a start)
-// Base 80: a sequencer's label, by its registration: as its table carries it (the start's thread, until it is held to the
+// Base 82: a sequencer's label, by its registration: as its table carries it (the start's thread, until it is held to the
 // list), then the text its row shows (0 for its name), which the name lookup reads; and why one it carries does not show.
 static const char* label_asked[SEQ_MOST];
 static const char* volatile labels[SEQ_MOST];
@@ -445,8 +445,8 @@ static void look_at(u32 slot, u32 number, const Op1fAsk* a) {
     r->ask = number;
     r->table = q;
     for (u32 i = 0; i < (u32)NAME_ROOM; ++i) r->name[i] = q->head.name[i];
-    u32 why = 0;                                                                    // base 80: its label, behind level 5's table
-    label_asked[count] = op1f_b80_label_in(q, a->bytes, (u32)OP1F_B80_AT_SEQUENCER, 0, &why);
+    u32 why = 0;                                                                    // base 82: its label, behind level 5's table
+    label_asked[count] = op1f_b82_label_in(q, a->bytes, (u32)OP1F_B82_AT_SEQUENCER, 0, &why);
     label_why[count] = (u8)why;
     op1f_seq_registered = count + 1;
 }
@@ -517,7 +517,7 @@ static int row_named(const void* row, const char* name) {
     return text != 0 && same_text(text, name);
 }
 
-// Base 80: 1 when an element of `seq_types` is the row of registration `n`, or (`n` -1) one of ours: known by its number
+// Base 82: 1 when an element of `seq_types` is the row of registration `n`, or (`n` -1) one of ours: known by its number
 // (`id`), never by its text, which is a label where one shows.
 static int row_ours(const void* row, int n) {
     if (kind(row) != (u32)KIND_OBJECT) return 0;
@@ -535,7 +535,7 @@ static int has_row(const void* list, int n) {
     return 0;
 }
 
-// Base 80: whether a label is a text of the unit's own rows: a row of the list as the first read holds it (the
+// Base 82: whether a label is a text of the unit's own rows: a row of the list as the first read holds it (the
 // firmware's, before the packs' rows), or one of the firmware's seven sequencers.
 static int label_theirs(const void* list, const char* label) {
     u32 count = STOCK_JSON_SIZE(list);
@@ -559,7 +559,7 @@ static void set_member(void* row, const char* key, JsonNumberFn make, const char
 static void add_row(void* document, u32 n) {
     u32 row[3];
     STOCK_JSON_MAKE(row, KIND_OBJECT);
-    set_member(row, KEY_TYPE, 0, labels[n] ? labels[n] : reg[n].name, 0);           // base 80: its label where one shows
+    set_member(row, KEY_TYPE, 0, labels[n] ? labels[n] : reg[n].name, 0);           // base 82: its label where one shows
     set_member(row, KEY_ID, STOCK_JSON_NUMBER, 0, (int)(ID_FIRST + n));
     set_member(row, KEY_SYNTH_ONLY, STOCK_JSON_TRUTH, 0, (reg[n].table->head.flags & (u32)OP1F_SEQ_SYNTH_ONLY) ? 1 : 0);
     STOCK_JSON_APPEND(STOCK_JSON_PLACE(document, KEY_LIST), row);
@@ -577,13 +577,13 @@ static SEQ_APART void sequencers_read(int answer, void* document) {
         return;
     }
     u32 count = op1f_seq_registered;
-    if (!labels_held) {                                                             // base 80: the labels held to the list as the firmware read it
+    if (!labels_held) {                                                             // base 82: the labels held to the list as the firmware read it
         labels_held = 1;
-        op1f_b80_hold(label_asked, label_why, count, reg[0].name, (u32)sizeof(Registered), STOCK_JSON_MEMBER(document, KEY_LIST), label_theirs);
+        op1f_b82_hold(label_asked, label_why, count, reg[0].name, (u32)sizeof(Registered), STOCK_JSON_MEMBER(document, KEY_LIST), label_theirs);
         for (u32 n = 0; n < count; ++n) labels[n] = label_asked[n];
     }
     for (u32 n = 0; n < count; ++n)
-        if (!has_row(STOCK_JSON_MEMBER(document, KEY_LIST), (int)n)) add_row(document, n);   // base 80: by its number, not its text
+        if (!has_row(STOCK_JSON_MEMBER(document, KEY_LIST), (int)n)) add_row(document, n);   // base 82: by its number, not its text
 }
 
 // The firmware's read of its catalog, then the packs' sequencers added to it. On the thread of the start.
@@ -724,7 +724,7 @@ static int serves(u32 n, u32 host) {
 }
 
 // The name lookup: the type of one of ours, or -1 for the firmware's own answer. And at the start (before the first
-// frame) `endless` for a host whose kept choice is registered now: that one, put back. Base 80: one of ours is found by
+// frame) `endless` for a host whose kept choice is registered now: that one, put back. Base 82: one of ours is found by
 // its label too, the text its row shows (no other row shows it or is named so).
 extern "C" int op1f_seq_type_of(const void* name) OP1F_NAMED("op1f_seq_type_of");
 extern "C" int op1f_seq_type_of(const void* name) {
@@ -1193,12 +1193,12 @@ static void say_start() {
         for (u32 n = 0; n < count; ++n)
             STOCK_LOG(3, LOG_FILE, 1, "seq: '%s' of '%s' is in the list of sequencers as number %u, %s%s%s%s", reg[n].name, pack_name(reg[n].slot), (u32)(ID_FIRST + n),
                       (reg[n].table->head.flags & (u32)OP1F_SEQ_SYNTH_ONLY) ? "for the synth only" : "for the synth and the drum",
-                      labels[n] ? ", shown as '" : "", labels[n] ? labels[n] : "", labels[n] ? "'" : "");   // base 80: its label
-        for (u32 n = 0; n < count; ++n) {                                           // base 80: a label that does not show, each
-            if (label_why[n] == (u8)OP1F_B80_TAKEN)
+                      labels[n] ? ", shown as '" : "", labels[n] ? labels[n] : "", labels[n] ? "'" : "");   // base 82: its label
+        for (u32 n = 0; n < count; ++n) {                                           // base 82: a label that does not show, each
+            if (label_why[n] == (u8)OP1F_B82_TAKEN)
                 STOCK_LOG(2, LOG_FILE, 40, "seq: the label '%s' of '%s' of '%s' is left aside: another row of the list of sequencers shows it or is named so; its row shows its name",
-                          (const char*)reg[n].table + (u32)OP1F_B80_AT_SEQUENCER, reg[n].name, pack_name(reg[n].slot));
-            else if (label_why[n] == (u8)OP1F_B80_NOT_IN_ORDER)
+                          (const char*)reg[n].table + (u32)OP1F_B82_AT_SEQUENCER, reg[n].name, pack_name(reg[n].slot));
+            else if (label_why[n] == (u8)OP1F_B82_NOT_IN_ORDER)
                 STOCK_LOG(2, LOG_FILE, 40, "seq: the label of '%s' of '%s' is left aside: it is not 1 to 15 characters of a-z, 0-9, '-' and '_'; its row shows its name",
                           reg[n].name, pack_name(reg[n].slot));
         }

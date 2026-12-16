@@ -1,4 +1,4 @@
-"""tools/pack_build.py and base 80: a label in the unit's lists, as a recipe asks for it (a sequencer, an effect, an
+"""tools/pack_build.py and base 82: a label in the unit's lists, as a recipe asks for it (a sequencer, an effect, an
 engine, an LFO layer, a drum engine), as the card's source writes it behind each kind's latest form, as a linked table
 is held to the recipe and read back; and the base's side: the header's places, the five units' rows known by their
 number.
@@ -28,7 +28,7 @@ def sequencer(**changed):
 
 
 def effect(**changed):
-    return dict({"kind": "effect", "name": "veffeq", "rides": "delay", "process": "eq_process", "cycles": 2000,
+    return dict({"kind": "effect", "name": "veffeq", "rides": "delay", "process": "eq_process", "cycles": 2000, "wagons": False,
                  "params": [{"name": "k", "low": 0, "high": 10, "start": 1}]}, **changed)
 
 
@@ -110,7 +110,7 @@ class EachKind(unittest.TestCase):
         self.assertIn("    .long 212\n" + pack_build.padded_text("veffeq", 16), text)
         self.assertIn('    .ascii "v-eq"\n    .fill 12, 1, 0\n', text)
         self.assertIn("    .long 52\n" + pack_build.padded_text("veffwob", 16), text)
-        self.assertNotIn("op1f_label", text)                 # no mark: a base before 80 shows the name
+        self.assertNotIn("op1f_label", text)                 # no mark: a base before 82 shows the name
 
     def test_every_rule(self):
         for asks, said in (([effect(label="V-eq")], "is not one the lists of effects can show"),
@@ -257,23 +257,23 @@ class TheBase(unittest.TestCase):
         self.assertIsNotNone(found)
         self.assertEqual(tuple(int(n) for n in found.groups()), tuple(pack_build.LABELLED_BYTES[k] for k in (1, 7, 8, LFO, DRUM)))
         self.assertIn("enum { OP1F_LABEL_BYTES = %d };" % pack_build.LABEL_BYTES, header)
-        units = self.read("module", "build_b80_label.h")
+        units = self.read("module", "build_b82_label.h")
         for word, kind in (("SEQUENCER", 1), ("EFFECT", 7), ("ENGINE", 8), ("LFO", LFO), ("DRUM_ENGINE", DRUM)):
-            self.assertRegex(units, r"OP1F_B80_AT_%s = %d\b" % (word, pack_build.LABEL_AT[kind]))
+            self.assertRegex(units, r"OP1F_B82_AT_%s = %d\b" % (word, pack_build.LABEL_AT[kind]))
 
     def test_each_unit_knows_its_rows_by_their_number(self):
         for unit, row_is in (("build_r6d_effects.cpp", "op1f_effects_row_is"), ("build_r6d_engines.cpp", "op1f_engines_row_is"),
                              ("build_r11_lfos.cpp", "op1f_lfos_row_is"), ("build_r21_drum.cpp", "op1f_drum_row_is")):
             with self.subTest(unit=unit):
                 text = self.read("module", unit)
-                self.assertIn('#include "build_b80_label.h"', text)
+                self.assertIn('#include "build_b82_label.h"', text)
                 body = text[text.index('extern "C" int %s(const void* row) {' % row_is):]
                 body = body[:body.index("\n}\n")]
                 self.assertIn("row_number(row)", body)
                 self.assertNotIn("KEY_TYPE", body)            # never by the row's text
                 self.assertIn("labels[", text[text.index("static void add_row("):][:800])
         seq = self.read("module", "build_r6_seq.cpp")
-        self.assertIn('#include "build_b80_label.h"', seq)
+        self.assertIn('#include "build_b82_label.h"', seq)
         self.assertIn("row_ours(row, -1)", seq)                # the catalog's write leaves the rows out by their number
         self.assertIn("has_row(list, -1)", seq)
 

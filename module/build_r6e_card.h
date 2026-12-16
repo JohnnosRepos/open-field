@@ -3478,7 +3478,7 @@ extern "C" unsigned op1f_sound_free() OP1F_NAMED("op1f_sound_free");
 //   1. op1f_riding (level 8) answers for an ask of kind OP1F_ASK_DRUM_ENGINE too: bit n is set while drum sound n
 //      (0 to 7) rides that engine and plays the drum sampler, and the sound loaded there last has been read back (a
 //      sound loaded and not read back yet answers 0 until the base's next frame reads it). From where it is called for
-//      the other kinds; it reads single words and waits for nothing. On a base before 80 it answers 0 for such an ask.
+//      the other kinds; it reads single words and waits for nothing. On a base before 78 it answers 0 for such an ask.
 //   2. op1f_drum_engine_pick(card, ask, slot): the ride of drum sound `slot` (0 to 7) on the card's drum engine `ask`,
 //      as the drum's engine list begins it when the owner picks the engine's row, for a sound that plays the drum
 //      sampler and rides no engine. The sound stays as it is: no kit is loaded or asked again, and the list's grace
@@ -3655,8 +3655,8 @@ extern "C" const unsigned op1f_key_pass_1 OP1F_NAMED("op1f_key_pass_1");
 //   static unsigned places_of_mine() { return &op1f_rack_places != 0 ? op1f_rack_places : OP1F_RACK_PLACES; }
 extern "C" const unsigned op1f_rack_places OP1F_NAMED("op1f_rack_places");
 
-// Base 80: a label in the unit's lists (module/build_b80_label.h). Up to here every word is the earlier bases' (base
-// 79's tapes and sub folders last); this part only adds behind it. No new level, kind of ask or mark.
+// Base 82: a label in the unit's lists (module/build_b82_label.h). Up to here every word is the earlier bases' (base
+// 81's places of a pack's own last); this part only adds behind it. No new level, kind of ask or mark.
 //
 // A sequencer, an effect (a layer too), a synth engine, an LFO layer or a drum engine of a pack may carry a label: the
 // text its row in the unit's list shows in place of its name ("v-eq" for "veffeq"). The name stays what the thing is
@@ -3687,7 +3687,7 @@ extern "C" const unsigned op1f_rack_places OP1F_NAMED("op1f_rack_places");
 //      own file. The lists are sorted by what they show, so a label sorts where its text does.
 //   3. A sequencer's row is found by the label too where the unit asks for a sequencer by its text; the unit keeps the
 //      sequencer's name as the choice.
-//   4. A base before 80 reads the table as the form it knows and never reads behind it: the row shows the name. A card
+//   4. A base before 82 reads the table as the form it knows and never reads behind it: the row shows the name. A card
 //      with a label names no mark, and runs on every base its other words allow.
 // A host pack that shows effects of op1f_rack_list may show an effect's label the same way: an entry's table whose head
 // says OP1F_EFFECT_LABEL_BYTES or more carries one at OP1F_EFFECT_LABEL_AT (rule 1 is the base's: the base's row may show

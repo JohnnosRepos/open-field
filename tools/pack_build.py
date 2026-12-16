@@ -500,11 +500,11 @@ MORE_AT = {8: 284, 7: 188, DRUM_PAGE: 48}                       # where the tail
 ASK_KEYS_6[7] = ASK_KEYS_6[7] + ("more",)
 ASK_KEYS_6[8] = ASK_KEYS_6[8] + ("more",)
 ASK_KEYS_6[DRUM_PAGE] = ASK_KEYS_6[DRUM_PAGE] + ("more",)
-# since base 80 (module/build_r6e_card.h, "Base 80: a label in the unit's lists"): a sequencer, an effect (a layer too), an
+# since base 82 (module/build_r6e_card.h, "Base 82: a label in the unit's lists"): a sequencer, an effect (a layer too), an
 # engine, an LFO layer or a drum engine may carry a label ({..., "label": "v-eq"}): the text its row in the unit's list
 # shows in place of its name, which stays what identifies it. 1 to 15 characters of those its name takes. Its table is
 # then the kind's latest form (0 where it asks nothing: base 44's two words, a tail of no more values, a wave of 0, a
-# drum engine of a page's zeros), then the label in 16 bytes: LABELLED_BYTES. No mark: a base before 80 reads the form
+# drum engine of a page's zeros), then the label in 16 bytes: LABELLED_BYTES. No mark: a base before 82 reads the form
 # it knows and shows the name. The tool refuses a label that one of the unit's own rows of that list shows (the names
 # the base refuses that kind), or that is the name or label of another ask of the card in the same list; the base holds
 # a label to every pack's names and labels too, and leaves aside, with a line, one that is taken (the row shows the name).
@@ -1364,12 +1364,12 @@ def asks_of_card(asks, level=4):
         out.append(ask_of_card(number, ask, out))
     if sum(1 for ask in out if ask[0] == ASK_KINDS_5["notes"]) > NOTES_MOST:
         raise ValueError("The card asks to hear the notes more than %d times: the base takes %d such asks in all and leaves the next aside" % (NOTES_MOST, NOTES_MOST))
-    card_labels(asks, out)                                  # since base 80
+    card_labels(asks, out)                                  # since base 82
     return out
 
 
 def card_labels(asks, out):
-    """Since base 80: each ask's label from the recipe put into what the card holds of it (its extra's "label"; a
+    """Since base 82: each ask's label from the recipe put into what the card holds of it (its extra's "label"; a
     sequencer's ask gains an extra), refused as the base would leave it aside: not 1 to 15 characters of those its
     kind's name takes, the text of one of the unit's own rows of its list, or the name or label of another ask of the
     card in the same list. A label the same as its own name is taken (it changes nothing)."""
@@ -1512,7 +1512,7 @@ def asks_of_card_6(asks, level):
         if effect:
             raise ValueError("Ask %d of the card, an LFO layer %r: ask %d of the card registers an effect of that name; an LFO layer's name is no "
                              "pack's effect's (module/build_r6e_card.h), so give the two their own names" % (number, ask[1], effect[0]))
-    card_labels(asks, out)                                  # since base 80
+    card_labels(asks, out)                                  # since base 82
     return out
 
 
@@ -2212,7 +2212,7 @@ def card_asks(recipe):
 
 
 def ask_words(what, name, flags, functions, extra=None):
-    """Since base 80: an ask as `check` and `card` print it (ask_level_words), and its label: ", label 'v-eq'"; a
+    """Since base 82: an ask as `check` and `card` print it (ask_level_words), and its label: ", label 'v-eq'"; a
     label read back that is not in order, ", its label not in order"."""
     said = ask_level_words(what, name, flags, functions, extra)
     if extra and extra.get("label"):
@@ -2328,13 +2328,13 @@ def ask_table_source(label, number, ask):
     words =["    .long %d" % table_bytes_of(ask), padded_text(name, 16), "    .long %d" % flags,
              "    .long %s" % ((functions.get("shown") or "0") if what == 1 else "0")]
     words += ["    .long %s" % (functions[key] or "0") for key in ASK_FUNCTIONS[what]]
-    if len(ask) > 4 and ask[4].get("label"):                # since base 80: a sequencer's label behind its 48 bytes
+    if len(ask) > 4 and ask[4].get("label"):                # since base 82: a sequencer's label behind its 48 bytes
         words.append(padded_text(ask[4]["label"], LABEL_BYTES))
     return DATA_OBJECT.format("%s_ask_%d" % (label, number), "\n".join(words) + "\n", "OBJECT")
 
 
 def ask_table_words(ask, address_of=None):
-    """Since base 80: a table's words behind its head (ask_level_words_6), and a label behind the kind's latest form: zeros
+    """Since base 82: a table's words behind its head (ask_level_words_6), and a label behind the kind's latest form: zeros
     up to LABEL_AT, then its sixteen bytes."""
     words = ask_level_words_6(ask, address_of)
     label = ask[4].get("label") if len(ask) > 4 else None
@@ -2354,7 +2354,7 @@ def ask_level_words_6(ask, address_of=None):
             return "0" if address_of is None else 0
         return symbol if address_of is None else address_of(symbol)
     if what == DRUM_PAGE:                                   # since base 43: a table that is its head alone
-        if "cycles" not in extra:                           # (since base 80 a page's extra may hold its label alone)
+        if "cycles" not in extra:                           # (since base 82 a page's extra may hold its label alone)
             return []
         return ([extra["cycles"], extra["voice_bytes"], extra["voice_align"], address(functions["render"]), address(functions.get("reset"))]     # base 63
                 + more_words(extra, address))               # since base 65: the tail at +48
@@ -2455,7 +2455,7 @@ def ascii_lines(text):
 def table_bytes_of(ask):
     """Since R3, R4: a table's bytes at its kind's level. Since R8's design: an options ask that names `open`, 712. An
     effect that names a wagon's picture (hasis), 184."""
-    if ask[0] in LABEL_AT and len(ask) > 4 and ask[4].get("label"):     # since base 80: the kind's latest form, then the label
+    if ask[0] in LABEL_AT and len(ask) > 4 and ask[4].get("label"):     # since base 82: the kind's latest form, then the label
         return LABELLED_BYTES[ask[0]]
     if ask[0] == OPTIONS and ask[3].get("open"):
         return OPTIONS_OPEN_BYTES
@@ -2704,11 +2704,11 @@ def ask_tables(data):
             out.append((kind, size, what, None, "a kind the base does not know"))
             continue
         out.append(ask_table_5(fields, body, kind, size, what))
-    return [read_label(fields, body, item) for item in out]  # since base 80
+    return [read_label(fields, body, item) for item in out]  # since base 82
 
 
 def read_label(fields, body, item):
-    """Since base 80: an ask read back (as ask_tables answers it) with the label its table carries, as base 80 reads it:
+    """Since base 82: an ask read back (as ask_tables answers it) with the label its table carries, as base 82 reads it:
     a table of its kind's LABELLED_BYTES or more whose label's first byte is not 0 carries one; in its extra as "label",
     or as "label_fault" when it is not in order (the base leaves the label aside and the row shows the name)."""
     kind, size, what, ask, wrong = item
@@ -2729,7 +2729,7 @@ def read_label(fields, body, item):
 def ask_table_5(fields, body, kind, size, what):
     """Since R3: one table of a sequencer or of the notes heard, as ask_tables answers it."""
     at = what - linked_at(fields, 0)
-    sizes = (ASK_TABLE_BYTES[kind], LABELLED_BYTES[kind]) if kind in LABEL_AT else (ASK_TABLE_BYTES[kind],)     # since base 80: a label behind
+    sizes = (ASK_TABLE_BYTES[kind], LABELLED_BYTES[kind]) if kind in LABEL_AT else (ASK_TABLE_BYTES[kind],)     # since base 82: a label behind
     if size not in sizes or not what or at < 0 or at + size > len(body):
         return (kind, size, what, None, "its table is not of its kind's %s bytes in the pack" % " or ".join("%d" % n for n in sizes))
     head_bytes, name, flags, shown = KIND_HEAD.unpack_from(body, at)
@@ -2911,7 +2911,7 @@ def ask_tables_6(data, level, layered=None, waved=None):
             out[number] = item[:4] + ("the packs ask for more LFO layers than the base takes",)
         elif any(o[0] == 7 and o[3] is not None and o[3][1] == item[3][1] for o in out):
             out[number] = item[:4] + ("its name is an effect's of its card",)
-    return [read_label(fields, body, item) for item in out]  # since base 80
+    return [read_label(fields, body, item) for item in out]  # since base 82
 
 
 def drum_page_table(fields, body, size, what, earlier):
@@ -3347,7 +3347,7 @@ def linked_asks(asks, label, has, values, body, origin, code_end, places):
         table = "%s_ask_%d" % (label, number)
         if not has(table) or values[table] % 4:
             raise ValueError(stale)
-        at, size = values[table], table_bytes_of(ask)       # since base 80: a sequencer's label behind its 48 bytes
+        at, size = values[table], table_bytes_of(ask)       # since base 82: a sequencer's label behind its 48 bytes
         row = list_at - origin + ASK.size * number
         if bytes(body[row:row + ASK.size]) != ASK.pack(what, size, at) or (row + 8, KIND_WORD, None, at) not in places:
             raise ValueError(stale)
@@ -3360,7 +3360,7 @@ def linked_asks(asks, label, has, values, body, origin, code_end, places):
             addresses[key] = values[function] if function is not None else 0
         words = [addresses.get("shown", 0)] + [addresses[key] for key in ASK_FUNCTIONS[what]]
         expected = KIND_HEAD.pack(size, name.encode("ascii"), flags, words[0]) + struct.pack("<%dI" % (len(words) - 1), *words[1:])
-        if len(ask) > 4 and ask[4].get("label"):            # since base 80
+        if len(ask) > 4 and ask[4].get("label"):            # since base 82
             expected += ask[4]["label"].encode("ascii").ljust(LABEL_BYTES, b"\0")
         if len(expected) != size or bytes(body[at - origin:at - origin + size]) != expected:
             raise ValueError(stale)

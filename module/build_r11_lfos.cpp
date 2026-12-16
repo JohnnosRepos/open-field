@@ -84,7 +84,7 @@
 #include "build_r6d_base.h"
 #include "build_b70_lost.h"                            // Base 76: a pack's wave switched off, named in the red box
 #include "build_b76_guard.h"                           // Base 76: the guard of the unit's whole sound, a part in each Budget
-#include "build_b80_label.h"                           // Base 80: a label in the unit's lists
+#include "build_b82_label.h"                           // Base 82: a label in the unit's lists
 #ifdef __GNUC__
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"     // the gate's half for the power popup, which this unit does not use
@@ -264,8 +264,8 @@ struct Layer {
     volatile u32 calls, sum, most, over;               // this period's: the audio thread writes, the display thread reads and clears masked
 };
 static Layer layers[LAYERS];
-// Base 80: a layer's label, by its number: the text its row shows (in its pack's table), 0 for its name; and why one it
-// carries does not show (OP1F_B80_...). Beside the records.
+// Base 82: a layer's label, by its number: the text its row shows (in its pack's table), 0 for its name; and why one it
+// carries does not show (OP1F_B82_...). Beside the records.
 static const char* labels[LAYERS];
 static u8 label_why[LAYERS];
 static volatile u32 layer_count;                       // the layers registered, written once at the catalog's first read
@@ -494,7 +494,7 @@ static const void* source_row(const void* list) {
     return 0;
 }
 
-// Base 80: whether a label is a text of the unit's own rows: a row of the list as the first read holds it (the unit's
+// Base 82: whether a label is a text of the unit's own rows: a row of the list as the first read holds it (the unit's
 // own, before the packs' rows), or one of the unit's own LFO kinds.
 static int label_theirs(const void* list, const char* label) {
     if (row_named(list, label) != 0) return 1;
@@ -503,7 +503,7 @@ static int label_theirs(const void* list, const char* label) {
     return 0;
 }
 
-// Base 80: a row's number in the list (its `id`), or -1 for a row with none. The base knows its own rows by it: their
+// Base 82: a row's number in the list (its `id`), or -1 for a row with none. The base knows its own rows by it: their
 // text is a label where one shows.
 static int row_number(const void* row) {
     if (kind(row) != (u32)KIND_OBJECT) return -1;
@@ -512,7 +512,7 @@ static int row_number(const void* row) {
     return STOCK_JSON_INT(id);
 }
 
-// Base 80: whether `list` holds the row of number `id`.
+// Base 82: whether `list` holds the row of number `id`.
 static int row_there(const void* list, u32 id) {
     u32 count = STOCK_JSON_SIZE(list);
     for (u32 i = 0; i < count; ++i)
@@ -549,11 +549,11 @@ static void enrol(const void* list) {
             l->budget.guard.slot = l->slot;                                         // Base 76: the guard's part's pack, before any call
             ++waves;
         }
-        u32 why = 0;                                                                // base 80: its label, behind base 47's wave
-        labels[c] = op1f_b80_label_in(l->head, l->head->bytes, (u32)OP1F_B80_AT_LFO, 1, &why);
+        u32 why = 0;                                                                // base 82: its label, behind base 47's wave
+        labels[c] = op1f_b82_label_in(l->head, l->head->bytes, (u32)OP1F_B82_AT_LFO, 1, &why);
         label_why[c] = (u8)why;
     }
-    op1f_b80_hold(labels, label_why, candidate_count, layers[0].name, (u32)sizeof(Layer), list, label_theirs);   // base 80: before any row is added
+    op1f_b82_hold(labels, label_why, candidate_count, layers[0].name, (u32)sizeof(Layer), list, label_theirs);   // base 82: before any row is added
     op1f_lfos_waves = waves;                                                        // before the objects are made, and before the count
     BARRIER();                                                                      // every record whole before the word that counts them
     layer_count = candidate_count;
@@ -562,7 +562,7 @@ static void enrol(const void* list) {
 static void add_row(void* list, u32 n, const void* source) {
     u32 row[3], value[3];
     STOCK_JSON_MAKE(row, KIND_OBJECT);
-    STOCK_JSON_TEXT(value, labels[n] ? labels[n] : layers[n].name);              // base 80: its label where one shows
+    STOCK_JSON_TEXT(value, labels[n] ? labels[n] : layers[n].name);              // base 82: its label where one shows
     STOCK_JSON_ASSIGN(STOCK_JSON_PLACE(row, KEY_TYPE), value);
     STOCK_JSON_DESTROY(value);
     STOCK_JSON_NUMBER(value, (int)((u32)ID_FIRST + n));
@@ -590,14 +590,14 @@ extern "C" void op1f_lfos_catalog_read(void* document) {
     const void* source = source_row(list);
     if (source == 0) return;
     for (u32 i = 0; i < n; ++i) {
-        if (row_there(list, (u32)ID_FIRST + i)) continue;                           // base 80: by its number, not its text
+        if (row_there(list, (u32)ID_FIRST + i)) continue;                           // base 82: by its number, not its text
         add_row(STOCK_JSON_PLACE(document, KEY_LIST), i, source);
         ++rows_added;
     }
 }
 
 // At the catalog's write, under the database's lock: only the JSON functions' readers are called.
-// Base 80: a row the base added is known by its number, ids 16 to 16 + the count - 1, whatever its text (a label).
+// Base 82: a row the base added is known by its number, ids 16 to 16 + the count - 1, whatever its text (a label).
 extern "C" int op1f_lfos_row_is(const void* row) {
     u32 n = layer_count;
     if (n == 0) return 0;
@@ -977,13 +977,13 @@ static void first_frame() {
         else
             op1f_log(3, LOG_FILE, 1, "lfo: '%s' of '%s' is a layer of the lists of LFOs, entry %u%s", layers[k].name, op1f_cards_2.slots[layers[k].slot].card->name,
                      (u32)ID_FIRST + k, drum);
-        if (labels[k])                                                              // base 80: its label, and one that does not show
+        if (labels[k])                                                              // base 82: its label, and one that does not show
             op1f_log(3, LOG_FILE, 40, "lfo: '%s' of '%s' is shown as '%s' in the lists of LFOs", layers[k].name, op1f_cards_2.slots[layers[k].slot].card->name,
                      labels[k]);
-        else if (label_why[k] == (u8)OP1F_B80_TAKEN)
+        else if (label_why[k] == (u8)OP1F_B82_TAKEN)
             op1f_log(2, LOG_FILE, 41, "lfo: the label '%s' of '%s' of '%s' is left aside: another row of the lists of LFOs shows it or is named so; its row shows its name",
-                     (const char*)layers[k].head + (u32)OP1F_B80_AT_LFO, layers[k].name, op1f_cards_2.slots[layers[k].slot].card->name);
-        else if (label_why[k] == (u8)OP1F_B80_NOT_IN_ORDER)
+                     (const char*)layers[k].head + (u32)OP1F_B82_AT_LFO, layers[k].name, op1f_cards_2.slots[layers[k].slot].card->name);
+        else if (label_why[k] == (u8)OP1F_B82_NOT_IN_ORDER)
             op1f_log(2, LOG_FILE, 41, "lfo: the label of '%s' of '%s' is left aside: it is not 1 to 15 characters of a-z, 0-9, ' ', '-' and '_'; its row shows its name",
                      layers[k].name, op1f_cards_2.slots[layers[k].slot].card->name);
     }

@@ -178,7 +178,7 @@
 #include "build_r6d_base.h"                            // R6d: base 28's shared names, level 9's and level 10's
 #include "build_b70_lost.h"                            // Base 76: a pack's effect switched off, named in the red box
 #include "build_b76_guard.h"                           // Base 76: the guard of the unit's whole sound, a part in each Budget
-#include "build_b80_label.h"                           // Base 80: a label in the unit's lists
+#include "build_b82_label.h"                           // Base 82: a label in the unit's lists
 #ifdef __GNUC__
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"     // the gate's half for the power popup: this unit is handed no frame to see it by
@@ -406,11 +406,11 @@ static Effect effects[EFFECTS];
 struct More { const Op1fParam* values; u32 count; };
 static More mores[EFFECTS];
 static Op1fRackEntry entries[EFFECTS];
-// Base 80: an effect's label, by its number: the text its row shows (in its pack's table), 0 for its name; and why one it
-// carries does not show (OP1F_B80_...). Beside the records, as the more values are.
+// Base 82: an effect's label, by its number: the text its row shows (in its pack's table), 0 for its name; and why one it
+// carries does not show (OP1F_B82_...). Beside the records, as the more values are.
 static const char* labels[EFFECTS];
 static u8 label_why[EFFECTS];
-static_assert((u32)OP1F_B80_AT_EFFECT == (u32)OP1F_EFFECT_LABEL_AT, "the label's place as the header for packs has it");
+static_assert((u32)OP1F_B82_AT_EFFECT == (u32)OP1F_EFFECT_LABEL_AT, "the label's place as the header for packs has it");
 
 // What the check found, said at the first frame.
 enum { WHY_ORDER = 1, WHY_NAME = 2, WHY_TAKEN = 3, WHY_RIDES = 4, WHY_COST = 5, WHY_FULL = 6 };
@@ -1679,13 +1679,13 @@ static const void* row_named(const void* list, const char* name) {
     return 0;
 }
 
-// Base 80: whether a label is a text of the unit's own rows: a row of the list as the first read holds it (the unit's
+// Base 82: whether a label is a text of the unit's own rows: a row of the list as the first read holds it (the unit's
 // own, before the packs' rows), or one of the unit's own effects.
 static int label_theirs(const void* list, const char* label) {
     return row_named(list, label) != 0 || stock_number(label) >= 0;
 }
 
-// Base 80: a row's number in the lists (its `id`), or -1 for a row with none. The base knows its own rows by it: their
+// Base 82: a row's number in the lists (its `id`), or -1 for a row with none. The base knows its own rows by it: their
 // text is a label where one shows.
 static int row_number(const void* row) {
     if (kind(row) != (u32)KIND_OBJECT) return -1;
@@ -1694,7 +1694,7 @@ static int row_number(const void* row) {
     return STOCK_JSON_INT(id);
 }
 
-// Base 80: whether `list` holds the row of number `id`.
+// Base 82: whether `list` holds the row of number `id`.
 static int row_there(const void* list, u32 id) {
     u32 count = STOCK_JSON_SIZE(list);
     for (u32 i = 0; i < count; ++i)
@@ -1753,12 +1753,12 @@ static void enrol(const void* list) {
         entry->pack = op1f_cards_2.slots[e->slot].card->name;
         entry->effect = t;
         entry->rides = e->type;
-        u32 why = 0;                                                                // base 80: its label, behind base 65's tail
-        labels[n] = op1f_b80_label_in(t, held->card->asks[e->ask].bytes, (u32)OP1F_B80_AT_EFFECT, 1, &why);
+        u32 why = 0;                                                                // base 82: its label, behind base 65's tail
+        labels[n] = op1f_b82_label_in(t, held->card->asks[e->ask].bytes, (u32)OP1F_B82_AT_EFFECT, 1, &why);
         label_why[n] = (u8)why;
         ++n;
     }
-    op1f_b80_hold(labels, label_why, n, effects[0].name, (u32)sizeof(Effect), list, label_theirs);   // base 80: before any row is added
+    op1f_b82_hold(labels, label_why, n, effects[0].name, (u32)sizeof(Effect), list, label_theirs);   // base 82: before any row is added
     BARRIER();                                                                      // every record whole before the word that counts them
     op1f_effects_registered = n;
 }
@@ -1777,7 +1777,7 @@ static void keep_stock_ids(const void* list) {
 static void add_row(void* list, u32 n, const void* ridden) {
     u32 row[3], value[3];
     STOCK_JSON_MAKE(row, KIND_OBJECT);
-    STOCK_JSON_TEXT(value, labels[n] ? labels[n] : effects[n].name);             // base 80: its label where one shows
+    STOCK_JSON_TEXT(value, labels[n] ? labels[n] : effects[n].name);             // base 82: its label where one shows
     STOCK_JSON_ASSIGN(STOCK_JSON_PLACE(row, KEY_TYPE), value);
     STOCK_JSON_DESTROY(value);
     STOCK_JSON_NUMBER(value, (int)((u32)ID_FIRST + n));
@@ -1804,7 +1804,7 @@ extern "C" void op1f_effects_catalog_read(void* document) {
     if (kind(list) != (u32)KIND_ARRAY) return;
     keep_stock_ids(list);                                                           // R11
     for (u32 i = 0; i < n; ++i) {
-        if (row_there(list, (u32)ID_FIRST + i)) continue;                           // base 80: by its number, not its text
+        if (row_there(list, (u32)ID_FIRST + i)) continue;                           // base 82: by its number, not its text
         const void* ridden = row_named(list, is_layer(&effects[i]) ? STOCK_NAMES[0] : effects[i].rides);   // R11: a layer's defaults, delay's
         if (ridden == 0) continue;
         add_row(STOCK_JSON_PLACE(document, KEY_LIST), i, ridden);
@@ -1812,7 +1812,7 @@ extern "C" void op1f_effects_catalog_read(void* document) {
     }
 }
 
-// Base 80: a row the base added is known by its number, ids 15 to 15 + the count - 1, whatever its text (a label).
+// Base 82: a row the base added is known by its number, ids 15 to 15 + the count - 1, whatever its text (a label).
 extern "C" int op1f_effects_row_is(const void* row) {
     u32 n = op1f_effects_registered;
     if (n == 0) return 0;
@@ -2169,12 +2169,12 @@ static void first_frame() {
     for (u32 k = 0; k < n && k < (u32)SAID_ONE_BY_ONE; ++k)
         op1f_log(3, LOG_FILE, 1, "effect: '%s' of '%s' stands on %s, entry %u of the lists, %u cycles a block declared%s%s%s", effects[k].name,
                  op1f_cards_2.slots[effects[k].slot].card->name, is_layer(&effects[k]) ? "the unit's own effect, a layer" : effects[k].rides, (u32)ID_FIRST + k,
-                 effects[k].cycles, labels[k] ? ", shown as '" : "", labels[k] ? labels[k] : "", labels[k] ? "'" : "");   // base 80: its label
-    for (u32 k = 0; k < n; ++k) {                                                   // base 80: a label that does not show, each
-        if (label_why[k] == (u8)OP1F_B80_TAKEN)
+                 effects[k].cycles, labels[k] ? ", shown as '" : "", labels[k] ? labels[k] : "", labels[k] ? "'" : "");   // base 82: its label
+    for (u32 k = 0; k < n; ++k) {                                                   // base 82: a label that does not show, each
+        if (label_why[k] == (u8)OP1F_B82_TAKEN)
             op1f_log(2, LOG_FILE, 40, "effect: the label '%s' of '%s' of '%s' is left aside: another row of the lists shows it or is named so; its row shows its name",
-                     (const char*)effects[k].table + (u32)OP1F_B80_AT_EFFECT, effects[k].name, op1f_cards_2.slots[effects[k].slot].card->name);
-        else if (label_why[k] == (u8)OP1F_B80_NOT_IN_ORDER)
+                     (const char*)effects[k].table + (u32)OP1F_B82_AT_EFFECT, effects[k].name, op1f_cards_2.slots[effects[k].slot].card->name);
+        else if (label_why[k] == (u8)OP1F_B82_NOT_IN_ORDER)
             op1f_log(2, LOG_FILE, 40, "effect: the label of '%s' of '%s' is left aside: it is not 1 to 15 characters of a-z, 0-9, ' ', '-' and '_'; its row shows its name",
                      effects[k].name, op1f_cards_2.slots[effects[k].slot].card->name);
     }
