@@ -915,6 +915,21 @@ int main() {
         next_period(1600000000u);
         CHECK(stack.peak_age >= 6233000u && stack.peak_age <= 6235000u);
     }
+    {
+        CASE("base 76: a card's sequencer ticks, the period's growth, across a wrap of the total");
+        fresh_start();
+        op1f_usage_seq[1] = 0xfffffff0u;
+        unit.seq_at[1] = 0xfffffff0u;
+        next_period(1600000000u);
+        op1f_usage_seq[1] += 100u;                      // 100 ticks, wrapped
+        op1f_usage_seq[2] += 7u;
+        next_period(1600000000u);
+        CHECK(op1f_usage_of(1)->seq_ticks == 100u);
+        CHECK(op1f_usage_of(2)->seq_ticks == 7u);
+        CHECK(op1f_usage_of(0)->seq_ticks == 0u);
+        next_period(1600000000u);                       // not running: 0 again
+        CHECK(op1f_usage_of(1)->seq_ticks == 0u);
+    }
     if (failures == 0) printf("usage host test: ok, %d cases\n", cases);
     else printf("usage host test: %d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;

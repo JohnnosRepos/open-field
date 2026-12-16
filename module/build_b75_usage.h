@@ -37,6 +37,8 @@ struct Op1fUsage {
     unsigned short sound_history[OP1F_USAGE_HISTORY];   // per mille, oldest first
     unsigned short screen_history[OP1F_USAGE_HISTORY];
     char name[16];                           // the card's name, zero padded, as base 70 names it
+    unsigned seq_ticks;                      // the ticks its sequencer was given in the period (0: not running; the
+                                             // period is 4 s). Past `name`, so a pack built before it reads the rest as before.
 };
 
 struct Op1fUsageAll {

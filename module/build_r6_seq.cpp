@@ -316,6 +316,7 @@ static volatile u32 told_on[2];                         // the pack was told ON 
 
 // A period's counts, per registration and per card's slot (refused).
 static volatile u32 counts[SEQ_MOST][6];
+extern "C" volatile u32 op1f_usage_seq[] OP1F_NAMED("op1f_usage_seq");   // module/build_b75_usage.cpp: a card's ticks, for the usage record
 static volatile u32 refused[OP1F_SLOTS_MOST];
 enum { C_TICKS = 0, C_KEYS = 1, C_TAKEN = 2, C_ONS = 3, C_OFFS = 4, C_ENDED = 5 };
 
@@ -815,6 +816,7 @@ static void seq_tick(Player* p, u32 pulse) {
     u32 next = last < 0 ? pulse : ((u32)last + 1u == (u32)PULSE_WRAP ? 0u : (u32)last + 1u);
     last_pulse[host] = (int)pulse;
     ++counts[n][C_TICKS];
+    ++op1f_usage_seq[reg[n].slot];                                                  // the usage's per-card count
     if (q->tick) {
         Op1fTick t;
         t.bytes = sizeof(Op1fTick);
