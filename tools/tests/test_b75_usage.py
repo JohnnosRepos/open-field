@@ -124,5 +124,17 @@ class Usage(unittest.TestCase):
                 self.assertEqual(sources.count("module/%s.cpp" % name), 1, (header, name))
                 self.assertTrue(os.path.exists(os.path.join(MODULE, name + ".cpp")), (header, name))
 
+    def test_what_packs_are_told_to_use_is_exported(self):
+        # op1f_usage_of was declared OP1F_NAMED for packs but never in packs/base.json, so the usage pack's weak
+        # import was 0 on every base. Every name the header gives packs must be declared there, defined, and exported once.
+        exports = load("packs", "base.json")["exports"]
+        header, source = load("module", "build_b75_usage.h"), load("module", "build_b75_usage.cpp")
+        for name in ("op1f_usage_of", "op1f_usage_all", "op1f_usage_1", "op1f_sound_free", "op1f_sound_free_1"):
+            self.assertEqual(exports.count(name), 1, name + " is not exported by packs/base.json")
+            self.assertIn('OP1F_NAMED("%s")' % name, header + load("module", "build_r6e_card.h"), name)
+            self.assertRegex(source, r"\b%s\b\s*(\(|=)" % name, name)
+        self.assertIn("const unsigned op1f_usage_1 = 1;", source)
+        self.assertIn("`op1f_usage_1`", load("docs", "base.md"))
+
 if __name__ == "__main__":
     unittest.main()

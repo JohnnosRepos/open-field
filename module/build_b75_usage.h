@@ -1,6 +1,6 @@
 // Base 75: what each pack costs, measured while the unit runs, never what a pack declares. The measuring unit
 // (module/build_b75_usage.cpp) keeps one record a card; the page under PERFS in the settings (module/build_b75_perfs.cpp)
-// reads them. Nothing here is a pack's to call. Taken in after one of the base's card headers, which names OP1F_NAMED.
+// reads them. Only op1f_usage_of, op1f_usage_all and the mark op1f_usage_1 are a pack's to call (exported); the rest is the base's own. Taken in after one of the base's card headers, which names OP1F_NAMED.
 //
 // The measuring unit fills the records on the display thread, once a period of the base's counters, from what the
 // other units already count: a pack's sound stages, effects, engines, drum voices, LFO waves and the other calls it
@@ -49,6 +49,8 @@ struct Op1fUsageAll {
     unsigned count;                          // records in use: op1f_usage_of(0 .. count - 1)
 };
 
+// For packs (mark op1f_usage_1: not 0 where op1f_usage_of and op1f_usage_all are exported).
+extern "C" const unsigned op1f_usage_1 OP1F_NAMED("op1f_usage_1");
 // The record of the card in slot `slot` of the base's list of cards, or 0 past the last one.
 extern "C" const Op1fUsage* op1f_usage_of(unsigned slot) OP1F_NAMED("op1f_usage_of");
 // The unit's totals.

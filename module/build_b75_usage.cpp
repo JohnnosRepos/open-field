@@ -1101,6 +1101,7 @@ extern "C" const Op1fUsageEvent* op1f_usage_event(unsigned back) {
 extern "C" unsigned op1f_sound_free() { return stack.line != 0 ? stack.free : SOUND_LINE; }
 extern "C" const unsigned op1f_sound_free_1 OP1F_NAMED("op1f_sound_free_1");
 const unsigned op1f_sound_free_1 = 1;
+const unsigned op1f_usage_1 = 1;
 
 // Once a frame, on the display thread: a pack's reason to be off as soon as base 70 has it (base 76: and its end, as
 // soon as base 70 has every part of it back in); a period's figures when
