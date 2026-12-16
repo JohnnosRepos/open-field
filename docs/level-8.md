@@ -59,6 +59,10 @@ The tool generates an `Op1fEffect` struct:
 
 **List order and numbering.** The firmware sorts effect lists alphabetically by name, so pack effects appear interspersed with built-in ones (`crush` before `cwo`, `ping` between `phone` and `punch`). At each boot, the base assigns each pack effect an ID starting at 15 (built-in effects use lower IDs), ordered by pack filename and then ask order within each card. Any pack that persists an effect selection must store its name, never its numeric ID.
 
+### A label in the lists (base 82)
+
+`"label": "v-eq"` shows `v-eq` in the lists of effects in place of the name. The tool puts the label at the end of the table (212 bytes; the label at +196, behind base 65's more values, which stay 0 when the effect has none). It applies to an effect that is a [layer](layers.md) too. The label is what the list shows; everything else keeps the name: the saved sound or choice, other packs' lookups, the log's other lines. A label must be 1–15 characters of those the name takes. The base leaves it aside, logs a line and shows the name instead in two cases: the label is not in order, or it matches the text of another row in the same list (a stock row, another pack's name, or a label registered earlier). The pack tool refuses such a label at build time, as far as it can see: the stock rows, and the card's own asks. A table without a label, or a base before 82 (which reads only the bytes it knows), shows the name. The base knows its own rows by their number (`id`), never by the text they show. The firmware sorts the list by the text shown, so a labelled effect sits where its label sorts.
+
 ## What your effect stands on
 
 Every pack effect rides on one of eight built-in effects: `delay`, `grid`, `punch`, `phone`, `spring`, `nitro`, `cwo`, or `terminal`. That stock effect is what the firmware saves in patch files: its name, its four knob values (within that stock effect's ranges), and **bypassed (off)**. The base separately records which pack effect is assigned and whether it is enabled, storing this alongside presets and in a small dedicated state file for each slot.
@@ -324,6 +328,8 @@ Places are formatted as `synth 1`–`synth 8`, `drum 1`–`drum 8`, and `the mas
 | `effect: '<name>' of '<pack>' stands on <effect>, entry <n> of the lists, <c> cycles a block declared` | Effect registered in the lists (logged once per boot) |
 | `effect: <k> more in the unit's lists of effects, ids <a> to <b>, from '<x>' to '<y>'` | Summary line for the effects past the 16th (from base 49; the first 16 get one line each), so that many effects do not push the first boot lines out of the log file |
 | `effect: '<name>' of '<pack>' is left aside: ...` | Registration rejected: invalid name, underlying effect, cycle budget, or table, or the base already holds 128 pack effects (before base 49, the 16-effect limit) |
+| `effect: ..., shown as '<label>'` | From base 82, the end of the registration line of an effect with a label |
+| `effect: the label '<label>' of '<name>' of '<pack>' is left aside: ...` | From base 82, the label was refused, either because it is not in order or because another row of the lists shows it or is named so. The row shows the name |
 | `effect: the knob rows of <effect>: ...` | Knob ranges of the underlying built-in effect, as held by the firmware (logged once per boot) |
 | `effect: <place> rides '<name>'` | Effect selected at `<place>`, or restored there at boot |
 | `effect: <place> rides nothing now: ...` | Effect detached: another effect was selected, a patch without it was loaded, or the firmware replaced it |

@@ -1,6 +1,8 @@
 // Host test of the base's drum unit (module/build_r21_drum.cpp), base 78: the rides of a card's own drum engine
 // (op1f_drum_riding, which op1f_riding hands a drum engine ask to, and op1f_drum_engine_pick: its answers, a sound of
-// another engine or of dbox left as it is, no grace of its own and none left over from an earlier pick in the list).
+// another engine or of dbox left as it is, no grace of its own and none left over from an earlier pick in the list);
+// and a label (module/build_b82_label.h): the text the row shows, one taken by another name left aside with a line, and
+// the base's rows known by their number, not their text.
 // Built for a 32-bit target, once for every case:
 //   em++ -std=c++17 -DOP1F_HOST -I module tools/tests/host/drum_rides_test.cpp -o <out>.js && node <out>.js
 // tools/tests/test_drum_rides.py runs it. VERBOSE=1 prints the base's lines.
@@ -12,7 +14,7 @@
 typedef unsigned int u32;
 typedef unsigned char u8;
 
-static int failures, lines, masks_open;
+static int failures, lines, masks_open, label_aside, label_shown;
 static char last_line[300];
 static bool verbose = getenv("VERBOSE") != 0;
 
@@ -32,12 +34,21 @@ static void mock_mask_on(u32 was) { if (was == 0x55u) --masks_open; }
 struct Value { const void* p; u8 kind, pad[7]; };
 static_assert(sizeof(Value) == 12, "a value is twelve bytes");
 static Value doc = {0, 7}, list = {0, 6}, dbox_row = {0, 7}, dbox_type = {"dbox", 4}, none = {0, 0}, scratch = {0, 0};
+// Base 82: two rows as the catalog's write is handed them: one of the base's, its number 33 and its text a label; one
+// with the same text and a number of the unit's own.
+static Value ours_row = {0, 7}, ours_id = {(const void*)33, 1}, theirs_row = {0, 7}, theirs_id = {(const void*)5, 1}, label_type = {"tk", 4};
 static int rows_added;
+static char texts[8][16];                              // the texts of the rows added, in their order
+static int text_count;
 static const void* mock_json_member(const void* v, const char* key) {
     if (v == &doc && !strcmp(key, "drum_types")) return &list;
     if (v == &dbox_row && !strcmp(key, "type")) return &dbox_type;
+    if ((v == &ours_row || v == &theirs_row) && !strcmp(key, "type")) return &label_type;
+    if (v == &ours_row && !strcmp(key, "id")) return &ours_id;
+    if (v == &theirs_row && !strcmp(key, "id")) return &theirs_id;
     return &none;
 }
+static int mock_json_int(const void* v) { return (int)(long)((const Value*)v)->p; }
 static u32 mock_json_size(const void* v) { return v == &list ? 1u : 0u; }
 static const void* mock_json_element(const void* v, u32 i) { return v == &list && i == 0 ? &dbox_row : &none; }
 static void mock_json_make(void*, int) {}
@@ -45,7 +56,7 @@ static void* mock_json_place(void* v, const char*) { return v == &doc ? (void*)&
 static void* mock_json_append(void* v, const void*) { if (v == &list) ++rows_added; return &scratch; }
 static void* mock_json_assign(void* to, const void*) { return to; }
 static void mock_json_destroy(void*) {}
-static void mock_json_text(void*, const char*) {}
+static void mock_json_text(void*, const char* text) { if (text_count < 8) strncpy(texts[text_count++], text, 15); }
 static void mock_json_number(void*, int) {}
 
 // The firmware's answer for the row the list opens on (the sound's kit), and its pick: each pick handed on kept.
@@ -61,9 +72,15 @@ static void mock_pick(u32 id, u32 slot) { if (pick_count < 64) picks[pick_count]
 #include "../../../module/build_r21_drum.cpp"
 
 // The cards: slot 0 "pa" with the drum engine "tick" (engine 0, id 32), slot 1 "pb" with "tock" (engine 1, id
-// 33) as its second ask (its first a kind the drum unit does not take), slot 2 "pc" with no drum engine.
-static Op1fKindHead tick = {28, "tick", 0, 0}, tock = {28, "tock", 0, 0};
-static Op1fAsk asks_a[1] = {{12, 28, &tick}}, asks_b[2] = {{1, 28, &tock}, {12, 28, &tock}}, asks_c[1] = {{1, 28, &tock}};
+// 33) as its second ask (its first a kind the drum unit does not take), slot 2 "pc" with no drum engine. Base 82: each
+// table carries a label (a drum engine of a page: its head, zeros to +56, the label): tick's "tock", tock's name, left
+// aside; tock's "tk", shown.
+struct Labelled { Op1fKindHead head; u8 zeros[28]; char label[16]; };
+static_assert(sizeof(Labelled) == 72, "a drum engine with a label is 72 bytes");
+static Labelled tick_t = {{72, "tick", 0, 0}, {0}, "tock"}, tock_t = {{72, "tock", 0, 0}, {0}, "tk"};
+static Op1fKindHead& tick = tick_t.head;
+static Op1fKindHead& tock = tock_t.head;
+static Op1fAsk asks_a[1] = {{12, 72, &tick}}, asks_b[2] = {{1, 28, &tock}, {12, 72, &tock}}, asks_c[1] = {{1, 28, &tock}};
 static Op1fCard card_a, card_b, card_c;
 Op1fCards2 op1f_cards_2;
 static u32 calling;                                    // the card's slot + 1 whose frame function is called, or 0
@@ -73,6 +90,8 @@ extern "C" u32 op1f_cards_calling() { return calling; }
 extern "C" void op1f_log(int level, const char*, int, const char* format, ...) {
     ++lines;
     va_list a; va_start(a, format); vsnprintf(last_line, sizeof last_line, format, a); va_end(a);
+    if (strstr(last_line, "drum: the label 'tock' of 'tick' of 'pa' is left aside: another row")) ++label_aside;   // base 82
+    if (strstr(last_line, "drum: 'tock' of 'pb' rides the drum sampler, entry 33 of the drum's engine list, shown as 'tk'")) ++label_shown;
     if (verbose) fprintf(stderr, "[%d] %s\n", level, last_line);
 }
 
@@ -116,7 +135,11 @@ int main() {
     mock_types[2] = 10;                                                     // drum 3 plays dbox
     op1f_drum_catalog_read(&doc);
     CHECK(drum_count == 2 && rows_added == 2);
+    // Base 82: the rows show tick's name (its label is tock's name) and tock's label; the base knows its row by number.
+    CHECK(text_count == 2 && !strcmp(texts[0], "tick") && !strcmp(texts[1], "tk"));
+    CHECK(op1f_drum_row_is(&ours_row) == 1 && op1f_drum_row_is(&theirs_row) == 0 && op1f_drum_row_is(&dbox_row) == 0);
     step(2);
+    CHECK(label_aside == 1 && label_shown == 1);
 
     // The owner picks tick on drum 1 (a kit) in the list, and closes it.
     mock_screen = 45;

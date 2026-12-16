@@ -1,6 +1,6 @@
 // Base 75: what each pack costs, measured while the unit runs, never what a pack declares. The measuring unit
 // (module/build_b75_usage.cpp) keeps one record a card; the page under PERFS in the settings (module/build_b75_perfs.cpp)
-// reads them. Nothing here is a pack's to call. Taken in after one of the base's card headers, which names OP1F_NAMED.
+// reads them. Only op1f_usage_of, op1f_usage_all and the mark op1f_usage_1 are a pack's to call (exported); the rest is the base's own. Taken in after one of the base's card headers, which names OP1F_NAMED.
 //
 // The measuring unit fills the records on the display thread, once a period of the base's counters, from what the
 // other units already count: a pack's sound stages, effects, engines, drum voices, LFO waves and the other calls it
@@ -31,12 +31,14 @@ struct Op1fUsage {
     unsigned screen_now, screen_peak;        // per mille: the period's average of the display thread, the heaviest frame's
     unsigned itself;                         // bytes: the pack's loaded code and zeroed data
     unsigned working;                        // bytes of working memory it holds now (asks at the start, effect and
-                                             // engine blocks it owns)
+                                             // engine blocks it owns, live on-demand blocks)
     unsigned short off;                      // 0 while it runs, else an OP1F_LOST_* reason
     unsigned short parts;                    // how many of its parts run on the sound's thread (stages, effects, ...)
     unsigned short sound_history[OP1F_USAGE_HISTORY];   // per mille, oldest first
     unsigned short screen_history[OP1F_USAGE_HISTORY];
     char name[16];                           // the card's name, zero padded, as base 70 names it
+    unsigned seq_ticks;                      // the ticks its sequencer was given in the period (0: not running; the
+                                             // period is 4 s). Past `name`, so a pack built before it reads the rest as before.
 };
 
 struct Op1fUsageAll {
@@ -49,6 +51,8 @@ struct Op1fUsageAll {
     unsigned count;                          // records in use: op1f_usage_of(0 .. count - 1)
 };
 
+// For packs (mark op1f_usage_1: not 0 where op1f_usage_of and op1f_usage_all are exported).
+extern "C" const unsigned op1f_usage_1 OP1F_NAMED("op1f_usage_1");
 // The record of the card in slot `slot` of the base's list of cards, or 0 past the last one.
 extern "C" const Op1fUsage* op1f_usage_of(unsigned slot) OP1F_NAMED("op1f_usage_of");
 // The unit's totals.

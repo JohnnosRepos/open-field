@@ -3678,4 +3678,59 @@ extern "C" const unsigned op1f_key_pass_1 OP1F_NAMED("op1f_key_pass_1");
 //   static unsigned places_of_mine() { return &op1f_rack_places != 0 ? op1f_rack_places : OP1F_RACK_PLACES; }
 extern "C" const unsigned op1f_rack_places OP1F_NAMED("op1f_rack_places");
 
+// Base 82: a label in the unit's lists (module/build_b82_label.h). Up to here every word is the earlier bases' (base
+// 81's places of a pack's own last); this part only adds behind it. No new level, kind of ask or mark.
+//
+// A sequencer, an effect (a layer too), a synth engine, an LFO layer or a drum engine of a pack may carry a label: the
+// text its row in the unit's list shows in place of its name ("v-eq" for "veffeq"). The name stays what the thing is
+// everywhere else: the base's members kept with the sounds and the master (op1f_effect, op1f_engine, op1f_more), the
+// choice of sequencers the base keeps, the folder of an engine's sounds, op1f_rack_list's entries, a host's wagons, the
+// lines, and every helper that finds a thing by its name. A sound saved before a pack takes a label plays as before.
+//
+// Where it stands: behind the kind's latest form, the head's `bytes` the whole. A table that carries a label carries
+// every field of that form, 0 where it asks nothing (base 44's two words, a tail of no more values, a wave of 0):
+//   a sequencer     level 5's Op1fSequencer (48 bytes), then the label: OP1F_SEQUENCER_LABEL_BYTES, 64
+//   an effect       base 65's Op1fEffectMore (196 bytes), then the label: OP1F_EFFECT_LABEL_BYTES, 212
+//   a synth engine  base 65's Op1fEngineMore (292 bytes), then the label: OP1F_ENGINE_LABEL_BYTES, 308
+//   an LFO layer    base 47's Op1fLfoWave (36 bytes), then the label: OP1F_LFO_LABEL_BYTES, 52
+//   a drum engine   base 65's Op1fDrumVoicesMore (56 bytes; a drum engine of a page only: its head, then 0), then the
+//                   label: OP1F_DRUM_ENGINE_LABEL_BYTES, 72
+// The label: 1 to 15 characters of those its kind's name takes (a-z, 0-9, '-' and '_', and ' ' but for a sequencer),
+// zero padded to 16 bytes; a first byte of 0 says none, and the row shows the name.
+//
+// The rules:
+//   1. A label shows only where nothing else of its list shows it or is named so: none of the unit's own rows of that
+//      list (the list as the unit's catalog holds it, and the names the base refuses for that kind), no name of another
+//      pack's thing in the same list, no label that showed before it. Labels are held in the order of registration (the
+//      packs' file names, then each card's asks), so an earlier pack's label shows. A label that is taken, or that is not
+//      in order, is left aside with a line ("... the label '<label>' of '<name>' of '<pack>' is left aside: ..."), and
+//      its row shows the name. The thing itself is registered as without a label.
+//   2. Only the row's text changes. The base knows its rows by their number in the list (`id`), never by their text:
+//      where it adds them at each read of the catalog and where it leaves them out of what the unit writes back to its
+//      own file. The lists are sorted by what they show, so a label sorts where its text does.
+//   3. A sequencer's row is found by the label too where the unit asks for a sequencer by its text; the unit keeps the
+//      sequencer's name as the choice.
+//   4. A base before 82 reads the table as the form it knows and never reads behind it: the row shows the name. A card
+//      with a label names no mark, and runs on every base its other words allow.
+// A host pack that shows effects of op1f_rack_list may show an effect's label the same way: an entry's table whose head
+// says OP1F_EFFECT_LABEL_BYTES or more carries one at OP1F_EFFECT_LABEL_AT (rule 1 is the base's: the base's row may show
+// the name where the label is taken).
+enum { OP1F_LABEL_BYTES = 16 };
+enum { OP1F_SEQUENCER_LABEL_AT = 48, OP1F_EFFECT_LABEL_AT = 196, OP1F_ENGINE_LABEL_AT = 292, OP1F_LFO_LABEL_AT = 36, OP1F_DRUM_ENGINE_LABEL_AT = 56 };
+enum { OP1F_SEQUENCER_LABEL_BYTES = 64, OP1F_EFFECT_LABEL_BYTES = 212, OP1F_ENGINE_LABEL_BYTES = 308, OP1F_LFO_LABEL_BYTES = 52,
+       OP1F_DRUM_ENGINE_LABEL_BYTES = 72 };
+
+// The tables with a label: what the ask points at, the head's `bytes` the size below.
+struct Op1fSequencerLabelled { Op1fSequencer sequencer; char label[OP1F_LABEL_BYTES]; };       // 64 bytes
+struct Op1fEffectLabelled { Op1fEffectMore effect; char label[OP1F_LABEL_BYTES]; };            // 212 bytes
+struct Op1fEngineLabelled { Op1fEngineMore engine; char label[OP1F_LABEL_BYTES]; };            // 308 bytes
+struct Op1fLfoLabelled { Op1fLfoWave lfo; char label[OP1F_LABEL_BYTES]; };                     // 52 bytes
+struct Op1fDrumEngineLabelled { Op1fDrumVoicesMore engine; char label[OP1F_LABEL_BYTES]; };    // 72 bytes
+static_assert(sizeof(Op1fSequencerLabelled) == OP1F_SEQUENCER_LABEL_BYTES && OP1F_PLACE_IN(Op1fSequencerLabelled, label) == OP1F_SEQUENCER_LABEL_AT &&
+              sizeof(Op1fEffectLabelled) == OP1F_EFFECT_LABEL_BYTES && OP1F_PLACE_IN(Op1fEffectLabelled, label) == OP1F_EFFECT_LABEL_AT &&
+              sizeof(Op1fEngineLabelled) == OP1F_ENGINE_LABEL_BYTES && OP1F_PLACE_IN(Op1fEngineLabelled, label) == OP1F_ENGINE_LABEL_AT &&
+              sizeof(Op1fLfoLabelled) == OP1F_LFO_LABEL_BYTES && OP1F_PLACE_IN(Op1fLfoLabelled, label) == OP1F_LFO_LABEL_AT &&
+              sizeof(Op1fDrumEngineLabelled) == OP1F_DRUM_ENGINE_LABEL_BYTES && OP1F_PLACE_IN(Op1fDrumEngineLabelled, label) == OP1F_DRUM_ENGINE_LABEL_AT,
+              "a label stands behind each kind's latest form");
+
 #endif
