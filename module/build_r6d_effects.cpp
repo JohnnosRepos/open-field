@@ -515,6 +515,44 @@ static u32 rack_asked[CARDS][RACK_PLACES];
 // thread's.
 static volatile u32 rack_tried[CARDS][RACK_PLACES];
 enum { RACK_PAUSE = 2 };
+// Base 81: a host's places 8 to 31 (RACK_PLACES_MOST, op1f_rack_places), from a pool of RACK_MORE_TABLES tables of the
+// same three words (24 places each): a card is given one the first time op1f_rack_ready asks for a place past 7, and
+// keeps it until the unit starts again; once the pool is spent, a card has places 0 to 7 alone. rack_more[slot], the
+// card's table + 1 (0 for none), goes from 0 to its number once, on the display thread, after the table is clear, and
+// is never cleared: the audio thread reads it as it reads the places. Every read and write of a place's three words
+// goes through rack_cur_at, rack_asked_at and rack_tried_at (0 for a place past 7 of a card with no table).
+enum { RACK_PLACES_MOST = 32, RACK_MORE = RACK_PLACES_MOST - RACK_PLACES, RACK_MORE_TABLES = 4 };
+static_assert((u32)RACK_PLACES == 8u && (u32)CARDS % 32u == 0 && (u32)CARDS <= 255u, "places 0 to 7 in the card's own table, a bit a card");
+static volatile u8 rack_more_current[RACK_MORE_TABLES][RACK_MORE];
+static u32 rack_more_asked[RACK_MORE_TABLES][RACK_MORE];
+static volatile u32 rack_more_tried[RACK_MORE_TABLES][RACK_MORE];
+static volatile u8 rack_more[CARDS];                   // the card's table + 1, 0 for none
+static u32 rack_more_given;                            // the tables given
+static u32 rack_more_said[(u32)CARDS >> 5];            // a bit a card: its line of no table said
+
+static volatile u8* rack_cur_at(u32 slot, u32 which) {
+    if (which < (u32)RACK_PLACES) return &rack_current[slot][which];
+    u32 t = rack_more[slot];
+    return t != 0 ? &rack_more_current[t - 1u][which - (u32)RACK_PLACES] : (volatile u8*)0;
+}
+
+static u32* rack_asked_at(u32 slot, u32 which) {
+    if (which < (u32)RACK_PLACES) return &rack_asked[slot][which];
+    u32 t = rack_more[slot];
+    return t != 0 ? &rack_more_asked[t - 1u][which - (u32)RACK_PLACES] : (u32*)0;
+}
+
+static volatile u32* rack_tried_at(u32 slot, u32 which) {
+    if (which < (u32)RACK_PLACES) return &rack_tried[slot][which];
+    u32 t = rack_more[slot];
+    return t != 0 ? &rack_more_tried[t - 1u][which - (u32)RACK_PLACES] : (volatile u32*)0;
+}
+
+// The record + 1 the place runs, 0 for none (also for a place past 7 of a card with no table). Any thread.
+static u32 rack_cur(u32 slot, u32 which) {
+    volatile u8* at = rack_cur_at(slot, which);
+    return at != 0 ? (u32)*at : 0u;
+}
 
 // What other threads tell the display thread: a bit a place, set and taken under a mask.
 static volatile u32 picked;                            // a ride begun by a pick
@@ -2165,7 +2203,8 @@ static void call_reset(const Effect* e, u32 place, void* state) {
 
 // R16: until when, by where: a place of the unit's (re-armed by a pick there, place_rearm), a run inside a pack (re-armed
 // by the pack's new pick at its place after another, op1f_rack_ready). Base 76: the widest line, a run's line 11 (the
-// guard's) with its numbers at their widest, is 221 characters: 257 with the logger's prefix of 36.
+// guard's) with its numbers at their widest, is 222 characters: 258 with the logger's prefix of 36 (base 81: a place
+// of two digits).
 static const char UNTIL_PLACE[] = "an effect is picked there again";
 static const char UNTIL_RUN[] = "it is picked there again";
 
@@ -2300,6 +2339,11 @@ static void rack_look() {
             u32 r = rack_current[c][w];
             if (r != 0 && r <= rack_count) now[r - 1u] = 1;
         }
+    for (u32 t = 0; t < (u32)RACK_MORE_TABLES; ++t)                                 // base 81: and the places past 7
+        for (u32 w = 0; w < (u32)RACK_MORE; ++w) {
+            u32 r = rack_more_current[t][w];
+            if (r != 0 && r <= rack_count) now[r - 1u] = 1;
+        }
     for (u32 i = 0; i < rack_count; ++i) {
         if (now[i]) rack_was[i] = 2;
         else if (rack_was[i]) --rack_was[i];
@@ -2310,6 +2354,9 @@ static int rack_idle(u32 i) {
     for (u32 c = 0; c < (u32)CARDS; ++c)
         for (u32 w = 0; w < (u32)RACK_PLACES; ++w)
             if (rack_current[c][w] == i + 1u) return 0;
+    for (u32 t = 0; t < (u32)RACK_MORE_TABLES; ++t)                                 // base 81: and the places past 7
+        for (u32 w = 0; w < (u32)RACK_MORE; ++w)
+            if (rack_more_current[t][w] == i + 1u) return 0;
     const Rack* k = &racks[i];
     return rack_was[i] == 0 && k->in.status != (u32)CLEARING && k->in.status != (u32)WIPING;
 }
@@ -2392,7 +2439,7 @@ static u32 rack_wipe(u32 i, u32 room) {
 // place + 1 (0 for none) and the kept text of the wagon's effect, `effect` that effect's number + 1, 0 while the text
 // waits for the place's next ready; `told`, `changed` owed to the effect's pack; `wrote`, the pack wrote it since the
 // host's last op1f_rack_kept. The display thread's, but for `place` copied into rack_lent.
-enum { LENDS = RACKS, KEPT_MOST = OP1F_HOSTED_KEPT_MOST, MEMBERS_MOST = 32, KEEPS_BYTES = 324, DEPTH_MOST = 4 };
+enum { LENDS = RACKS + RACK_MORE_TABLES * RACK_MORE, KEPT_MOST = OP1F_HOSTED_KEPT_MOST, MEMBERS_MOST = 32, KEEPS_BYTES = 324, DEPTH_MOST = 4 };
 struct Lend { u16 host; u8 which, place, effect, told, wrote, length; char text[KEPT_MOST]; };   // 8 bytes and the text
 static_assert(sizeof(Lend) == ((8u + (u32)KEPT_MOST + alignof(Lend) - 1u) & ~(u32)(alignof(Lend) - 1u)) && sizeof(Op1fKeeps) == KEEPS_BYTES,
               "a lend's 8 bytes and its text, rounded to its alignment, and level 7's table");
@@ -2458,7 +2505,7 @@ static int page_may(u32 i) {
 
 // Is record i the one its host's place runs now?
 static int rack_live(u32 i) {
-    return i < rack_count && rack_current[racks[i].slot][racks[i].which] == i + 1u;
+    return i < rack_count && rack_cur(racks[i].slot, racks[i].which) == i + 1u;
 }
 
 // Does the page stand: asked at this frame or the one before, its record current, ready and its page allowed
@@ -2540,7 +2587,7 @@ static EFFECTS_APART void lends_tell() {
     for (u32 i = 0; i < (u32)LENDS; ++i) {
         Lend* d = &lends[i];
         if (d->host == 0 || !d->told || d->effect == 0) continue;
-        u32 r = rack_current[d->host - 1u][d->which];
+        u32 r = rack_cur(d->host - 1u, d->which);
         if (r == 0 || r > rack_count || racks[r - 1u].effect + 1u != d->effect) continue;
         d->told = 0;
         const Effect* e = &effects[d->effect - 1u];
@@ -3062,6 +3109,11 @@ extern "C" const Op1fRackEntry* op1f_rack_list(const Op1fCard* card, unsigned* c
 static EFFECTS_APART void rack_name(char* whose, const Op1fCard* card, u32 which) {
     u32 at = 0;
     for (const char* c = "place "; *c; ++c) whose[at++] = *c;
+    if (which >= 10u) {                                                             // base 81: places to 31, no division
+        u32 tens = which >= 30u ? 3u : which >= 20u ? 2u : 1u;
+        whose[at++] = (char)('0' + tens);
+        which -= tens * 10u;
+    }
     whose[at++] = (char)('0' + which);
     for (const char* c = " of '"; *c; ++c) whose[at++] = *c;
     for (u32 c = 0; c < 15u && card->name[c]; ++c) whose[at++] = card->name[c];
@@ -3102,14 +3154,46 @@ static EFFECTS_APART u32 rack_record(const Op1fCard* card, u32 slot, u32 which, 
     return record;
 }
 
+// Base 81: the card's table of places past 7, given at its first ask past them, op1f_rack_ready's or op1f_rack_place's
+// (cleared, then named: the audio thread reads the name); 0 when the pool is spent, with a line once a card (`name` the
+// effect asked, 0 for op1f_rack_place's). The display thread.
+static EFFECTS_APART int rack_more_take(const Op1fCard* card, u32 slot, u32 which, const char* name) {
+    if (which < (u32)RACK_PLACES || rack_more[slot] != 0) return 1;
+    if (rack_more_given >= (u32)RACK_MORE_TABLES) {
+        u32 bit = 1u << (slot & 31u);
+        if ((rack_more_said[slot >> 5] & bit) == 0) {
+            rack_more_said[slot >> 5] |= bit;
+            char whose[48];
+            rack_name(whose, card, which);
+            static const char WHY[] = "the base keeps places past 7 for four packs; its places 0 to 7 run";
+            if (name) op1f_log(1, LOG_FILE, 9, "effect: '%s' has no room for %s: %s", name, whose, WHY);
+            else op1f_log(1, LOG_FILE, 9, "effect: no room for %s: %s", whose, WHY);
+        }
+        return 0;
+    }
+    u32 t = rack_more_given++;
+    for (u32 w = 0; w < (u32)RACK_MORE; ++w) {
+        rack_more_current[t][w] = 0;
+        rack_more_asked[t][w] = 0;
+        rack_more_tried[t][w] = 0;
+    }
+    BARRIER();                                                                      // the table clear before the name that hands it over
+    rack_more[slot] = (u8)(t + 1u);
+    return 1;
+}
+
 extern "C" int op1f_rack_ready(const Op1fCard* card, unsigned which, unsigned id) {
     int slot = slot_of(card);
     if (slot < 0) return OP1F_BAD_NAME;
     if (!from_frame(slot)) return OP1F_NOT_NOW;
     u32 n = op1f_effects_registered;
-    if (which >= (u32)RACK_PLACES || id < (u32)ID_FIRST || id >= (u32)ID_FIRST + n) return OP1F_BAD_NAME;
+    if (which >= (u32)RACK_PLACES_MOST || id < (u32)ID_FIRST || id >= (u32)ID_FIRST + n) return OP1F_BAD_NAME;   // base 81: 32 places
     u32 effect = id - (u32)ID_FIRST;
     if (is_layer(&effects[effect])) return OP1F_BAD_NAME;                           // R11: a layer runs only over a place of the unit's
+    if (!rack_more_take(card, (u32)slot, which, effects[effect].name)) return OP1F_TOO_LARGE;   // base 81: no table for its places past 7
+    volatile u8* current = rack_cur_at((u32)slot, which);
+    u32* asked_at = rack_asked_at((u32)slot, which);
+    volatile u32* tried_at = rack_tried_at((u32)slot, which);
     u32 record = rack_record(card, (u32)slot, which, effect);
     if (record == 0) return OP1F_FAILED;
     Rack* k = &racks[record - 1u];
@@ -3119,11 +3203,11 @@ extern "C" int op1f_rack_ready(const Op1fCard* card, unsigned which, unsigned id
     u32 status = make_ready(&k->in, e, k->whose);
     if (status == (u32)CLEARING) return OP1F_NOT_NOW;
     if (status == (u32)REFUSED) return k->in.handle == OP1F_TOO_LARGE ? OP1F_TOO_LARGE : OP1F_FAILED;
-    u32 asked = rack_asked[slot][which], tried = rack_tried[slot][which];
-    rack_asked[slot][which] = unit.frames;
+    u32 asked = *asked_at, tried = *tried_at;
+    *asked_at = unit.frames;
     guard_seen(&k->budget);                                                         // Base 76: marked by the guard, not run since: off as if run
     if (k->budget.off) {                                                            // R16 (hasis): another go on a new pick
-        if (rack_current[slot][which] == record) {
+        if (*current == record) {
             if (unit.frames - asked <= (u32)RACK_PAUSE || unit.frames - tried <= (u32)RACK_PAUSE) return OP1F_NOT_HERE;
             u32 at = run_place(record - 1u);
             if (e->table->reset) call_reset(e, at, k->in.state);                    // asked again after a pause: `reset` (R22: its place)
@@ -3135,14 +3219,14 @@ extern "C" int op1f_rack_ready(const Op1fCard* card, unsigned which, unsigned id
         }
         budget_rearm(&k->budget);                                                   // picked again after another: the place names it
     }                                                                               // only once its `reset` has returned, below
-    if (rack_current[slot][which] != record) {                                      // the place held another effect, or none
+    if (*current != record) {                                                       // the place held another effect, or none
         rack_begun((u32)slot, which, record - 1u, e);                               // R22 (base 44)
         u32 at = run_place(record - 1u);
         if (e->table->reset) call_reset(e, at, k->in.state);                        // R22: the instance's place, or the lent one
         rack_at[record - 1u] = (u8)at;                                              // R22 (the review): the place its runs are told
         k->fresh = 1;
         BARRIER();
-        rack_current[slot][which] = (u8)record;
+        *current = (u8)record;
     }
     return 0;
 }
@@ -3150,11 +3234,13 @@ extern "C" int op1f_rack_ready(const Op1fCard* card, unsigned which, unsigned id
 extern "C" int op1f_rack_run(const Op1fCard* card, unsigned which, const Op1fRackRun* r) {
     int slot = slot_of(card);
     u32 n = op1f_effects_registered;
-    if (slot < 0 || r == 0 || r->bytes < (u32)RUN_BYTES || which >= (u32)RACK_PLACES || r->frames != (u32)FRAMES || r->left == 0 || r->right == 0 ||
+    if (slot < 0 || r == 0 || r->bytes < (u32)RUN_BYTES || which >= (u32)RACK_PLACES_MOST || r->frames != (u32)FRAMES || r->left == 0 || r->right == 0 ||
         r->values == 0 || r->form > (u32)OP1F_RACK_VALUES || r->id < (u32)ID_FIRST || r->id >= (u32)ID_FIRST + n)
         return OP1F_BAD_NAME;
-    rack_tried[slot][which] = unit.frames;                                         // R16: the place tried to run (rack_tried)
-    u32 record = rack_current[slot][which];
+    volatile u32* tried = rack_tried_at((u32)slot, which);                         // base 81: none at a place past 7 of a card with no table
+    if (tried == 0) return OP1F_NOT_HERE;
+    *tried = unit.frames;                                                          // R16: the place tried to run (rack_tried)
+    u32 record = rack_cur((u32)slot, which);
     if (record == 0 || record > rack_count) return OP1F_NOT_HERE;
     Rack* k = &racks[record - 1u];
     u32 at = rack_at[record - 1u];                                                  // R22 (the review): the place its last `reset` was told
@@ -3298,6 +3384,8 @@ const u32 op1f_layer_1 = 1;
 const u32 op1f_hosted_1 = 1;
 // Base 57: and the hosted page anywhere, op1f_rack_page_show.
 const u32 op1f_hosted_2 = 1;
+// Base 81: the most places of its own a pack may run effects at (places past 7 for the first four packs that ask).
+const u32 op1f_rack_places = RACK_PLACES_MOST;
 
 // JSON texts of the kinds level 7 keeps, for the kept texts: whole numbers of 32 bits, true, false, null, texts, and
 // lists and objects of these, at most DEPTH_MOST deep. The end of the value at `at` (spaces before it passed), or 0.
@@ -3538,14 +3626,15 @@ extern "C" int op1f_rack_place(const Op1fCard* card, unsigned which, unsigned pl
     int slot = slot_of(card);
     if (slot < 0) return OP1F_BAD_NAME;
     if (!from_frame(slot)) return OP1F_NOT_NOW;
-    if (which >= (u32)RACK_PLACES || (place != (u32)OP1F_PLACE_NONE && place >= (u32)PLACES)) return OP1F_BAD_NAME;
+    if (which >= (u32)RACK_PLACES_MOST || (place != (u32)OP1F_PLACE_NONE && place >= (u32)PLACES)) return OP1F_BAD_NAME;
+    if (!rack_more_take(card, (u32)slot, which, 0)) return OP1F_TOO_LARGE;          // base 81: a lend past 7 only with the card's table
     u32 n = kept ? length_most(kept, (u32)KEPT_MOST + 1u) : 0u;
     if (n > (u32)KEPT_MOST) return OP1F_TOO_LARGE;
     Member m[MEMBERS_MOST];
     if (members_of(kept, n, m) < 0) return OP1F_BAD_NAME;
     u32 lent = place == (u32)OP1F_PLACE_NONE ? 0u : place + 1u;
     Lend* d = lend_of((u32)slot, which);
-    u32 r = rack_current[slot][which];
+    u32 r = rack_cur((u32)slot, which);                                             // base 81: 0 past 7 with no table
     if (d == 0 && lent == 0 && n == 0) {                                            // nothing lent, nothing kept
         if (r != 0 && r <= rack_count) rack_lent[r - 1u] = 0;
         return 0;
@@ -3571,8 +3660,8 @@ extern "C" int op1f_rack_kept(const Op1fCard* card, unsigned which, char* out, u
     int slot = slot_of(card);
     if (slot < 0) return OP1F_BAD_NAME;
     if (!from_frame(slot)) return OP1F_NOT_NOW;
-    if (which >= (u32)RACK_PLACES) return OP1F_BAD_NAME;
-    u32 r = rack_current[slot][which];
+    if (which >= (u32)RACK_PLACES_MOST) return OP1F_BAD_NAME;
+    u32 r = rack_cur((u32)slot, which);                                             // base 81: 0 past 7 with no table
     if (r == 0 || r > rack_count || !effects[racks[r - 1u].effect].hosted) return OP1F_NOT_HERE;
     Lend* d = lend_of((u32)slot, which);
     if (d == 0 || !d->wrote || d->effect != racks[r - 1u].effect + 1u) return 0;
@@ -3596,8 +3685,8 @@ extern "C" int op1f_rack_page(const Op1fCard* card, unsigned ask, unsigned which
     if (slot < 0) return OP1F_BAD_NAME;
     if (!from_frame(slot)) return OP1F_NOT_NOW;
     const Effect* l = layer_of(slot, ask);
-    if (l == 0 || which >= (u32)RACK_PLACES || words == 0) return OP1F_BAD_NAME;
-    u32 r = rack_current[slot][which], place = shown_place(RD32(CURRENT_MODE));
+    if (l == 0 || which >= (u32)RACK_PLACES_MOST || words == 0) return OP1F_BAD_NAME;
+    u32 r = rack_cur((u32)slot, which), place = shown_place(RD32(CURRENT_MODE));
     if (r == 0 || r > rack_count || racks[r - 1u].in.status != (u32)READY || place >= (u32)PLACES || riding(place) != l || !page_may(r - 1u)) {
         if (page.host == (u32)slot + 1u && page.which == which) page.host = 0;     // its page ends (the review: no page in the fallback without a lend that rides)
         return OP1F_NOT_HERE;
@@ -3639,8 +3728,8 @@ extern "C" int op1f_rack_page_show(const Op1fCard* card, unsigned which, int* wo
     int slot = slot_of(card);
     if (slot < 0) return OP1F_BAD_NAME;
     if (!from_frame(slot)) return OP1F_NOT_NOW;
-    if (which >= (u32)RACK_PLACES || words == 0) return OP1F_BAD_NAME;
-    u32 r = rack_current[slot][which];
+    if (which >= (u32)RACK_PLACES_MOST || words == 0) return OP1F_BAD_NAME;
+    u32 r = rack_cur((u32)slot, which);                                             // base 81: 0 past 7 with no table
     u32 mine = page.show && page.host == (u32)slot + 1u && page.which == which ? 1u : 0u;
     if (r == 0 || r > rack_count || racks[r - 1u].in.status != (u32)READY || !effects[racks[r - 1u].effect].hosted) {
         if (mine) page.host = 0;                                                    // its page ends

@@ -783,7 +783,7 @@ const t0 = Date.now();
       };
       const env = {
         D: { ...D, MidiFrame: Frame }, document: doc, window: {}, FW, client, ble: null, BLE_WORDS: {},
-        access: null, input: null, output: null, running: false, leaving: false, stopFlag: false, unit: null, rowsNow: null, choices: null, resolved: null,
+        access: null, input: null, output: null, running: false, leaving: false, stopFlag: false, pickedWaiting: false, unit: null, rowsNow: null, choices: null, resolved: null,
         queue: { abort() {}, clear() {}, push() {} },
         setTimeout: (fn, ms) => fc.setTimer(fn, ms), clearTimeout: (h) => fc.clearTimer(h), performance: { now: () => fc.now() },
         $, said: [], moments: [], reads: 0,

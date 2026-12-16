@@ -1182,5 +1182,166 @@ const row = (rows, key) => [rows.base, ...rows.listed, ...rows.others].find((r) 
     rpf.plan.next.send.map((s) => s.key).join() === "grain.pack" && P.betaBarWords(rpf) === "2 betas" + BAR, JSON.stringify(rpf.plan.next.send.map((s) => s.key)));
 }
 
+// ---------- 11. rule 22: the files the page reads on the unit, and those a file's own header settles (made-up units) ----------
+
+{
+  const sha = (c) => c.repeat(32), kept = new Uint8Array(1), OS_ID = 0x1AEB34D1, OTHER_OS = 0xD67577F9;
+  // a stable pack with a beta line taken at load (rule 16), and a pack with a new name (rule 13), as sections 8 and 10 make them
+  const beta = { id: "drift", author: "tidewater", status: "listed", categories: ["modulation"], description: "a slow wander", repository: "https://github.com/tidewater/drift",
+    firmware: OS, needs: ["base"], folders: [], follow: "next", path: "drift.pack", version: 13, sha256: sha("d3"), bytes: 14500, places: 1, followed: true, kept, notes: [] };
+  const drift = { id: "drift", author: "tidewater", status: "listed", categories: ["modulation"], description: "a slow wander", repository: "https://github.com/tidewater/drift",
+    commit: LATER, path: "drift.pack", sha256: sha("d2"), bytes: 14336, version: 12, firmware: OS, places: 1, needs: ["base"], folders: [], beta };
+  const old = { id: "old name", author: "someone", status: "retired", categories: ["tools"], description: "made up: the old name", path: "old name.pack", sha256: sha("e1"), bytes: 3000, version: 1, firmware: OS, places: 0, needs: [], folders: [] };
+  const renamed = { id: "new name", formerly: "old name", author: "someone", status: "listed", categories: ["tools"], description: "made up: the new name", repository: "https://github.com/someone/renamed", commit: LATER,
+    path: "new name.pack", sha256: sha("e2"), bytes: 3100, version: 2, firmware: OS, places: 0, needs: [], folders: [] };
+  const data = listingOf(N1, FIRST, [drift, old, renamed]);
+  const listing = readListing(data, OS), known = knownVersions(data, OS), base = pageBase(N1);
+  const hello = { baseVersion: 17, release: "0.3", osId: OS_ID, protocol: 3, maxRemovals: 32, build: 5 };
+  // an entry of user/pk as the door's list gives it, with its header [version, pack name] as a door of build 5 reads it
+  const entry = (name, size, header = null, os = OS_ID) => Object.assign({ name, size, isPack: true, sizeUnknown: false, nameCut: false },
+    header ? { headerRead: true, version: header[0], packName: header[1], osId: os } : { headerRead: false, version: null, packName: null, osId: null });
+  const entries = () => [
+    entry("base.pack", N1.base.bytes, [17, "base"]),                 // the page's own base
+    entry("lfo.pack", N1.lfo.bytes, [8, "lfo"]),                     // a listed pack's file
+    entry("drift.pack", 14500, [13, "drift"]),                       // a beta line's file
+    entry("fx train.pack", 400000, [9, "fx train"]),                 // an older version than the listing's v10
+    entry("sidechain.pack", 104000, [7, "sidechain"]),               // the listing's v7 in another size
+    entry("8 tracks.pack", N1.lfo.bytes, [8, "lfo"]),                // a listed name whose header names another pack
+    entry("dub.pack", 9000, [1, "dub"]),                             // a pack the listing doesn't offer
+    entry("wink.pack", N1.wink.bytes, [1, "wink"]),                  // an example: not offered either
+    entry("old name.pack", 3000, [1, "old name"]),                   // rule 13's old name
+    { name: "notes.txt", size: 12, isPack: false, sizeUnknown: false, nameCut: false, headerRead: false, version: null, packName: null, osId: null }];
+  const list = { entries: entries() };
+  const names = (xs) => xs.map((x) => x.name).sort().join(",");
+  const READ = "8 tracks.pack,dub.pack,old name.pack,wink.pack";
+  const fp = P.fingerprintPlan({ list, listing, base, hello, headers: true });
+  check("rule 22: a file its header settles is not read; read are a listed name whose header names another pack, an unlisted pack, an example and an old name",
+    names(fp.read) === READ && fp.reused.length === 0, names(fp.read));
+  check("rule 22: settled and assumed: base.pack, a listed pack and a beta line, each with the page's file's SHA-256; an older version and another size assume none",
+    JSON.stringify(fp.assumed) === JSON.stringify([{ name: "base.pack", sha256: N1.base.sha256 }, { name: "lfo.pack", sha256: N1.lfo.sha256 }, { name: "drift.pack", sha256: sha("d3") }]), JSON.stringify(fp.assumed));
+  // what the door answers for the files read, and the unit's files with the assumed ones
+  const hashes = [{ name: "8 tracks.pack", size: N1.lfo.bytes, sha256: N1.lfo.sha256.toUpperCase() }, { name: "dub.pack", size: 9000, sha256: sha("aa") },
+    { name: "wink.pack", size: N1.wink.bytes, sha256: N1.wink.sha256 }, { name: "old name.pack", size: 3000, sha256: sha("e1") }];
+  const files = P.unitFiles(list, hashes, fp.assumed);
+  const file = (name) => files.find((x) => x.name === name);
+  check("rule 22: the unit's files say which SHA-256 is assumed; a settled file with no match has none",
+    ["base.pack", "lfo.pack", "drift.pack"].every((n) => file(n).shaAssumed) && file("lfo.pack").sha256 === N1.lfo.sha256 && file("drift.pack").sha256 === sha("d3") &&
+    !file("dub.pack").shaAssumed && file("dub.pack").sha256 === sha("aa") && file("8 tracks.pack").sha256 === N1.lfo.sha256 && !file("8 tracks.pack").shaAssumed &&
+    ["fx train.pack", "sidechain.pack"].every((n) => file(n).sha256 === null && !file(n).shaAssumed) && !file("notes.txt").shaAssumed && file("notes.txt").sha256 === null);
+  check("rule 22: unitFiles with no assumed ones, as before", P.unitFiles(list, hashes).every((f) => !f.shaAssumed && (f.sha256 === null || hashes.some((h) => h.name === f.name))));
+  const rows = P.readRows({ listing, base, unit: { hello, files }, known });
+  const lfoRow = row(rows, "lfo.pack"), driftRow = row(rows, "drift.pack"), fxRow = row(rows, "fx train.pack"), sideRow = row(rows, "sidechain.pack");
+  check("rule 22: an assumed match is on, the base and a listed pack", rows.base.state === P.STATE.on && lfoRow.state === P.STATE.on && lfoRow.unitVersion === 8);
+  check("rule 22: an assumed beta line's file: on, on the beta line", driftRow.state === P.STATE.on && driftRow.line === "beta" && driftRow.unitVersion === 13 && driftRow.offerVersion === 13);
+  check("rule 22: an older version, settled and not read: an update, by its header", fxRow.state === P.STATE.update && fxRow.unitVersion === 9 && fxRow.offerVersion === 10);
+  check("rule 22: the listing's version in another size, settled and not read: a different file", sideRow.state === P.STATE.different && sideRow.unitVersion === 7);
+  check("rule 22: the old name read: shown as the old name of the new pack", row(rows, "old name.pack").formerOf === "new name");
+  // every row as it was when the page read every file: the settled ones' fingerprints the page's files', or unknown ones
+  const all = hashes.concat([{ name: "base.pack", sha256: N1.base.sha256 }, { name: "lfo.pack", sha256: N1.lfo.sha256 }, { name: "drift.pack", sha256: sha("d3") },
+    { name: "fx train.pack", sha256: sha("f1") }, { name: "sidechain.pack", sha256: sha("f2") }]);
+  const before = P.readRows({ listing, base, unit: { hello, files: P.unitFiles(list, all) }, known });
+  const same = [before.base, ...before.listed, ...before.others].every((r) => { const n = row(rows, r.key); return n && n.state === r.state && n.unitVersion === r.unitVersion && n.line === r.line; });
+  check("rule 22: every row's state, version and line as when every file is read", same && rows.listed.length === before.listed.length && rows.others.length === before.others.length);
+  // a base.pack older than the page's: settled, not read, an update; and rule 3 then moves the older settled file
+  const fp2 = P.fingerprintPlan({ list, listing, base: pageBase(R2), hello, headers: true });
+  const rows2 = P.readRows({ listing, base: pageBase(R2), unit: { hello, files: P.unitFiles(list, hashes, fp2.assumed) }, known });
+  check("rule 22: a base.pack older than the page's: settled, not read, nothing assumed, an update", names(fp2.read) === READ && names(fp2.assumed) === "drift.pack,lfo.pack" &&
+    rows2.base.state === P.STATE.update && rows2.base.unit.sha256 === null);
+  const c3 = P.initialChoices(rows2); c3.updates.add("base.pack");
+  const r3 = P.resolve(rows2, c3, listing, pageBase(R2));
+  check("rule 22 with rule 3: a new base brings the older settled file to the listing's, as when it was read", r3.baseComes && r3.plan.send.some((s) => s.key === "fx train.pack") &&
+    !r3.plan.send.some((s) => s.key === "lfo.pack"), JSON.stringify(r3.plan.send.map((s) => s.key)));
+  // the same plan as from every file read: what is sent, taken off, placed, moved by the new base, left for a later go
+  const planOf = (r) => JSON.stringify({ send: r.plan.send.map((s) => [s.key, s.kind, s.version, s.sha256]), remove: r.plan.remove, place: r.plan.place.map((p) => p.to),
+    moves: [...r.view].filter(([, v]) => v.why === "comes with the new base").map(([k, v]) => [k, v.locked, v.action]).sort(), next: r.plan.next.send.map((s) => s.key), problems: r.problems });
+  const before2 = P.readRows({ listing, base: pageBase(R2), unit: { hello, files: P.unitFiles(list, all) }, known });
+  const cb = P.initialChoices(before2); cb.updates.add("base.pack");
+  const rb3 = P.resolve(before2, cb, listing, pageBase(R2));
+  check("rule 22 with rule 3: the base update's plan from the settled rows is the plan from every file read", planOf(r3) === planOf(rb3) && JSON.parse(planOf(r3)).moves.length > 0, planOf(r3) + " | " + planOf(rb3));
+  const cu = P.initialChoices(rows), cub = P.initialChoices(before);
+  cu.updates.add("fx train.pack"); cub.updates.add("fx train.pack");
+  check("rule 22: the older settled file's own update: the plan from every file read", planOf(P.resolve(rows, cu, listing, base)) === planOf(P.resolve(before, cub, listing, base)) &&
+    P.resolve(rows, cu, listing, base).plan.send.map((s) => s.key).join() === "fx train.pack");
+  // fingerprinted: a door without headers, a header not read, another firmware, a unit with no firmware said
+  const noHeaders = P.fingerprintPlan({ list, listing, base, hello, headers: false });
+  check("rule 22: a door that gives no header: every pack file read", noHeaders.read.length === 9 && noHeaders.assumed.length === 0);
+  const unread = { entries: entries().map((e) => (e.name === "lfo.pack" ? entry("lfo.pack", N1.lfo.bytes) : e)) };
+  check("rule 22: a header not read: the file read", names(P.fingerprintPlan({ list: unread, listing, base, hello, headers: true }).read) === "8 tracks.pack,dub.pack,lfo.pack,old name.pack,wink.pack");
+  const other = { entries: entries().map((e) => (e.name === "lfo.pack" ? entry("lfo.pack", N1.lfo.bytes, [8, "lfo"], OTHER_OS) : e.name === "base.pack" ? entry("base.pack", N1.base.bytes, [17, "base"], OTHER_OS) : e)) };
+  const fo = P.fingerprintPlan({ list: other, listing, base, hello, headers: true });
+  check("rule 22: a header of another firmware: the file read", names(fo.read) === "8 tracks.pack,base.pack,dub.pack,lfo.pack,old name.pack,wink.pack" && names(fo.assumed) === "drift.pack", names(fo.read));
+  check("rule 22: a unit whose firmware isn't said: every pack file read", P.fingerprintPlan({ list, listing, base, hello: { baseVersion: 17 }, headers: true }).read.length === 9);
+  const notBase = { entries: entries().map((e) => (e.name === "base.pack" ? entry("base.pack", N1.base.bytes, [17, "mine"]) : e)) };
+  check("rule 22: a base.pack whose header names another pack: read", names(P.fingerprintPlan({ list: notBase, listing, base, hello, headers: true }).read).startsWith("8 tracks.pack,base.pack,"));
+  check("rule 22: no listing and no page base: only base.pack settled, and nothing assumed", (() => { const x = P.fingerprintPlan({ list, listing: null, base: null, hello, headers: true });
+    return x.read.length === 8 && !x.read.some((e) => e.name === "base.pack") && x.assumed.length === 0; })());
+  // reuse: a fingerprint read before, taken again for the same name and size, settled or not; never an assumed one
+  const reuse = [{ name: "dub.pack", size: 9000, sha256: sha("aa") }, { name: "wink.pack", size: 1, sha256: N1.wink.sha256 }, { name: "old name.pack", size: 3000, error: "unreadable" },
+    { name: "fx train.pack", size: 400000, sha256: sha("f1") }, { name: "8 tracks.pack", size: N1.lfo.bytes, sha256: N1.lfo.sha256, shaAssumed: true }];
+  const fr = P.fingerprintPlan({ list, listing, base, hello, headers: true, reuse });
+  check("rule 22: a fingerprint read before is taken again for the same name and size, not for another size, an error or an assumed one",
+    names(fr.read) === "8 tracks.pack,old name.pack,wink.pack" && JSON.stringify(fr.reused) === JSON.stringify([{ name: "fx train.pack", size: 400000, sha256: sha("f1") }, { name: "dub.pack", size: 9000, sha256: sha("aa") }]), names(fr.read) + JSON.stringify(fr.reused));
+  const fxAgain = P.unitFiles(list, fr.reused, fr.assumed).find((f) => f.name === "fx train.pack");
+  check("rule 22: a settled file read before keeps that fingerprint, as read", fxAgain.sha256 === sha("f1") && !fxAgain.shaAssumed && names(fr.assumed) === "base.pack,drift.pack,lfo.pack");
+  // after "nothing changed": the files read last time, as the page passes them, are none read again
+  const last = files.filter((f) => f.sha256 && !f.shaAssumed).map((f) => ({ name: f.name, size: f.size, sha256: f.sha256 }));
+  const again = P.fingerprintPlan({ list, listing, base, hello, headers: true, reuse: last.concat(files.filter((f) => f.shaAssumed)) });
+  check("rule 22: read again with the files read last time: nothing read, the assumed ones assumed again", again.read.length === 0 && names(again.reused) === READ && names(again.assumed) === "base.pack,drift.pack,lfo.pack");
+  // rule 8: a picked file is the same as the unit's only by a fingerprint read
+  const pickLfo = { name: "lfo", file: "lfo.pack", version: 8, needs: ["base"], level: null, size: N1.lfo.bytes, sha256: N1.lfo.sha256, data: new Uint8Array(N1.lfo.bytes), from: "lfo.pack" };
+  const rp = P.resolve(rows, P.initialChoices(rows), listing, base, [pickLfo]);
+  const rb = P.resolve(before, P.initialChoices(before), listing, base, [pickLfo]);
+  check("rule 22 with rule 8: the listed file picked on the computer goes on over an assumed one, and not over one read as the same",
+    !rp.placed.get(pickLfo).same && rp.plan.send.some((s) => s.key === "lfo.pack" && s.kind === P.ACTION.picked) && rb.placed.get(pickLfo).same && !rb.plan.send.some((s) => s.key === "lfo.pack"));
+  // rule 8 with rule 22: a maker's test build lfo v9 (the listing's v8) on the unit, settled with no SHA-256, picked again
+  const BUILD = sha("77");
+  const test = { name: "lfo", file: "lfo.pack", version: 9, needs: ["base"], level: null, size: 5000, sha256: BUILD, data: new Uint8Array(5000), from: "lfo-build.pack" };
+  const testList = { entries: entries().map((e) => (e.name === "lfo.pack" ? entry("lfo.pack", 5000, [9, "lfo"]) : e)) };
+  const tp = P.fingerprintPlan({ list: testList, listing, base, hello, headers: true, picked: [test] });
+  check("rule 22 with rule 8: the unit's settled file a picked file of its size takes the place of is read", names(tp.read) === "8 tracks.pack,dub.pack,lfo.pack,old name.pack,wink.pack" && !names(tp.assumed).includes("lfo.pack"), names(tp.read));
+  const tpOther = P.fingerprintPlan({ list: testList, listing, base, hello, headers: true, picked: [Object.assign({}, test, { size: 5001 })] });
+  const byHeader = P.fingerprintPlan({ list: testList, listing, base, hello, headers: true, picked: [Object.assign({}, test, { file: "Lfo Test.pack" })] });
+  check("rule 22 with rule 8: a picked file of another size: the settled file not read; one whose pack the header names, any capitals: read",
+    names(tpOther.read) === READ && names(byHeader.read).includes("lfo.pack") && names(P.fingerprintPlan({ list: testList, listing, base, hello, headers: true, picked: [Object.assign({}, test, { name: "LFO", file: "x.pack" })] }).read).includes("lfo.pack"));
+  check("rule 22 with rule 8: a read fingerprint reused is not read again for a picked file", !P.fingerprintPlan({ list: testList, listing, base, hello, headers: true, picked: [test],
+    reuse: [{ name: "lfo.pack", size: 5000, sha256: BUILD }] }).read.some((e) => e.name === "lfo.pack"));
+  const tHashes = hashes.concat([{ name: "lfo.pack", size: 5000, sha256: BUILD }]);
+  const tRows = P.readRows({ listing, base, unit: { hello, files: P.unitFiles(testList, tHashes, tp.assumed) }, known });
+  const tr = P.resolve(tRows, P.initialChoices(tRows), listing, base, [test]);
+  check("rule 22 with rule 8: once read, the very same file: nothing sent", tr.placed.get(test).same && tr.plan.send.length === 0 && tr.view.get("lfo.pack").action === P.ACTION.keep);
+  // picked once the unit was read: the settled file is read then (pickedToRead), its answer put in (filesWithHashes)
+  const settled = P.unitFiles(testList, hashes, P.fingerprintPlan({ list: testList, listing, base, hello, headers: true }).assumed);
+  const sRows = P.readRows({ listing, base, unit: { hello, files: settled }, known });
+  const sr = P.resolve(sRows, P.initialChoices(sRows), listing, base, [test]);
+  check("rule 22 with rule 8: picked after the reading, unread, the file would go again", !sr.placed.get(test).same && sr.plan.send.length === 1 && row(sRows, "lfo.pack").unit.sha256 === null);
+  check("pickedToRead: the settled file of the picked size, and an assumed one; not one read, nor one of another size",
+    P.pickedToRead(settled, [test]).join() === "lfo.pack" && P.pickedToRead(files, [pickLfo]).join() === "lfo.pack" && P.pickedToRead(before.base ? P.unitFiles(list, all) : [], [pickLfo]).length === 0 &&
+    P.pickedToRead(settled, [Object.assign({}, test, { size: 5001 })]).length === 0 && P.pickedToRead(settled, []).length === 0 && P.pickedToRead(settled, [Object.assign({}, test, { file: "base.pack", name: "base", size: N1.base.bytes })]).length === 0);
+  const now = P.filesWithHashes(settled, [{ name: "lfo.pack", size: 5000, sha256: BUILD.toUpperCase() }, { name: "dub.pack", size: 1, sha256: sha("ab") }, { name: "fx train.pack", error: "unreadable" }]);
+  const nRows = P.readRows({ listing, base, unit: { hello, files: now }, known });
+  const nr = P.resolve(nRows, P.initialChoices(nRows), listing, base, [test]);
+  check("filesWithHashes: the answer read put in as read; another size or an error leaves the file as it was",
+    now.find((f) => f.name === "lfo.pack").sha256 === BUILD && !now.find((f) => f.name === "lfo.pack").shaAssumed && now.find((f) => f.name === "dub.pack").sha256 === sha("aa") &&
+    now.find((f) => f.name === "fx train.pack").sha256 === null && !now.find((f) => f.name === "fx train.pack").hashError && P.pickedToRead(now, [test]).length === 0);
+  check("rule 22 with rule 8: read once picked, the very same file: nothing sent, the rows' keys as before", nr.placed.get(test).same && nr.plan.send.length === 0 &&
+    JSON.stringify(nRows.listed.map((r) => r.key)) === JSON.stringify(sRows.listed.map((r) => r.key)));
+  // a pack still being worked on (rule 15): settled and assumed as any listed pack
+  const grain = { id: "grain", author: "hollowpine", status: "listed", stage: "beta", categories: ["synths"], description: "granular", repository: "https://github.com/hollowpine/grain",
+    follow: "beta", path: "grain.pack", sha256: sha("e4"), bytes: 38000, version: 4, firmware: OS, places: 1, needs: ["base"], folders: [], followed: true, kept, notes: [] };
+  const gData = listingOf(N1, FIRST, [grain]), gListing = readListing(gData, OS);
+  const gList = { entries: [entry("base.pack", N1.base.bytes, [17, "base"]), entry("grain.pack", 38000, [4, "grain"])] };
+  const gp = P.fingerprintPlan({ list: gList, listing: gListing, base, hello, headers: true });
+  const gRows = P.readRows({ listing: gListing, base, unit: { hello, files: P.unitFiles(gList, [], gp.assumed) }, known: knownVersions(gData, OS) });
+  check("rule 22: a staged pack's file: settled and assumed, on", gListing.staged.some((e) => e.id === "grain") && gp.read.length === 0 && JSON.stringify(gp.assumed.map((a) => [a.name, a.sha256])) === JSON.stringify([["base.pack", N1.base.sha256], ["grain.pack", sha("e4")]]) &&
+    row(gRows, "grain.pack").state === P.STATE.on && row(gRows, "grain.pack").stage);
+  // after a change that went nowhere: the fingerprints taken again only when the unit's folder is as the page read it
+  const ended = (outcome, more = {}) => ({ stage: "ended", words: "", apply: Object.assign({ asked: true, refused: null, outcome }, more) });
+  check("untouchedAfter: T2, the minute, the page's cancel", P.untouchedAfter(ended(2)) && P.untouchedAfter(ended(3)) && P.untouchedAfter(ended(4)));
+  check("untouchedAfter: not the page's own refusals, a failed send or check, the unit's refusal, a request not taken, other outcomes, a restart",
+    ![{ stage: "refused", words: "lfo.pack isn't on your OP-1 any more. Connect again to read it afresh." }, { stage: "same" }, { stage: "waiting" }, { stage: "remove" }, { stage: "stopped" },
+      { stage: "send" }, { stage: "restarting" }, { stage: "check" }, { stage: "applied", apply: { asked: true, outcome: 1 } }, { stage: "refused by the unit", apply: { asked: false, refused: { words: "" }, outcome: null } },
+      ended(0, { asked: false, notTaken: true }), ended(5), ended(6), ended(7), ended(8), ended(9), ended(10), null].some((o) => P.untouchedAfter(o)));
+}
+
 console.log((failed ? "FAILED: " : "OK: ") + passed + " passed, " + failed + " failed");
 process.exitCode = failed ? 1 : 0;
