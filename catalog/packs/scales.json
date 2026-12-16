@@ -5,7 +5,7 @@
   "categories": [
     "sequencing"
   ],
-  "description": "Scale quantizer with 12 scales and two fitting modes, independent chord generation through 13ths, flexible voicings and live key feedback.",
+  "description": "Four-mode player with 12 scales and two fitting modes, chord-tone mapping, chord generation through 13ths with flexible voicings, and live chord recognition with alternate interpretations.",
   "repository": "https://github.com/iofthebehodler/scales-open-field",
   "follow": "main",
   "path": "scales.pack",
