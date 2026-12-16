@@ -31,7 +31,7 @@ struct Op1fUsage {
     unsigned screen_now, screen_peak;        // per mille: the period's average of the display thread, the heaviest frame's
     unsigned itself;                         // bytes: the pack's loaded code and zeroed data
     unsigned working;                        // bytes of working memory it holds now (asks at the start, effect and
-                                             // engine blocks it owns)
+                                             // engine blocks it owns, live on-demand blocks)
     unsigned short off;                      // 0 while it runs, else an OP1F_LOST_* reason
     unsigned short parts;                    // how many of its parts run on the sound's thread (stages, effects, ...)
     unsigned short sound_history[OP1F_USAGE_HISTORY];   // per mille, oldest first

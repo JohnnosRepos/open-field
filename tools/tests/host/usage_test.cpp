@@ -59,6 +59,9 @@ extern "C" void op1f_guard_frame() {}                   // base 76: the guard's 
 static u32 mock_ms;                                     // base 77: the base's clock, for an event's seconds
 extern "C" unsigned op1f_ms() { return mock_ms; }
 
+static u32 dynamic_bytes[MOCK_SLOTS];
+extern "C" unsigned op1f_pack_memory_bytes(unsigned slot) { return dynamic_bytes[slot]; }
+
 #include "../../../module/build_b75_usage.cpp"
 
 // Base 77: the guard's answers for the events (tools/tests/test_b76_guard.py tests the guard's own).
@@ -155,6 +158,16 @@ static void next_period(u32 cycles) {
 
 int main() {
     static_assert(sizeof(void*) == 4, "the card header's addresses are four bytes");
+    {
+        CASE("PERFS includes live on-demand blocks until release");
+        fresh_start();
+        dynamic_bytes[0] = 1024;
+        next_period(1600000000u);
+        CHECK(op1f_usage_of(0)->working == 1024 && op1f_usage_all()->held == 1024);
+        dynamic_bytes[0] = 0;
+        next_period(1600000000u);
+        CHECK(!op1f_usage_of(0)->working && !op1f_usage_all()->held);
+    }
     {
         CASE("per mille from cycles and microseconds");
         CHECK(per_mille(0, 1600000000u) == 0);
