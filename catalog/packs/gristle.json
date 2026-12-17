@@ -11,12 +11,12 @@
   "repository": "https://github.com/krikorparis/op1f-packs",
   "follow": "main",
   "path": "gristle/gristle.pack",
-  "version": 5,
+  "version": 6,
   "firmware": "1.7.3",
   "needs": [],
   "folders": [],
   "picture": {
-    "path": "gristle/picture.png"
+    "path": "gristle/thumb.png"
   },
   "changes": {
     "path": "gristle/changes.json"
