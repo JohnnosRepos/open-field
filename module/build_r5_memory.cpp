@@ -156,6 +156,7 @@ struct Stretch {
 };
 static Stretch stretches[STRETCHES_MOST];
 static u32 stretch_count;                              // 0 until stretches_ready
+static u32 found_count;                                // the found stretches, first in the order
 
 static void stretches_ready() {
     if (stretch_count != 0) return;
@@ -383,7 +384,12 @@ static void found_add(u32 from, u32 to, const char* what) {
         op1f_log(2, LOG_FILE, 13, "memory: no more spare memory from %s: %u bytes from 0x%08x, too little", what, to > from ? to - from : 0u, from);
         return;
     }
-    Stretch* s = &stretches[stretch_count++];
+    // The found stretches come first, in the order found: an ask fills them before the two fixed stretches, which
+    // stay whole longer for the asks that only they can hold (an ask larger than any found stretch). Each stretch is
+    // moved with its pointer.
+    u32 at = found_count++;
+    for (u32 k = stretch_count++; k > at; --k) stretches[k] = stretches[k - 1];
+    Stretch* s = &stretches[at];
     s->from = from;
     s->to = to;
     s->used = 0;

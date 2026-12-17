@@ -340,6 +340,32 @@ static void case_pack_room_clear_of_found() {
     blocks_whole();
 }
 
+// The found stretches come first: a small ask lands in one of them, and the fixed stretches stay whole for the large.
+// A real 50-pack set in short: 21.8 MB of medium asks, then two asks of 30,000,000 bytes, both given.
+static void case_found_first() {
+    heap1_free = 12582912u;
+    door_answers = 1;
+    door_first = 0x85634000u;
+    door_end = 0x86000000u;
+    u32 medium[] = {3145728u, 2953780u, 2430000u, 2097152u, 917504u, 917504u, 1048576u, 930816u};
+    pack("alpha", medium, 8);
+    u32 more[] = {786432u, 211200u, 211200u, 211200u, 211200u, 163840u, 1048576u, 1048576u};
+    pack("beta", more, 8);
+    u32 big1[] = {30000000u};
+    pack("memtest", big1, 1);
+    u32 big2[] = {30000000u};
+    pack("superior", big2, 1);
+    u32 late[] = {1048576u, 2097152u, 524288u};
+    pack("vtape", late, 3);
+    frames();
+    CHECK(given_at("alpha", 0) != 0 && given_at("alpha", 0) < 0x86000000u);   // in a found stretch
+    CHECK(given_at("memtest", 0) != 0);
+    CHECK(given_at("superior", 0) != 0);
+    for (u32 c = 0; c < cards_used; ++c)
+        for (u32 k = 0; k < packs[c].card.ask_count; ++k) CHECK(!refused(packs[c].card.name, k));
+    blocks_whole();
+}
+
 // The base's own asks use the found stretches too, and the spare memory's count holds them.
 static void case_base_own() {
     heap1_free = 12582912u;
@@ -362,7 +388,7 @@ static const Case CASES[] = {
     {"pack_room", case_pack_room}, {"pack_room_card_higher", case_pack_room_card_higher},
     {"pack_room_unknown", case_pack_room_unknown}, {"pack_room_read_failed", case_pack_room_read_failed},
     {"pack_room_clear_of_fixed", case_pack_room_clear_of_fixed}, {"pack_room_clear_of_found", case_pack_room_clear_of_found},
-    {"base_own", case_base_own},
+    {"found_first", case_found_first}, {"base_own", case_base_own},
 };
 
 int main(int argc, char** argv) {
