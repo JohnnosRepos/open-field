@@ -100,11 +100,22 @@ int op1f_folders_write_base(const char*, const void*, unsigned bytes) { return (
 
 struct MockRecord { unsigned kind, slot; };
 static std::vector<MockRecord> mock_records;            // the calls into packs running now, the nearest last
+static unsigned mock_records_most = 8;                  // the table's places (RECORDS_MOST)
+static int mock_free_claimed = -1;                      // a test's own answer for the free places, -1: the true count
+static bool mock_refuse_next;                           // a test's: a call finds every place taken, after mock_refuse_skip calls that get theirs
+static int mock_refuse_skip;
 void op1f_cards_call_in(unsigned kind, unsigned slot, Op1fCallKept* kept) {
-    kept->who = (unsigned)mock_records.size() + 1u; kept->sp = 0;
+    kept->sp = 0;
+    if (mock_refuse_next) { if (mock_refuse_skip > 0) --mock_refuse_skip; else { mock_refuse_next = false; kept->who = 0; return; } }
+    if (mock_records.size() >= mock_records_most) { kept->who = 0; return; }
+    kept->who = (unsigned)mock_records.size() + 1u;
     mock_records.push_back({kind, slot});
 }
+unsigned op1f_cards_records_free(void) {
+    return mock_free_claimed >= 0 ? (unsigned)mock_free_claimed : mock_records_most - (unsigned)mock_records.size();
+}
 void op1f_cards_call_out(unsigned, const Op1fCallKept* kept) {
+    if (kept->who == 0) return;                         // no place was taken
     if (kept->who != mock_records.size()) { fprintf(stderr, "mock: a call record given back out of order\n"); abort(); }
     mock_records.pop_back();
 }

@@ -1008,6 +1008,8 @@ extern "C" void* op1f_seq_controller() {
 typedef int (*Op1fNoteSink)(void* context, unsigned what, unsigned note, unsigned velocity, unsigned flags);
 enum { HOST_BUSY = -9 };                                // OP1F_BUSY (module/build_r6e_card.h)
 enum { HOSTING_REACH = 8192 };                          // as the cards unit's CALLING_REACH: a call on this stack stands within it
+// Hosted calls at once, and the call records always left free for other threads' calls (see guest_call).
+enum { HOSTED_DEPTH_MOST = 2, HOSTED_RECORDS_SPARE = 3 };
 
 struct Hosting { u32 busy, host_slot, kind, sp; Op1fNoteSink sink; void* context; };
 static Hosting hosting[SEQ_MOST];
@@ -1089,19 +1091,27 @@ static int guest_call(const Op1fCard* card, const Op1fSequencer* guest, u32 kind
     if (!op1f_cards_inside(card)) return OP1F_NOT_NOW;
     u32 type = (u32)(TYPE_FIRST + n);
     if (type_of_host(0) == type || type_of_host(1) == type) return HOST_BUSY;
+    // Each hosted level takes two of the call records (one here for the guest, one in to_sink for the host's sink), and
+    // the table holds eight: refused with OP1F_BUSY past HOSTED_DEPTH_MOST hosted calls at once (counted over all threads), or
+    // when fewer than HOSTED_RECORDS_SPARE + 2 records are free (the two this level takes), so that a train of hosted cars
+    // leaves HOSTED_RECORDS_SPARE places for other threads' calls.
+    if (op1f_cards_records_free() < (u32)(HOSTED_RECORDS_SPARE + 2)) return HOST_BUSY;   // asked before the level takes its two
     Hosting* h = &hosting[n];
-    u32 here = 0, mask;
+    u32 here = 0, mask, depth = 0;
     MASK_OFF(mask);
-    int taken = h->busy == 0;
+    for (u32 k = 0; k < (u32)SEQ_MOST; ++k) if (hosting[k].busy) ++depth;
+    int taken = h->busy == 0 && depth < (u32)HOSTED_DEPTH_MOST;
     if (taken) { h->busy = 1; h->host_slot = (u32)slot; h->kind = kind; h->sp = (u32)&here; h->sink = sink; h->context = context; }
     MASK_ON(mask);
     if (!taken) return HOST_BUSY;
     Op1fCallKept kept;
     op1f_cards_call_in(kind, reg[n].slot, &kept);
+    if (kept.who == 0) { h->busy = 0; return HOST_BUSY; }                           // every place taken: the guest is not called
     int answer = 0;
     if (kind == (u32)OP1F_CALL_TICK) {
         if (guest->tick) guest->tick((const Op1fTick*)event);
         ++counts[n][C_TICKS];
+        ++op1f_usage_seq[reg[n].slot];                                              // the usage's per-card count, as seq_tick's
     } else if (kind == (u32)OP1F_CALL_KEY) {
         if (guest->key) answer = guest->key((const Op1fKey*)event) ? 1 : 0;
         ++counts[n][C_KEYS];

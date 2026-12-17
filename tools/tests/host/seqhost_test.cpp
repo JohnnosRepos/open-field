@@ -14,9 +14,9 @@ extern "C" volatile u32 op1f_usage_seq[256];   // the usage unit's per-card tick
 volatile u32 op1f_usage_seq[256];
 #include "seq_sim_r5.h"
 
-static Op1fCard GUEST, HOST, SOLO;
-static Op1fAsk GUEST_ASKS[1], HOST_ASKS[1], SOLO_ASKS[1];
-static Op1fSequencer GUEST_SEQ, HOST_SEQ, SOLO_SEQ;
+static Op1fCard GUEST, HOST, SOLO, CA, CB, CC;
+static Op1fAsk GUEST_ASKS[1], HOST_ASKS[1], SOLO_ASKS[1], CA_ASKS[1], CB_ASKS[1], CC_ASKS[1];
+static Op1fSequencer GUEST_SEQ, HOST_SEQ, SOLO_SEQ, CA_SEQ, CB_SEQ, CC_SEQ;
 
 // The guest: a key down is taken and remembered; at its next tick the note sounds, two ticks later it ends.
 static int guest_note = -1, guest_due = 0, guest_sounding = -1, guest_off_due = 0, guest_answer = -2, guest_bent = -2, host_bent = 0, guest_cents = -50, guest_at = 0, sink_cents = 0;
@@ -39,7 +39,10 @@ static const Op1fSequencer* host_guest;
 static int host_answers[8], host_tries;
 static int sink_inner = 1;                              // what a hosted call from inside the sink answered
 static bool sink_nest;
-static int host_sink(void* context, unsigned what, unsigned note, unsigned velocity, unsigned) {
+static bool host_sink_chain;                           // a test's: the host's sink hands the note on to the chain's next guest
+static int chain_sink(void*, unsigned, unsigned, unsigned, unsigned);
+static int host_sink(void* context, unsigned what, unsigned note, unsigned velocity, unsigned f) {
+    if (host_sink_chain) return chain_sink(context, what, note, velocity, f);
     assert(context == &HOST);
     if (sink_nest) { Op1fTick t = { 32, 0, 0, 0, 12000, 5208, 0, 0 }; sink_inner = op1f_guest_tick(&HOST, host_guest, &t, host_sink, &HOST); }
     if (what == (u32)OP1F_NOTE_BENDS_) { sink_cents = (int)velocity; return host_bent = op1f_note_bend(&HOST, note + 7, (int)velocity); }
@@ -53,6 +56,27 @@ static int host_key(const Op1fKey* e) {
 }
 static void host_tick(const Op1fTick* t) { host_answers[host_tries++ & 7] = op1f_guest_tick(&HOST, host_guest, t, host_sink, &HOST); }
 static void host_run(unsigned host, unsigned how) { op1f_guest_run(&HOST, host_guest, host, how, host_sink, &HOST); }
+
+
+// A chain of guests that each play a note at their tick: the host's sink hands a note on to the next guest, from inside
+// the sink, as a train of HOST cars does.
+static int chain_level, chain_answer[3], chain_ticks[3];
+static Op1fCard* const chain_cards[3] = { &CA, &CB, &CC };
+static const Op1fSequencer* const chain_seqs[3] = { &CA_SEQ, &CB_SEQ, &CC_SEQ };
+static void chain_play(int i) { ++chain_ticks[i]; op1f_note_on(chain_cards[i], 60 + (unsigned)i, 90, 0); }
+static void ca_tick(const Op1fTick*) { chain_play(0); }
+static void cb_tick(const Op1fTick*) { chain_play(1); }
+static void cc_tick(const Op1fTick*) { chain_play(2); }
+static unsigned chain_min_free = 99;                     // the fewest call records free seen at any sink of the chain
+static int chain_sink(void*, unsigned what, unsigned, unsigned, unsigned) {
+    { const unsigned f = op1f_cards_records_free(); if (f < chain_min_free) chain_min_free = f; }
+    if (what == (u32)OP1F_NOTE_BEGINS && chain_level < 3) {
+        Op1fTick tk = { 32, 0, 0, 0, 12000, 5208, 0, 0 };
+        int level = chain_level++;
+        chain_answer[level] = op1f_guest_tick(&HOST, chain_seqs[level], &tk, chain_sink, &HOST);
+    }
+    return 1;
+}
 
 static void sequencer(Op1fSequencer* q, const char* name, unsigned flags, void (*tick)(const Op1fTick*), int (*key)(const Op1fKey*),
                       void (*run)(unsigned, unsigned)) {
@@ -74,11 +98,15 @@ int main() {
     card(&GUEST, "guest", GUEST_ASKS, &GUEST_SEQ);
     card(&HOST, "host", HOST_ASKS, &HOST_SEQ);
     card(&SOLO, "solo", SOLO_ASKS, &SOLO_SEQ);
+    sequencer(&CA_SEQ, "chain-a", 0, ca_tick, 0, 0); card(&CA, "ca", CA_ASKS, &CA_SEQ);
+    sequencer(&CB_SEQ, "chain-b", 0, cb_tick, 0, 0); card(&CB, "cb", CB_ASKS, &CB_SEQ);
+    sequencer(&CC_SEQ, "chain-c", 0, cc_tick, 0, 0); card(&CC, "cc", CC_ASKS, &CC_SEQ);
     int g = sim_seq_add(&GUEST, 0), h = sim_seq_add(&HOST, 0), s = sim_seq_add(&SOLO, 0);
+    const int ca = sim_seq_add(&CA, 0), cb = sim_seq_add(&CB, 0), cc = sim_seq_add(&CC, 0);
 
     // The list of the others: the host's own left out, the base's order kept.
     assert(&op1f_seqhost_1 != 0 && op1f_seqhost_1 == 1u);                           // the mark
-    assert(op1f_seq_other(&HOST, 0) == &GUEST_SEQ && op1f_seq_other(&HOST, 1) == &SOLO_SEQ && op1f_seq_other(&HOST, 2) == 0);
+    assert(op1f_seq_other(&HOST, 0) == &GUEST_SEQ && op1f_seq_other(&HOST, 1) == &SOLO_SEQ && op1f_seq_other(&HOST, 2) == &CA_SEQ && op1f_seq_other(&HOST, 5) == 0);
     assert(op1f_seq_other(&GUEST, 0) == &HOST_SEQ);
     host_guest = &GUEST_SEQ;
 
@@ -163,6 +191,35 @@ int main() {
     op1f_guest_show(&HOST, &SOLO_SEQ); sim_seq_choose(1, h);                          // the drum: a synth-only guest never stands in
     assert(op1f_seq_standing(&st) && st.slot == reg[h].slot);
     sim_seq_stop(); played(); W32(MODE) = 0;
+    // Hosted calls and the call records (Faust's review of #342): each hosted level takes two of the table's eight records,
+    // so a train of HOST cars is held to HOSTED_DEPTH_MOST levels at once (the third answers OP1F_BUSY, its guest is not
+    // called) and to HOSTED_RECORDS_SPARE records left free for other threads; a hosted tick is counted for the usage.
+    {
+        auto last = [] { return host_answers[(host_tries - 1) & 7]; };
+        auto reset = [] { chain_level = 1; chain_answer[0] = chain_answer[1] = chain_answer[2] = -2; chain_ticks[0] = chain_ticks[1] = chain_ticks[2] = 0; };
+        sim_seq_choose(0, h); host_guest = &CA_SEQ; host_sink_chain = true;
+        const u32 ua = op1f_usage_seq[reg[ca].slot], ub = op1f_usage_seq[reg[cb].slot], uc = op1f_usage_seq[reg[cc].slot];
+        reset(); chain_min_free = 99; pulses(1);
+        assert(chain_min_free >= 3);                                                        // the spare: three records stay free for other threads at the deepest sink
+        assert(chain_ticks[0] == 1 && chain_ticks[1] == 1 && chain_ticks[2] == 0);          // two levels run, the third not
+        assert(chain_answer[2] == HOST_BUSY);
+        assert(op1f_usage_seq[reg[ca].slot] == ua + 1 && op1f_usage_seq[reg[cb].slot] == ub + 1 && op1f_usage_seq[reg[cc].slot] == uc);   // counted once each that ran
+        assert(mock_records.size() <= 1);                                                    // every hosted record given back (the host's own may stand)
+        sim_seq_stop(); played();
+        // fewer than three records free: refused at the first level, the guest not called
+        sim_seq_choose(0, h); reset(); mock_free_claimed = 4; pulses(1); mock_free_claimed = -1;        // the level takes two: five free are needed, three are left
+        assert(last() == HOST_BUSY && chain_ticks[0] == 0 && op1f_usage_seq[reg[ca].slot] == ua + 1);
+        sim_seq_stop(); played();
+        sim_seq_choose(0, h); reset(); mock_free_claimed = 5; pulses(1); mock_free_claimed = -1;        // exactly enough: the first level runs
+        assert(chain_ticks[0] == 1);
+        sim_seq_stop(); played();
+        // the table full when the guest's own record is asked: refused, not left busy, the next call as before
+        sim_seq_choose(0, h); reset(); mock_refuse_next = true; mock_refuse_skip = 1; pulses(1);       // (the host's own tick took its record first)
+        assert(last() == HOST_BUSY && chain_ticks[0] == 0);
+        mock_refuse_next = false; reset(); pulses(1);
+        assert(chain_ticks[0] == 1);
+        host_sink_chain = false; sim_seq_stop(); played(); host_guest = &GUEST_SEQ;
+    }
     (void)s;
     printf("seqhost host test: ok\n");
     return 0;

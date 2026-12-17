@@ -3778,7 +3778,9 @@ extern "C" const Op1fSequencer* op1f_seq_other(const Op1fCard* card, unsigned wh
 //   OP1F_BAD_NAME  `guest` is no table op1f_seq_other answers this card; no sink; a host above 1, or the drum for a
 //                  sequencer for the synth only; no `now` or `event`
 //   OP1F_NOT_NOW   not from inside this card's own tick, key, run, octave or input function
-//   OP1F_BUSY      the guest is the chosen sequencer of the synth or the drum, or in another hosted call now
+//   OP1F_BUSY      the guest is the chosen sequencer of the synth or the drum, or in another hosted call now; or two hosted
+//                  calls are running already (a host whose sink hosts another guest, a train of hosted cars: at most two levels
+//                  at once), or the base has too few call records free (it keeps three for other threads' calls, apart from the host's own); the two calls at once are counted over all threads
 extern "C" int op1f_guest_tick(const Op1fCard* card, const Op1fSequencer* guest, const Op1fTick* now, Op1fNoteSink sink, void* context) OP1F_NAMED("op1f_guest_tick");
 extern "C" int op1f_guest_key(const Op1fCard* card, const Op1fSequencer* guest, const Op1fKey* event, Op1fNoteSink sink, void* context) OP1F_NAMED("op1f_guest_key");
 extern "C" int op1f_guest_run(const Op1fCard* card, const Op1fSequencer* guest, unsigned host, unsigned how, Op1fNoteSink sink, void* context) OP1F_NAMED("op1f_guest_run");
