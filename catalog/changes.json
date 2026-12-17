@@ -5,10 +5,10 @@
       "release": "0.54",
       "date": "2026-12-17",
       "items": [
-        "A pack's row in the unit's lists (a sequencer, an effect, a synth or drum engine, an LFO) can show a shorter or clearer label its maker picks.",
+        "A pack's row in the unit's lists (a sequencer, an effect, a synth or drum engine, an LFO) can show a label its maker picks in place of its name.",
         "For pack makers: a sequencer, effect, synth engine, LFO layer or drum engine may carry a label, shown in the unit's list in place of its name.",
         "For pack makers: op1f_usage_of and op1f_usage_all tell your pack what each pack costs (mark op1f_usage_1); seq_ticks counts a sequencer's ticks.",
-        "For pack makers: ask for working memory only while a feature runs, with op1f_memory_request, op1f_memory_ready and op1f_memory_release.",
+        "For pack makers: ask for working memory only while a feature runs, with op1f_memory_request, op1f_memory_ready and op1f_memory_release (mark op1f_memory_dynamic_1).",
         "For pack makers: op1f_memory_page asks for a 1 MiB page; op1f_memory_park frees a block and op1f_memory_resume may get its data back within two seconds."
       ]
     },
