@@ -130,10 +130,12 @@ Sending a change: [CONTRIBUTING.md](CONTRIBUTING.md). Coding assistants: [AGENTS
   <a href="https://github.com/graynewetzky"><img src="https://github.com/graynewetzky.png?size=96" width="48" height="48" alt="graynewetzky" title="graynewetzky"></a>
   <a href="https://github.com/ha1dcre"><img src="https://github.com/ha1dcre.png?size=96" width="48" height="48" alt="ha1dcre" title="ha1dcre"></a>
   <a href="https://github.com/hasis"><img src="https://github.com/hasis.png?size=96" width="48" height="48" alt="hasis" title="hasis"></a>
+  <a href="https://github.com/Hired-Goons"><img src="https://github.com/Hired-Goons.png?size=96" width="48" height="48" alt="Hired-Goons" title="Hired-Goons"></a>
   <a href="https://github.com/hooligan333"><img src="https://github.com/hooligan333.png?size=96" width="48" height="48" alt="hooligan333" title="hooligan333"></a>
   <a href="https://github.com/iofthebehodler"><img src="https://github.com/iofthebehodler.png?size=96" width="48" height="48" alt="iofthebehodler" title="iofthebehodler"></a>
   <a href="https://github.com/jessePfammatter"><img src="https://github.com/jessePfammatter.png?size=96" width="48" height="48" alt="jessePfammatter" title="jessePfammatter"></a>
   <a href="https://github.com/JohnnosRepos"><img src="https://github.com/JohnnosRepos.png?size=96" width="48" height="48" alt="JohnnosRepos" title="JohnnosRepos"></a>
+  <a href="https://github.com/kimoin"><img src="https://github.com/kimoin.png?size=96" width="48" height="48" alt="kimoin" title="kimoin"></a>
   <a href="https://github.com/klaut"><img src="https://github.com/klaut.png?size=96" width="48" height="48" alt="klaut" title="klaut"></a>
   <a href="https://github.com/matmat3001"><img src="https://github.com/matmat3001.png?size=96" width="48" height="48" alt="matmat3001" title="matmat3001"></a>
   <a href="https://github.com/mdunlap"><img src="https://github.com/mdunlap.png?size=96" width="48" height="48" alt="mdunlap" title="mdunlap"></a>
