@@ -209,9 +209,63 @@ static void case_fixed_full_then_heap() {
     blocks_whole();
 }
 
+// Heap 1's rest: taken once at the first frame, less what it keeps free, and a stretch of its own.
+static void case_heap1_rest() {
+    heap1_free = 12582912u;                             // 8 tracks' cache took the other 12 MiB before the base's first frame
+    u32 a[] = {32 * MIB, 33292288u, 11000000u};
+    pack("alpha", a, 3);
+    frames();
+    u32 at = given_at("alpha", 2);
+    CHECK(at >= 0x82c00048u && at + 11000000u <= 0x83800000u);
+    CHECK(heap1_takes == 1);
+    CHECK(heap1_free >= 1 * MIB && heap1_free < 1 * MIB + 64 * 1024);     // about a megabyte kept free in heap 1
+    CHECK(unmasked_heap_calls == 0);
+    CHECK(line_has("of heap 1"));
+    blocks_whole();
+}
+
+// Heap 1 with less than a stretch's least free, or a take it answers 0 for: nothing taken from it, a line, no stretch.
+static void case_heap1_none() {
+    heap1_free = 1 * MIB + 512 * 1024;
+    u32 a[] = {32 * MIB, 33292288u, 9 * MIB};
+    pack("alpha", a, 3);
+    frames();
+    CHECK(heap1_takes == 0);
+    CHECK(refused("alpha", 2));
+    CHECK(line_has("heap 1"));
+}
+static void case_heap1_refuses() {
+    heap1_free = 12582912u;
+    heap1_largest_cut = 12582912u;                      // free, but in no block large enough
+    u32 a[] = {32 * MIB, 33292288u, 9 * MIB};
+    pack("alpha", a, 3);
+    frames();
+    CHECK(heap1_takes == 1);
+    CHECK(refused("alpha", 2));
+    CHECK(line_has("heap 1"));
+    CHECK(unmasked_heap_calls == 0);
+}
+
+// The base's own asks use the found stretches too, and the spare memory's count holds them.
+static void case_base_own() {
+    heap1_free = 12582912u;
+    u32 a[] = {32 * MIB, 33292288u};
+    pack("alpha", a, 2);
+    frames(1);                                          // the registration
+    u32 left = op1f_memory_spare_bytes();
+    CHECK(left > 10 * MIB);                             // heap 1's stretch, less the fixed stretches' bytes
+    int handle = op1f_memory_more(4 * MIB, 32, "test");
+    CHECK(handle > 0);
+    CHECK(op1f_memory_spare_bytes() == left - 4 * MIB);
+    frames();
+    CHECK(op1f_memory_block(handle) != 0);
+}
+
 struct Case { const char* name; void (*run)(); };
 static const Case CASES[] = {
     {"fixed_first_fit", case_fixed_first_fit}, {"fixed_full_then_heap", case_fixed_full_then_heap},
+    {"heap1_rest", case_heap1_rest}, {"heap1_none", case_heap1_none}, {"heap1_refuses", case_heap1_refuses},
+    {"base_own", case_base_own},
 };
 
 int main(int argc, char** argv) {

@@ -148,8 +148,7 @@ static_assert(SPARE_TO[0] - SPARE_FROM[0] == 32u << 20 && SPARE_FROM[1] - SPARE_
               SPARE_TO[0] - SPARE_FROM[0] + (SPARE_TO[1] - SPARE_FROM[1]) == SPARE_BYTES, "the spare memory: 32 MiB, a gap of 256 KiB, 31.75 MiB");
 
 // The stretches an ask looks through, in their order: the two above, and room for stretches of memory that nothing
-// else uses at this start, found once at the base's first frame before the registration (FOUND_MOST of them; none
-// is found yet). Each has its first byte, the byte behind its last, and its pointer in bytes from its first byte,
+// else uses at this start, found once at the base's first frame before the registration (FOUND_MOST of them, find_more). Each has its first byte, the byte behind its last, and its pointer in bytes from its first byte,
 // which only moves forward. Set up at the first look (stretches_ready): zeroed data, no constructor.
 enum { FOUND_MOST = 3, STRETCHES_MOST = STRETCHES + FOUND_MOST };
 struct Stretch {
@@ -351,6 +350,65 @@ static u32 spare_left() {
 extern "C" unsigned op1f_memory_spare_bytes() OP1F_NAMED("op1f_memory_spare_bytes");
 extern "C" unsigned op1f_memory_spare_bytes() {
     return spare_left_bytes();
+}
+
+// ---------------------------------------------------------------- more spare memory, found at the first frame
+
+// A stretch found at the start: kept only from FOUND_LEAST bytes, its ends on FOUND_ALIGN (the most an ask's alignment
+// may be). Each has its line: where it lies and what it is, or why there is none.
+static const u32 FOUND_LEAST = 1u << 20, FOUND_ALIGN = (u32)OP1F_MEMORY_ALIGN_MOST;
+
+static void found_add(u32 from, u32 to, const char* what) {
+    from = (from + FOUND_ALIGN - 1u) & ~(FOUND_ALIGN - 1u);
+    to &= ~(FOUND_ALIGN - 1u);
+    if (stretch_count == (u32)STRETCHES_MOST || to <= from || to - from < FOUND_LEAST) {
+        op1f_log(2, LOG_FILE, 13, "memory: no more spare memory from %s: %u bytes from 0x%08x, too little", what, to > from ? to - from : 0u, from);
+        return;
+    }
+    Stretch* s = &stretches[stretch_count++];
+    s->from = from;
+    s->to = to;
+    s->used = 0;
+    op1f_log(3, LOG_FILE, 12, "memory: more spare memory: %u KiB from 0x%08x to 0x%08x, %s", (to - from) >> 10, from, to, what);
+}
+
+// Heap 1, the C runtime's second heap (24 MiB from 0x82000000), which the firmware hardly uses: its rest at the first
+// frame, less HEAP_1_KEPT and a step of FOUND_ALIGN, taken as one block through the runtime's own allocator, with
+// interrupts masked as the heap's other calls (it takes no lock), and never given back. A pack that takes a block of
+// heap 1 at the firmware's start (before the base's first frame) keeps it; one that asks later finds HEAP_1_KEPT.
+static const u32 HEAP_1_KEPT = 1u << 20;
+enum { HEAP_1 = 1 };
+static const char HEAP_1_WHAT[] = "the rest of heap 1";
+
+static void find_heap_1() {
+    u32 mask;
+    void* got = 0;
+    u32 want = 0;
+    MASK_OFF(mask);
+    int space = HEAP_FREE(HEAP_1);
+    if (space > 0 && (u32)space >= HEAP_1_KEPT + FOUND_LEAST + 2u * FOUND_ALIGN) {
+        want = ((u32)space - HEAP_1_KEPT - FOUND_ALIGN) & ~(FOUND_ALIGN - 1u);
+        got = HEAP_TAKE(HEAP_1, want);
+    }
+    int after = HEAP_FREE(HEAP_1);
+    MASK_ON(mask);
+    if (want == 0) {
+        op1f_log(3, LOG_FILE, 13, "memory: no more spare memory from %s: %d bytes free there", HEAP_1_WHAT, space);
+        return;
+    }
+    if (got == 0) {
+        op1f_log(2, LOG_FILE, 13, "memory: no more spare memory from %s: no block of %u bytes there (%d free)", HEAP_1_WHAT, want, space);
+        return;
+    }
+    found_add((u32)got, (u32)got + want, HEAP_1_WHAT);
+    op1f_log(3, LOG_FILE, 14, "memory: heap 1 keeps %d KiB free", after < 0 ? 0 : after >> 10);
+}
+
+// The stretches found, once, at the first frame, before the registration.
+static void find_more() {
+    stretches_ready();
+    if (!SPARE_THERE) return;
+    find_heap_1();
 }
 
 // The heap asked for `bytes` on `align`, inside the limits: the block on its alignment, or 0 with `why` set.
@@ -663,6 +721,7 @@ static void clear_some() {
 extern "C" void op1f_memory_frame() OP1F_NAMED("op1f_memory_frame");
 extern "C" void op1f_memory_frame() {
     if (!unit.enrolled) {
+        find_more();
         enrol();
         BARRIER();
         unit.enrolled = 1;                                                          // the records counted before the word that says they were looked at
