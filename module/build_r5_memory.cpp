@@ -358,9 +358,27 @@ extern "C" unsigned op1f_memory_spare_bytes() {
 // may be). Each has its line: where it lies and what it is, or why there is none.
 static const u32 FOUND_LEAST = 1u << 20, FOUND_ALIGN = (u32)OP1F_MEMORY_ALIGN_MOST;
 
+// A stretch found never overlaps the fixed stretches (with the gap between them) or a stretch already in the table: it is
+// cut to its part below the first such stretch it meets, or above it when it begins inside one. Cutting only shrinks it,
+// so one pass holds it clear of every one. 1 when it was cut.
+static u32 found_clear(u32* from, u32* to) {
+    u32 cut = 0;
+    for (u32 k = 0; k <= stretch_count && *from < *to; ++k) {
+        u32 a = k == stretch_count ? SPARE_FROM[0] : stretches[k].from;
+        u32 b = k == stretch_count ? SPARE_TO[STRETCHES - 1] : stretches[k].to;
+        if (b <= *from || a >= *to) continue;
+        if (a > *from) *to = a;
+        else *from = b;
+        cut = 1;
+    }
+    return cut;
+}
+
 static void found_add(u32 from, u32 to, const char* what) {
     from = (from + FOUND_ALIGN - 1u) & ~(FOUND_ALIGN - 1u);
     to &= ~(FOUND_ALIGN - 1u);
+    if (to > from && found_clear(&from, &to))
+        op1f_log(2, LOG_FILE, 18, "memory: more spare memory from %s is cut to 0x%08x to 0x%08x: it met a stretch of the spare memory", what, from, to);
     if (stretch_count == (u32)STRETCHES_MOST || to <= from || to - from < FOUND_LEAST) {
         op1f_log(2, LOG_FILE, 13, "memory: no more spare memory from %s: %u bytes from 0x%08x, too little", what, to > from ? to - from : 0u, from);
         return;
@@ -404,11 +422,37 @@ static void find_heap_1() {
     op1f_log(3, LOG_FILE, 14, "memory: heap 1 keeps %d KiB free", after < 0 ? 0 : after >> 10);
 }
 
+// The loader N2's pack room above the packs (16 MiB from 0x85000000): packs are placed in it only at the start, one
+// behind the other, and nothing else of the unit writes there. From the end the door works out from the set on disk
+// (module/build_r4c_door.cpp op1f_door_room_rest) or the end of the last card's pack, whichever is higher, and
+// ROOM_GUARD more, to the room's end; none when the door cannot say (loader N1 among them), and its line says why.
+extern "C" int op1f_door_room_rest(unsigned* first, unsigned* end) OP1F_NAMED("op1f_door_room_rest");
+static const u32 ROOM_GUARD = 64u << 10;
+static const char ROOM_WHAT[] = "the loader's pack room above the packs";
+static const char* const ROOM_WHY[] = {                // the door's ROOM_REST_* (module/build_r4c_door.cpp)
+    "", "not the loader N2", "a message or an apply under way", "an apply finished or failed at this start", "more entries than it counts",
+    "a file of an older pack format", "a read of user/pk failed", "the packs take more than the room" };
+
+static void find_pack_room() {
+    u32 first = 0, end = 0;
+    if (!op1f_door_room_rest(&first, &end)) {
+        op1f_log(3, LOG_FILE, 13, "memory: no more spare memory from %s: the door cannot say where the packs end at this start (%s)", ROOM_WHAT,
+                 first != 0 && first < sizeof ROOM_WHY / sizeof ROOM_WHY[0] ? ROOM_WHY[first] : "no reason given");
+        return;
+    }
+    op1f_cards_lists();
+    u32 seen = op1f_cards_2.count > (u32)CARDS ? (u32)CARDS : op1f_cards_2.count;
+    for (u32 i = 0; i < seen; ++i)
+        if (op1f_cards_2.slots[i].card != 0 && op1f_cards_2.slots[i].end > first) first = op1f_cards_2.slots[i].end;
+    found_add(first + ROOM_GUARD, end, ROOM_WHAT);
+}
+
 // The stretches found, once, at the first frame, before the registration.
 static void find_more() {
     stretches_ready();
     if (!SPARE_THERE) return;
     find_heap_1();
+    find_pack_room();
 }
 
 // The heap asked for `bytes` on `align`, inside the limits: the block on its alignment, or 0 with `why` set.

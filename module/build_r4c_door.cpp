@@ -2739,10 +2739,14 @@ static u32 count_after(u32 s) {
 }
 
 // user/pk read for the apply: its pack files (the folders and the other names left out), each file's header.
+static u32 kept_other;                                  // files with a pack's mark of a format other than 3 (an old kind's), counted by kept_list
+static u32 kept_failed;                                 // reads that failed in kept_list: user/pk not opened, a file's size, open or header
+
 static void kept_list() {
-    kept_count = kept_names = kept_more = 0;
+    kept_count = kept_names = kept_more = kept_other = kept_failed = 0;
     u32 names = 0;
     void* dir = STOCK_DIR_OPEN(FOLDER);
+    if (dir == 0) ++kept_failed;
     if (dir != 0) {
         for (;;) {
             const char* entry = (const char*)STOCK_DIR_NEXT(dir);
@@ -2775,6 +2779,7 @@ static void kept_list() {
         f->pack[0] = 0;
         if (folder) continue;
         int size = STOCK_FILE_SIZE(path);
+        if (size < 0) ++kept_failed;                    // listed, but no size: not what the loader read
         if (size < (int)HEADER3) continue;
         u32 head[HEADER3 / 4];
         int got = -1;
@@ -2783,7 +2788,9 @@ static void kept_list() {
             got = STOCK_FILE_READ(head, 1, HEADER3, descriptor);
             STOCK_FILE_CLOSE(descriptor);
         }
+        if (got != (int)HEADER3) ++kept_failed;         // a file of a header's size or more that does not open or read whole
         if (got != (int)HEADER3) continue;              // the loader leaves it out too: no room
+        if (head[0] == 0x4631504fu && head[1] == 0x4b434150u && head[H_FORMAT] != 3) ++kept_other;
         f->takes = header_takes(head, (u32)size) && header_holds(head);
         f->link = head[H_LINK];
         f->foot = foot_of(head);
@@ -2791,6 +2798,48 @@ static void kept_list() {
         f->sum = head[H_CRC];
         pack_name_of(head, f->pack);
     }
+}
+
+// More spare memory (the memory unit, module/build_r5_memory.cpp): the rest of the loader N2's room at this start, from
+// the end of the packs as the loader placed them, worked out as an apply's room is (room_needed) from user/pk as it
+// stands, to the room's end. Asked once, by the memory unit at the base's first frame, on the display thread, behind
+// the door's own frame work of that frame. 1 with `first` and `end` set; 0 when the door cannot say that user/pk is
+// what the loader placed at this start, with `first` set to why (ROOM_REST_*, module/build_r5_memory.cpp names them):
+// not under N2, a message or an apply under way, a start that finished or failed an apply cut short (user/pk changed
+// since the loader read it), more entries than the door counts, a file of another format (an old kind's pack takes the
+// room from its first byte), a read that failed in the walk (user/pk not opened, or a pack file's size, open or header
+// read: the loader read it at this start, so the walk would leave out a pack that is placed), or a set larger than the
+// room. The memory unit also takes the end of every card's pack, so a pack without a card is what this covers.
+enum { ROOM_REST_LOADER = 1, ROOM_REST_BUSY = 2, ROOM_REST_APPLY = 3, ROOM_REST_ENTRIES = 4, ROOM_REST_FORMAT = 5, ROOM_REST_READ = 6,
+       ROOM_REST_ROOM = 7 };
+extern "C" int op1f_door_room_rest(unsigned* first, unsigned* end) OP1F_NAMED("op1f_door_room_rest");
+extern "C" int op1f_door_room_rest(unsigned* first, unsigned* end) {
+    limits_take();
+    *first = loader_generation < 2 ? (u32)ROOM_REST_LOADER
+           : busy || !note_looked || state != (u32)IDLE || tstate != (u32)T_NONE ? (u32)ROOM_REST_BUSY
+           : apply.moves_n != 0 || apply.found == (u32)N_FINISHING || apply.found == (u32)N_FAILED ? (u32)ROOM_REST_APPLY : 0u;
+    if (*first != 0) return 0;
+    kept_list();
+    *first = kept_more ? (u32)ROOM_REST_ENTRIES : kept_other ? (u32)ROOM_REST_FORMAT : kept_failed ? (u32)ROOM_REST_READ : 0u;
+    if (*first != 0) return 0;
+    u32 total = kept_count, sorted = 0;
+    for (u32 e = 0; e < total; ++e) {                   // as commit sorts them, the moves none
+        u32 at = sorted++;
+        while (at > 0 && before(e_name(e), e_name(set_order[at - 1]))) {
+            set_order[at] = set_order[at - 1];
+            --at;
+        }
+        set_order[at] = e;
+    }
+    set_groups(total);
+    u32 needed = room_needed(0);
+    if (needed > pack_room) {
+        *first = ROOM_REST_ROOM;
+        return 0;
+    }
+    *first = pack_base + needed;
+    *end = pack_base + pack_room;
+    return 1;
 }
 
 // ---- the review's S-5: a pack that sorts before base.pack and offers a name the base offers, or changes a place of

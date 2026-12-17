@@ -86,9 +86,12 @@ extern "C" void op1f_log(int, const char*, int, const char* format, ...) {
 extern "C" void op1f_lost_told(unsigned, const char*, unsigned, unsigned, unsigned) {}
 extern "C" void op1f_lost_hold(unsigned, const char*, unsigned, unsigned) {}
 static int door_answers = 0;
-static u32 door_first = 0, door_end = 0;
+static u32 door_first = 0, door_end = 0, door_why = 0;
 extern "C" int op1f_door_room_rest(unsigned* first, unsigned* end) {
-    if (!door_answers) return 0;
+    if (!door_answers) {
+        *first = door_why;                              // why it cannot say (the door's ROOM_REST_*)
+        return 0;
+    }
     *first = door_first;
     *end = door_end;
     return 1;
@@ -246,6 +249,97 @@ static void case_heap1_refuses() {
     CHECK(unmasked_heap_calls == 0);
 }
 
+// The loader N2's room above the packs: from the end the door works out from the set on disk, or the end of the last
+// card's pack when that is higher, to the room's end.
+static void case_pack_room() {
+    door_answers = 1;
+    door_first = 0x85634000u;
+    door_end = 0x86000000u;
+    u32 a[] = {32 * MIB, 33292288u, 9 * MIB};
+    pack("alpha", a, 3, 0x85000000u, 0x85100000u);
+    frames();
+    u32 at = given_at("alpha", 2);
+    CHECK(at >= 0x85634000u && at + 9 * MIB <= 0x86000000u);
+    CHECK(line_has("pack room"));
+    blocks_whole();
+}
+static void case_pack_room_card_higher() {
+    door_answers = 1;
+    door_first = 0x85634000u;
+    door_end = 0x86000000u;
+    u32 b[] = {32 * MIB, 33292288u};
+    pack("alpha", b, 2, 0x85000000u, 0x85100000u);
+    u32 a[] = {6 * MIB};
+    pack("beta", a, 1, 0x85600000u, 0x85700010u);       // a card's pack ends above what the door said
+    frames();
+    u32 at = given_at("beta", 0);
+    CHECK(at >= 0x85700010u && at + 6 * MIB <= 0x86000000u);
+}
+static void case_pack_room_unknown() {
+    door_answers = 0;                                   // the door cannot say (loader N1, an apply under way, ...)
+    u32 a[] = {32 * MIB, 33292288u, 9 * MIB};
+    pack("alpha", a, 3);
+    frames();
+    CHECK(refused("alpha", 2));
+    CHECK(line_has("pack room"));
+}
+// A read of user/pk that failed in the door's walk: the door answers no stretch, and the line says why.
+static void case_pack_room_read_failed() {
+    door_answers = 0;
+    door_why = 6;                                       // ROOM_REST_READ
+    u32 a[] = {32 * MIB, 33292288u, 9 * MIB};
+    pack("alpha", a, 3);
+    frames();
+    CHECK(refused("alpha", 2));
+    CHECK(line_has("a read of user/pk failed"));
+    CHECK(!line_has("more spare memory: "));
+}
+
+// Where a found stretch's line says it lies: its first byte and the byte behind it, or 0.
+static void found_at(const char* what, u32* from, u32* to) {
+    *from = *to = 0;
+    for (int i = 0; i < line_count; ++i) {
+        const char* f = std::strstr(lines[i], "KiB from 0x");
+        if (!std::strstr(lines[i], "more spare memory: ") || !std::strstr(lines[i], what) || !f) continue;
+        *from = (u32)std::strtoul(f + 9, 0, 16);
+        *to = (u32)std::strtoul(std::strstr(f, " to 0x") + 4, 0, 16);
+    }
+}
+// The door's room end past the first fixed stretch's first byte (a loader's record that says more than N2's 16 MiB):
+// the stretch stops where that fixed stretch begins, and an ask that only fitted across it is refused, not given there.
+static void case_pack_room_clear_of_fixed() {
+    door_answers = 1;
+    door_first = 0x85634000u;
+    door_end = 0x86400000u;
+    u32 a[] = {32 * MIB, 33292288u, 10 * MIB};
+    pack("alpha", a, 3);
+    frames();
+    u32 from = 0, to = 0;
+    found_at("pack room", &from, &to);
+    CHECK(from != 0 && to <= 0x86000000u);
+    CHECK(line_has("is cut to"));
+    CHECK(given_at("alpha", 0) == 0x86000000u);
+    CHECK(refused("alpha", 2));                         // 10 MiB: more than the room's rest
+    blocks_whole();
+}
+// The door's first byte inside heap 1's stretch: the pack room's stretch begins behind it.
+static void case_pack_room_clear_of_found() {
+    heap1_free = 12582912u;
+    door_answers = 1;
+    door_first = 0x83000000u;
+    door_end = 0x86000000u;
+    u32 a[] = {32 * MIB, 33292288u, 9 * MIB, 9 * MIB};
+    pack("alpha", a, 4, 0x82f00000u, 0x82f10000u);       // its card's pack below the door's first byte
+    frames();
+    u32 hf = 0, ht = 0, rf = 0, rt = 0;
+    found_at("heap 1", &hf, &ht);
+    found_at("pack room", &rf, &rt);
+    CHECK(hf != 0 && rf != 0);
+    CHECK(rf >= ht && rt <= 0x86000000u);
+    CHECK(line_has("is cut to"));
+    blocks_whole();
+}
+
 // The base's own asks use the found stretches too, and the spare memory's count holds them.
 static void case_base_own() {
     heap1_free = 12582912u;
@@ -265,6 +359,9 @@ struct Case { const char* name; void (*run)(); };
 static const Case CASES[] = {
     {"fixed_first_fit", case_fixed_first_fit}, {"fixed_full_then_heap", case_fixed_full_then_heap},
     {"heap1_rest", case_heap1_rest}, {"heap1_none", case_heap1_none}, {"heap1_refuses", case_heap1_refuses},
+    {"pack_room", case_pack_room}, {"pack_room_card_higher", case_pack_room_card_higher},
+    {"pack_room_unknown", case_pack_room_unknown}, {"pack_room_read_failed", case_pack_room_read_failed},
+    {"pack_room_clear_of_fixed", case_pack_room_clear_of_fixed}, {"pack_room_clear_of_found", case_pack_room_clear_of_found},
     {"base_own", case_base_own},
 };
 

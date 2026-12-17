@@ -17,7 +17,7 @@ HOST = os.path.join(ROOT, "tools", "tests", "host")
 MODULE = os.path.join(ROOT, "module")
 HARNESS = os.path.join(HOST, "spare_test.cpp")
 SOURCES = [HARNESS]
-FEWEST_CASES = 6
+FEWEST_CASES = 12
 VSWHERE = os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), "Microsoft Visual Studio", "Installer", "vswhere.exe")
 
 

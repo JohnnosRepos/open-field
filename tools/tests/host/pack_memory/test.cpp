@@ -18,6 +18,11 @@ extern "C" void op1f_cards_lists() {}
 extern "C" void op1f_log(int, const char*, int, const char*, ...) {}
 extern "C" void op1f_lost_hold(unsigned, const char*, unsigned, unsigned) {}
 extern "C" void op1f_lost_told(unsigned, const char*, unsigned, unsigned, unsigned) {}
+// The door cannot say where the packs end (as under the loader N1): no stretch from the pack room.
+extern "C" int op1f_door_room_rest(unsigned* first, unsigned*) {
+    *first = 1;
+    return 0;
+}
 extern "C" void op1f_memory_frame();
 extern "C" unsigned op1f_memory_spare_bytes();
 extern "C" unsigned op1f_pack_memory_bytes(unsigned);
