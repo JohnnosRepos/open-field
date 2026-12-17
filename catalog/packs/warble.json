@@ -5,7 +5,7 @@
   "categories": [
     "effects"
   ],
-  "description": "Cassette-style pitch warble with independent wow, drift, flutter, stereo movement and a live modulation scope.",
+  "description": "wow & flutter pitch modulation with granular speed / depth / drift controls, stereo movement and realtime visual feedback",
   "repository": "https://github.com/iofthebehodler/warble-open-field",
   "follow": "main",
   "path": "warble.pack",
