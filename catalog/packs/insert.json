@@ -8,20 +8,14 @@
   ],
   "description": "Four effect slots on each tape track: unit and pack effects, a low-pass and a level. Prints a chain into the track. Tap help in tape mode.",
   "repository": "https://github.com/booboono1/open-field-packs",
-  "commit": "be11aa83320322c408fd39a753293dde10bfd965",
+  "follow": "main",
   "path": "insert.pack",
-  "sha256": "f5512f536e125c897103c948a9f0f2f60741d6738b61ab85891659755810d608",
-  "bytes": 113592,
   "version": 17,
   "firmware": "1.7.3",
-  "places": 8,
   "needs": [],
-  "level": 8,
   "folders": [],
   "picture": {
-    "path": "insert/picture.png",
-    "sha256": "1ec3b1a99eb4594f8d1f88729584e8942737e5a2344a5c28d1c65849cf6e4227",
-    "bytes": 2690
+    "path": "insert/picture.png"
   },
   "changes": {
     "path": "insert/changes.json"
