@@ -153,6 +153,9 @@ static_assert(SPARE_TO[0] - SPARE_FROM[0] == 32u << 20 && SPARE_FROM[1] - SPARE_
 enum { FOUND_MOST = 3, STRETCHES_MOST = STRETCHES + FOUND_MOST };
 struct Stretch {
     u32 from, to, used;
+    u32 closed;                                        // a found stretch whose guard was found changed: it gives no more blocks
+    u32 guard_at;                                      // a found stretch: the guards' next word to read back, in bytes
+    const char* what;                                  // a found stretch: what it is
 };
 static Stretch stretches[STRETCHES_MOST];
 static u32 stretch_count;                              // 0 until stretches_ready
@@ -327,18 +330,19 @@ static u32 take_from_spare(u32 bytes, u32 align) {
         u32 at = s->from + s->used;
         u32 skip = ((at + align - 1u) & ~(align - 1u)) - at;                        // to the alignment
         u32 room = s->to - s->from - s->used;
-        if (room < skip || room - skip < need) continue;
+        if (s->closed || room < skip || room - skip < need) continue;
         s->used += skip + need;                                                     // the pointer right behind the block
         return at + skip;
     }
     return 0;
 }
 
-// What stays of the spare memory, every stretch, in bytes.
+// What stays of the spare memory, every stretch that still gives blocks (a closed one's rest is not free), in bytes.
 static u32 spare_left_bytes() {
     stretches_ready();
     u32 left = 0;
-    for (u32 k = 0; k < stretch_count; ++k) left += stretches[k].to - stretches[k].from - stretches[k].used;
+    for (u32 k = 0; k < stretch_count; ++k)
+        if (!stretches[k].closed) left += stretches[k].to - stretches[k].from - stretches[k].used;
     return left;
 }
 
@@ -359,14 +363,31 @@ extern "C" unsigned op1f_memory_spare_bytes() {
 // may be). Each has its line: where it lies and what it is, or why there is none.
 static const u32 FOUND_LEAST = 1u << 20, FOUND_ALIGN = (u32)OP1F_MEMORY_ALIGN_MOST;
 
-// A stretch found never overlaps the fixed stretches (with the gap between them) or a stretch already in the table: it is
-// cut to its part below the first such stretch it meets, or above it when it begins inside one. Cutting only shrinks it,
-// so one pass holds it clear of every one. 1 when it was cut.
+// The guards: GUARD_BYTES at each end of a found stretch are never handed out. At the first frame each of their words is
+// set to a pattern of its own address; every frame GUARD_STEP words of each guard are read back on the display thread, so
+// each guard is read whole every GUARD_BYTES / 4 / GUARD_STEP frames (four seconds or so). A word that changed says that
+// something other than the blocks' owners wrote at the stretch's edge (the firmware, a DMA, a neighbour's block or one of
+// the stretch's own written past its end). Its line names the stretch and the word, and a line names each pack's block
+// in that stretch; the stretch is closed: it gives no more blocks, a block of the base's own given back in it is not
+// handed out again, a pack's parked block in it is not taken back, and its rest no longer counts as free. Nothing is
+// switched off and no pack is told it lost its place: a pack keeps its block, and the screen's box stays as it is.
+enum { GUARD_BYTES = 4096, GUARD_STEP = 16, GUARD_SAY_SHIFT = 12, GUARD_SAY_AT = 1 << GUARD_SAY_SHIFT };   // said once, after about a minute
+static_assert(GUARD_BYTES % OP1F_MEMORY_ALIGN_MOST == 0 && (GUARD_BYTES & (GUARD_BYTES - 1)) == 0, "a guard keeps the stretch's ends on the alignment");
+static inline u32 guard_word(u32 address) { return address ^ 0x6d6f7265u; }
+static void guard_set(u32 from) {
+    u32* w = SPARE_WORDS(from, (u32)GUARD_BYTES);
+    for (u32 i = 0; i < (u32)GUARD_BYTES / 4u; ++i) w[i] = guard_word(from + 4u * i);
+}
+
+// A stretch found never overlaps the fixed stretches (with the gap between them) or a stretch already in the table, a
+// found one's guards included: it is cut to its part below the first such stretch it meets, or above it when it begins
+// inside one. Cutting only shrinks it, so one pass holds it clear of every one. 1 when it was cut.
 static u32 found_clear(u32* from, u32* to) {
     u32 cut = 0;
     for (u32 k = 0; k <= stretch_count && *from < *to; ++k) {
-        u32 a = k == stretch_count ? SPARE_FROM[0] : stretches[k].from;
-        u32 b = k == stretch_count ? SPARE_TO[STRETCHES - 1] : stretches[k].to;
+        u32 guard = k < found_count ? (u32)GUARD_BYTES : 0u;
+        u32 a = k == stretch_count ? SPARE_FROM[0] : stretches[k].from - guard;
+        u32 b = k == stretch_count ? SPARE_TO[STRETCHES - 1] : stretches[k].to + guard;
         if (b <= *from || a >= *to) continue;
         if (a > *from) *to = a;
         else *from = b;
@@ -380,7 +401,7 @@ static void found_add(u32 from, u32 to, const char* what) {
     to &= ~(FOUND_ALIGN - 1u);
     if (to > from && found_clear(&from, &to))
         op1f_log(2, LOG_FILE, 18, "memory: more spare memory from %s is cut to 0x%08x to 0x%08x: it met a stretch of the spare memory", what, from, to);
-    if (stretch_count == (u32)STRETCHES_MOST || to <= from || to - from < FOUND_LEAST) {
+    if (stretch_count == (u32)STRETCHES_MOST || to <= from || to - from < FOUND_LEAST + 2u * (u32)GUARD_BYTES) {
         op1f_log(2, LOG_FILE, 13, "memory: no more spare memory from %s: %u bytes from 0x%08x, too little", what, to > from ? to - from : 0u, from);
         return;
     }
@@ -390,10 +411,89 @@ static void found_add(u32 from, u32 to, const char* what) {
     u32 at = found_count++;
     for (u32 k = stretch_count++; k > at; --k) stretches[k] = stretches[k - 1];
     Stretch* s = &stretches[at];
-    s->from = from;
-    s->to = to;
+    guard_set(from);
+    guard_set(to - (u32)GUARD_BYTES);
+    s->from = from + (u32)GUARD_BYTES;
+    s->to = to - (u32)GUARD_BYTES;
     s->used = 0;
-    op1f_log(3, LOG_FILE, 12, "memory: more spare memory: %u KiB from 0x%08x to 0x%08x, %s", (to - from) >> 10, from, to, what);
+    s->closed = 0;
+    s->guard_at = 0;
+    s->what = what;
+    op1f_log(3, LOG_FILE, 12, "memory: more spare memory: %u KiB from 0x%08x to 0x%08x, %s (4 KiB of it a guard at each end)", (to - from) >> 10, from, to, what);
+}
+
+// The guards read back: GUARD_STEP words of each guard of each found stretch not yet closed, a frame.
+static u32 guard_frames, guard_most, guard_sum;
+static inline u32 guard_cycles() {
+#ifdef OP1F_HOST
+    return 0;
+#else
+    u32 c;
+    asm volatile("%0 = CYCLES;" : "=d"(c));
+    return c;
+#endif
+}
+// Whether a record's block lies in a stretch that a guard closed.
+static u32 in_closed(const Memory* m) {
+    for (u32 k = 0; k < found_count; ++k) {
+        const Stretch* s = &stretches[k];
+        if (!s->closed || m->block == 0) continue;
+        const u32* lo = SPARE_WORDS(s->from, s->to - s->from);
+        if (m->block >= lo && m->block < lo + ((s->to - s->from) >> 2)) return 1;
+    }
+    return 0;
+}
+
+// The pack that holds a block of the base's own through a ticket (module/build_pack_memory.cpp): its slot, or -1.
+extern "C" int op1f_pack_memory_holder(int handle) OP1F_NAMED("op1f_pack_memory_holder");
+
+static void guard_trip(Stretch* s, u32 address, u32 held) {
+    s->closed = 1;
+    u32 from = s->from - (u32)GUARD_BYTES, to = s->to + (u32)GUARD_BYTES;
+    op1f_log(1, LOG_FILE, 15, "memory: a guard of the spare memory is changed: 0x%08x holds 0x%08x, not 0x%08x, at the %s end of %s (0x%08x to 0x%08x): it gives no more blocks",
+             address, held, guard_word(address), address < s->from ? "first" : "last", s->what, from, to);
+    const u32* lo = SPARE_WORDS(s->from, s->to - s->from);
+    const u32* hi = lo + ((s->to - s->from) >> 2);
+    u32 count = unit.count;
+    BARRIER();
+    for (u32 i = 0; i < count && i < (u32)RECORDS; ++i) {
+        const Memory* m = &memories[i];
+        if (m->block == 0 || m->block < lo || m->block >= hi) continue;
+        // A pack's ask at the start: its name and its pack's. A block of the base's own (its name shares its room with
+        // the pool's words): held, the pack that holds it through a ticket; given back, nothing to name.
+        if (m->slot < (u32)CARDS) {
+            const Op1fCard* card = op1f_cards_2.slots[m->slot].card;
+            op1f_log(1, LOG_FILE, 16, "memory: '%s' of '%s' lies in it, %u bytes at 0x%08x", m->name, card ? card->name : "?", m->bytes, (u32)m->block);
+        } else if (m->slot == BASES && m->state != (u32)FREE) {
+            int slot = op1f_pack_memory_holder((int)i + 1);
+            const Op1fCard* card = slot >= 0 && (u32)slot < (u32)CARDS ? op1f_cards_2.slots[slot].card : 0;
+            op1f_log(1, LOG_FILE, 16, "memory: a block of %s lies in it, %u bytes at 0x%08x", card ? card->name : "the base", m->bytes, (u32)m->block);
+        }
+    }
+}
+static void guards_check() {
+    if (found_count == 0) return;
+    u32 t0 = guard_cycles();
+    for (u32 k = 0; k < found_count; ++k) {
+        Stretch* s = &stretches[k];
+        if (s->closed) continue;
+        u32 low = s->from - (u32)GUARD_BYTES, high = s->to;
+        const u32* a = SPARE_WORDS(low, (u32)GUARD_BYTES);
+        const u32* b = SPARE_WORDS(high, (u32)GUARD_BYTES);
+        u32 at = s->guard_at;
+        for (u32 n = 0; n < (u32)GUARD_STEP && !s->closed; ++n, at = (at + 4u) & ((u32)GUARD_BYTES - 1u)) {
+            u32 x = a[at >> 2], y = b[at >> 2];
+            if (x != guard_word(low + at)) guard_trip(s, low + at, x);
+            else if (y != guard_word(high + at)) guard_trip(s, high + at, y);
+        }
+        s->guard_at = at;
+    }
+    u32 spent = guard_cycles() - t0;
+    if (spent > guard_most) guard_most = spent;
+    guard_sum += spent;
+    if (++guard_frames == (u32)GUARD_SAY_AT)                                        // once: what the reading costs (the most with the thread's interruptions)
+        op1f_log(3, LOG_FILE, 17, "memory: the guards of %u found stretch(es) read back over %u frames, %u words a frame, %u cycles a frame on average, at most %u",
+                 found_count, guard_frames, found_count * 2u * (u32)GUARD_STEP, guard_sum >> GUARD_SAY_SHIFT, guard_most);
 }
 
 // Heap 1, the C runtime's second heap (24 MiB from 0x82000000), which the firmware hardly uses: its rest at the first
@@ -583,7 +683,7 @@ static Memory* free_record(u32 bytes, u32 align) {
     u32 count = unit.count;
     for (u32 i = 0; i < count && i < (u32)RECORDS; ++i) {
         Memory* m = &memories[i];
-        if (m->slot != BASES || m->state != (u32)FREE) continue;
+        if (m->slot != BASES || m->state != (u32)FREE || in_closed(m)) continue;    // a closed stretch's: not handed out again
         if (bytes != 0 && (m->room < bytes || ((u32)m->block & (align - 1u)) != 0)) continue;
         if (best == 0 || m->room < best->room) best = m;
     }
@@ -615,7 +715,7 @@ static Memory* grow_free_tail(u32 bytes, u32 align) {
         for (u32 k = 0; k < stretch_count; ++k) {
             Stretch* s = &stretches[k];
             if (start < s->from || start >= s->to) continue;                       // not its stretch
-            if (start + m->room != s->from + s->used) break;                        // not at the stretch's pointer
+            if (s->closed || start + m->room != s->from + s->used) break;            // closed, or not at the stretch's pointer
             if (need > s->to - start) break;
             // Charge the additional capacity against the early clearing
             // budget. Larger blocks fall back to the second pass.
@@ -726,7 +826,7 @@ extern "C" int op1f_memory_retake(u32 owner, u32 ticket, u32* bytes) {
         Memory* m = &memories[i];
         if (m->slot != BASES || m->state != (u32)FREE || m->pool.parked != ticket || m->pool.owner != owner) continue;
         m->pool.parked = 0;
-        if (op1f_ms() - m->pool.since >= 2000u) return 0;
+        if (op1f_ms() - m->pool.since >= 2000u || in_closed(m)) return 0;         // a closed stretch's: the pack asks anew
         *bytes = m->bytes;
         BARRIER();
         m->state = GIVEN;
@@ -777,5 +877,6 @@ extern "C" void op1f_memory_frame() {
         unit.enrolled = 1;                                                          // the records counted before the word that says they were looked at
         return;
     }
+    guards_check();
     clear_some();
 }

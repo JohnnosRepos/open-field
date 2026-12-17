@@ -111,3 +111,12 @@ extern "C" unsigned op1f_pack_memory_bytes(unsigned slot) {
         if (b.ticket && b.slot == slot) bytes += b.bytes;
     return bytes;
 }
+
+// The memory unit's guard names the pack that holds a block of the base's own through a ticket: the slot of the live
+// ticket on `handle`, or -1 (a block the base holds for itself, or one given back).
+extern "C" int op1f_pack_memory_holder(int handle) OP1F_NAMED("op1f_pack_memory_holder");
+extern "C" int op1f_pack_memory_holder(int handle) {
+    for (const PackBlock& b : blocks)
+        if (b.ticket && b.handle == handle) return (int)b.slot;
+    return -1;
+}

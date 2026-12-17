@@ -83,8 +83,31 @@ extern "C" void op1f_log(int, const char*, int, const char* format, ...) {
     if (line_count < 256) std::vsnprintf(lines[line_count++], sizeof lines[0], format, a);
     va_end(a);
 }
-extern "C" void op1f_lost_told(unsigned, const char*, unsigned, unsigned, unsigned) {}
+static char lost_names[16][17];
+static u32 lost_count;
+extern "C" void op1f_lost_told(unsigned, const char* pack, unsigned why, unsigned, unsigned) {
+    if (lost_count < 16 && why == OP1F_LOST_MEMORY) std::snprintf(lost_names[lost_count++], 17, "%s", pack);
+}
+static int lost_named(const char* name) {
+    for (u32 i = 0; i < lost_count; ++i)
+        if (std::strcmp(lost_names[i], name) == 0) return 1;
+    return 0;
+}
 extern "C" void op1f_lost_hold(unsigned, const char*, unsigned, unsigned) {}
+// The pack memory unit (module/build_pack_memory.cpp, linked beside): the calling card's slot, and the clock.
+static unsigned calling, now_ms;
+extern "C" int op1f_cards_slot(const Op1fCard* card) {
+    for (u32 i = 0; i < op1f_cards_2.count; ++i)
+        if (op1f_cards_2.slots[i].card == card) return (int)i;
+    return -1;
+}
+extern "C" unsigned op1f_cards_calling() { return calling; }
+extern "C" unsigned op1f_ms() { return now_ms; }
+extern "C" int op1f_memory_request(const Op1fCard* card, unsigned bytes, unsigned align);
+extern "C" int op1f_memory_park(const Op1fCard* card, int ticket);
+extern "C" int op1f_memory_resume(const Op1fCard* card, int ticket);
+extern "C" void* op1f_memory_ready(const Op1fCard* card, int ticket);
+extern "C" int op1f_memory_release(const Op1fCard* card, int ticket);
 static int door_answers = 0;
 static u32 door_first = 0, door_end = 0, door_why = 0;
 extern "C" int op1f_door_room_rest(unsigned* first, unsigned* end) {
@@ -381,6 +404,101 @@ static void case_base_own() {
     CHECK(op1f_memory_block(handle) != 0);
 }
 
+// The guards at each found stretch's ends: the first block given from a found stretch starts behind its first guard, the
+// guard words hold their pattern, and frames that change nothing say nothing.
+static void case_guard_set() {
+    heap1_free = 12582912u;
+    door_answers = 1;
+    door_first = 0x85634000u;
+    door_end = 0x86000000u;
+    u32 a[] = {32 * MIB, 33292288u, 9 * MIB, 6 * MIB};
+    pack("alpha", a, 4);
+    frames();
+    u32 h = given_at("alpha", 2), r = given_at("alpha", 3);
+    CHECK(h == 0x82c01000u + 4096u);                    // heap 1's stretch from 0x82c01000, its first guard before the block
+    CHECK(r >= 0x85634000u + 65536u + 4096u);           // the pack room's stretch, behind the 64 KiB and the guard
+    CHECK(*mock_spare_words(0x82c01000u, 4) != 0);      // a guard word holds its pattern
+    frames(200);
+    CHECK(!line_has("is changed"));
+    blocks_whole();
+}
+// Where heap 1's stretch ends, its last guard included (its line's " to 0x"), or 0.
+static u32 heap1_to() {
+    u32 to = 0;
+    for (int i = 0; i < line_count; ++i)
+        if (std::strstr(lines[i], "the rest of heap 1") && std::strstr(lines[i], " to 0x")) to = (u32)std::strtoul(std::strstr(lines[i], " to 0x") + 4, 0, 16);
+    return to;
+}
+// A word of a guard written by someone else: one line names the stretch and the word, one the pack's ask in it; no pack
+// is told it lost its place (nothing was switched off, and no memory ran out); the stretch gives no more blocks (a base
+// ask after it goes elsewhere), and its rest no longer counts in the spare memory's free bytes (PERFS's FREE).
+static void case_guard_trip() {
+    heap1_free = 12582912u;
+    heap0_free = 12 * MIB;                              // 8 MiB kept: room for the base's ask once the stretch is closed
+    u32 a[] = {32 * MIB, 33292288u, 9 * MIB};
+    pack("alpha", a, 3);
+    u32 b[] = {1 * MIB};
+    pack("beta", b, 1);
+    frames();
+    CHECK(given_at("alpha", 2) == 0x82c02000u);
+    u32 to = heap1_to();
+    CHECK(to > 0x82c02000u);
+    u32 free_before = op1f_memory_spare_bytes();
+    u32 rest = (to - 4096u) - (0x82c02000u + 9 * MIB) - 1 * MIB;   // heap 1's stretch after alpha's and beta's asks
+    *mock_spare_words(to - 4096u + 8u, 4) = 0x12345678u;   // inside the high guard of heap 1's stretch
+    frames(200);
+    CHECK(line_has("is changed"));
+    CHECK(line_has("the rest of heap 1"));
+    CHECK(line_has("'m2' of 'alpha' lies in it"));
+    CHECK(line_has("'m0' of 'beta' lies in it"));
+    CHECK(lost_count == 0);                             // no OP1F_LOST_MEMORY: not "IS OFF: NO MEMORY LEFT"
+    CHECK(op1f_memory_spare_bytes() == free_before - rest);
+    int handle = op1f_memory_more(256 * 1024, 32, "test");
+    frames();
+    u32 at = (u32)(unsigned long)op1f_memory_block(handle);
+    CHECK(handle > 0 && at != 0 && (at < 0x82c01000u || at >= to));   // not from the tripped stretch, which had room for it
+}
+// A pack's on-demand blocks (tickets, module/build_pack_memory.cpp) in a found stretch that a guard closes: the line names
+// the pack that holds a ticket's block, a block parked in it is not taken back, and neither a block given back in it nor
+// its pointer's end hands memory out again: a new ask goes elsewhere.
+static void case_guard_trip_tickets() {
+    heap1_free = 12582912u;
+    heap0_free = 12 * MIB;
+    u32 a[] = {32 * MIB, 33292288u};                    // the fixed stretches full: the tickets go to heap 1's stretch
+    pack("alpha", a, 2);
+    pack("beta", 0, 0);
+    frames();
+    const Op1fCard* beta = &packs[1].card;
+    calling = 2;                                        // beta's frame
+    int t1 = op1f_memory_request(beta, 1 * MIB, 32);
+    int t2 = op1f_memory_request(beta, 1 * MIB, 32);
+    int t3 = op1f_memory_request(beta, 512 * 1024, 32);
+    CHECK(t1 > 0 && t2 > 0 && t3 > 0);
+    frames();
+    u32 to = heap1_to();
+    u32 p1 = (u32)(unsigned long)op1f_memory_ready(beta, t1);
+    CHECK(p1 == (u32)(unsigned long)mock_spare_words(0x82c02000u, 4));   // the first block of heap 1's stretch
+    CHECK(op1f_memory_park(beta, t2) == 0);
+    CHECK(op1f_memory_release(beta, t3) == 0);
+    *mock_spare_words(0x82c01000u + 16u, 4) = 0;        // inside the low guard of heap 1's stretch
+    frames(200);
+    CHECK(line_has("is changed"));
+    CHECK(line_has("a block of beta lies in it"));
+    CHECK(lost_count == 0);
+    CHECK(op1f_memory_resume(beta, t2) <= 0);           // parked in the closed stretch: not taken back
+    const u32* lo = mock_spare_words(0x82c01000u, 4);
+    const u32* hi = mock_spare_words(to - 4u, 4) + 1;
+    int t4 = op1f_memory_request(beta, 900 * 1024, 32); // t2's parked megabyte would hold it
+    int t5 = op1f_memory_request(beta, 2 * MIB, 32);    // t3's block, at the stretch's pointer, would grow to it
+    CHECK(t4 > 0 && t5 > 0);
+    frames();
+    const u32* p4 = (const u32*)op1f_memory_ready(beta, t4);
+    const u32* p5 = (const u32*)op1f_memory_ready(beta, t5);
+    CHECK(p4 != 0 && (p4 < lo || p4 >= hi));
+    CHECK(p5 != 0 && (p5 < lo || p5 >= hi));
+    calling = 0;
+}
+
 struct Case { const char* name; void (*run)(); };
 static const Case CASES[] = {
     {"fixed_first_fit", case_fixed_first_fit}, {"fixed_full_then_heap", case_fixed_full_then_heap},
@@ -389,6 +507,7 @@ static const Case CASES[] = {
     {"pack_room_unknown", case_pack_room_unknown}, {"pack_room_read_failed", case_pack_room_read_failed},
     {"pack_room_clear_of_fixed", case_pack_room_clear_of_fixed}, {"pack_room_clear_of_found", case_pack_room_clear_of_found},
     {"found_first", case_found_first}, {"base_own", case_base_own},
+    {"guard_set", case_guard_set}, {"guard_trip", case_guard_trip}, {"guard_trip_tickets", case_guard_trip_tickets},
 };
 
 int main(int argc, char** argv) {
@@ -396,8 +515,10 @@ int main(int argc, char** argv) {
         for (const Case& c : CASES) std::printf("%s\n", c.name);
         return 0;
     }
-    ram = (u32*)std::calloc((RAM_TO - RAM_FROM) >> 2, 4);
-    if (!ram) return 3;
+    // On the unit's alignment, so that a block's PC address is on its alignment as its unit address is (4 KiB, the most).
+    char* raw = (char*)std::calloc(((RAM_TO - RAM_FROM) >> 2) + 1024, 4);
+    if (!raw) return 3;
+    ram = (u32*)(raw + ((4096u - (u32)((unsigned long)raw & 4095u)) & 4095u));
     for (const Case& c : CASES) {
         if (std::strcmp(c.name, argv[1]) != 0) continue;
         c.run();

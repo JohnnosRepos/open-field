@@ -16,8 +16,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 HOST = os.path.join(ROOT, "tools", "tests", "host")
 MODULE = os.path.join(ROOT, "module")
 HARNESS = os.path.join(HOST, "spare_test.cpp")
-SOURCES = [HARNESS]
-FEWEST_CASES = 13
+SOURCES = [HARNESS, os.path.join(MODULE, "build_pack_memory.cpp")]   # the pack memory unit: a guard names a ticket's pack
+FEWEST_CASES = 16
 VSWHERE = os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), "Microsoft Visual Studio", "Installer", "vswhere.exe")
 
 
