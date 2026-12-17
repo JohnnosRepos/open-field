@@ -11,7 +11,7 @@
   "repository": "https://github.com/krikorparis/op1f-packs",
   "follow": "main",
   "path": "ringmod/ringmod.pack",
-  "version": 11,
+  "version": 12,
   "firmware": "1.7.3",
   "needs": [],
   "folders": [],
