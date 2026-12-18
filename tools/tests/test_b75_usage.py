@@ -92,9 +92,9 @@ class Usage(unittest.TestCase):
             text = load("module", source)
             self.assertEqual(text.count(add), 1, (source, add))
 
-    def test_one_tick_count_per_sequencer_tick(self):
+    def test_one_tick_count_per_sequencer_tick(self):                # (and per hosted guest tick: seqhost)
         text = load("module", "build_r6_seq.cpp")             # the sequencer's tick counts for the usage too
-        self.assertEqual(text.count("++op1f_usage_seq[reg[n].slot];"), 1)
+        self.assertEqual(text.count("++op1f_usage_seq[reg[n].slot];"), 2)   # seq_tick's, and a hosted guest's tick (guest_call)
 
 
     def test_base_77_free_for_packs_and_the_live_render_marked(self):

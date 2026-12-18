@@ -1924,6 +1924,16 @@ extern "C" OP1F_APART void op1f_cards_call_in(unsigned kind, unsigned slot, Op1f
     kept->who = place;
 }
 
+// The places of the call records not taken now: the sequencer unit asks before it takes two more for a hosted call, so
+// that a train of hosted cars cannot fill the table other threads' calls need.
+extern "C" unsigned op1f_cards_records_free(void) {
+    u32 free_places = 0, mask;
+    MASK_OFF(mask);
+    for (u32 i = 0; i < (u32)RECORDS_MOST; ++i) if (records[i].who == 0) ++free_places;
+    MASK_ON(mask);
+    return free_places;
+}
+
 extern "C" OP1F_APART void op1f_cards_call_out(unsigned kind, const Op1fCallKept* kept) {
     u32 place = kept->who, mask;
     (void)kind;
