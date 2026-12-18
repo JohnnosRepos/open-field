@@ -801,6 +801,7 @@
               <p id="asksWords">Press T1 to confirm the changes, or T2 to cancel.</p>
               <svg class="cardview" viewBox="0 0 240 120" role="img" aria-label="The question on your OP-1's screen"><use href="#unit-card" width="240" height="120"/></svg>
               <p class="say" id="asksSay"></p>
+              <p class="say warn" id="midiHint"></p>
               <div class="row" style="margin-top:14px"><button type="button" class="btn line small" id="cancel">cancel from here</button></div>
             </div>
             <div data-m="back">
@@ -1250,6 +1251,7 @@
   const withPython = computer === "mac" || computer === "linux";       // the helper in Python, else the Windows one
   const BROWSER_HINT = { mac: "Use Chrome.", linux: "Use Chrome, or Brave with its flag brave://flags/#file-system-access-api switched on." }[computer];
   window.openFieldBrowserHint = BROWSER_HINT;        // the packs section's connect names the same browser
+  window.openFieldComputer = computer;               // the packs section's words for Linux's MIDI buffer
 
   // ---- the builder's files: loader.json, or a version kept beside it, asked for as ?loader=1.7.3-v2 ----
   // (the loader is our small piece inside the firmware file; the base is the pack base.pack)
@@ -1917,7 +1919,18 @@
     letGo: (why) => letGo(why),
   };
   // the client of the way in use: USB's, or over Bluetooth one of its own for each connection (bleConnect)
-  const usbClient = new D.DoorClient(io, { onFault: (f) => say("door: " + f.text) });
+  // On Linux the browser's MIDI goes through the kernel's snd-seq-midi, whose output buffer (4,096 bytes by default)
+  // drops what doesn't fit ("MIDI output buffer overrun" in dmesg). The first loss while a file goes over USB shows how
+  // to raise it, under the change's progress, and a change that ends unsent says it again.
+  const onLinux = () => window.openFieldComputer === "linux";   // the first script's computerOf, read when needed
+  const LINUX_MIDI_WORDS = "On Linux, lost bytes are usually the kernel's MIDI buffer: if dmesg says \"MIDI output buffer overrun\", " +
+    "raise the snd-seq-midi module's output_buffer_size, for example to 65536, then unplug your OP-1 and plug it in again " +
+    "(the open-field guide's troubleshooting has the commands).";
+  let midiLoss = false;                  // a loss seen during this change's sending (FAULT_LOSS, Linux over USB)
+  const usbClient = new D.DoorClient(io, { onFault: (f) => {
+    say("door: " + f.text);
+    if (f.kind === D.FAULT_LOSS && onLinux() && !midiLoss) { midiLoss = true; $("midiHint").textContent = LINUX_MIDI_WORDS; }
+  } });
   let client = usbClient;
   // the frame the page's MIDI access lives in (door.mjs's MidiFrame says why): dropping the access removes the frame
   const midiFrame = new D.MidiFrame(document);
@@ -2652,8 +2665,8 @@
       case "stopped": return "Stopped.";
       // On Linux the browser's MIDI goes through the kernel's snd-seq-midi, whose output buffer (4,096 bytes by default)
       // drops what doesn't fit ("MIDI output buffer overrun" in dmesg).
-      case "short": return computer === "linux"
-        ? e.message + " On Linux this is usually the kernel's MIDI buffer: if dmesg says \"MIDI output buffer overrun\", raise the snd-seq-midi module's output_buffer_size parameter (for example to 65536), then reload the module or restart the computer."
+      case "short": return onLinux()
+        ? e.message + " " + LINUX_MIDI_WORDS
         : e.message + " Check the cable, and plug your OP-1 straight into the computer.";
       default: return e.message;
     }
@@ -4268,6 +4281,7 @@
     endWatch();
     const now = resolved, plan = now.plan;
     cancelAsked = false;
+    midiLoss = false; $("midiHint").textContent = "";
     $("changeSay").textContent = "";                 // the last change's words: this one says its own
     // the ports, closed since connect, taken again for this change (over Bluetooth the connection stayed up)
     if (ble) { if (!ble.connected) throw new D.DoorError("gone", "Your OP-1 isn't connected over Bluetooth any more. Hit connect over Bluetooth."); }
@@ -4370,7 +4384,8 @@
     setMoment("ours");
     render();
     // rule 14: the second go cancelled or out of time: the rest stays ticked for another send
-    $("changeSay").textContent = out.words + (opts.rest ? " The rest is still ticked: hit send when you're ready, and your OP-1 asks for T1 again." : "");
+    $("changeSay").textContent = out.words + (opts.rest ? " The rest is still ticked: hit send when you're ready, and your OP-1 asks for T1 again." : "") +
+      (midiLoss && !P.untouchedAfter(out) ? " " + LINUX_MIDI_WORDS : "");
   }
   $("send").addEventListener("click", () => guarded(async () => {
     endWatch();
