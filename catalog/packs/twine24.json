@@ -2,18 +2,16 @@
   "id": "twine24",
   "author": "klaut",
   "status": "listed",
-  "stage": "beta",
   "categories": ["synths"],
   "description": "A six-voice port of Mutable Instruments' Plaits with all 24 models.",
   "repository": "https://github.com/klaut/twine24",
   "follow": "main",
   "path": "twine24.pack",
-  "version": 14,
+  "version": 16,
   "firmware": "1.7.3",
   "needs": [],
   "folders": [],
   "picture": {"path": "pictures/twine24.png"},
   "changes": {"path": "changes.json"},
-  "manual": {"path": "manual.md"},
-  "report": "https://github.com/klaut/twine24/issues"
+  "manual": {"path": "manual.md"}
 }
