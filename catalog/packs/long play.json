@@ -25,5 +25,8 @@
   "changes": {
     "path": "long play/changes.json"
   },
+  "manual": {
+    "path": "long play/manual.md"
+  },
   "report": "https://github.com/kimoin/field-packs/issues"
 }
