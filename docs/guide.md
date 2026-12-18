@@ -205,6 +205,23 @@ Option 3 carries the same flashing risk as initial installation and has not been
   ```
 
   Then run `sudo udevadm control --reload` and `kquitapp6 kiod6 || pkill kiod6` (on Plasma 5: `kquitapp5 kiod5 || pkill kiod5`), unplug the cable and plug it in again, and re-run the helper command.
+- **Linux: the install page fails or stalls on large packs, and small ones go through.** On Linux the browser's MIDI passes through the kernel's `snd-seq-midi` module, whose output buffer holds 4,096 bytes by default. The page's data messages are larger, and the kernel drops what doesn't fit: the page then sees pieces with no answer, short pieces, or files the unit removes at its check. To confirm, look for `ALSA: seq_midi: MIDI output buffer overrun` in the kernel log:
+
+  ```
+  journalctl -k | grep seq_midi
+  ```
+
+  To raise the buffer until the next restart, then unplug the OP-1 and plug it in again:
+
+  ```
+  echo 65536 | sudo tee /sys/module/snd_seq_midi/parameters/output_buffer_size
+  ```
+
+  To keep it across restarts:
+
+  ```
+  echo "options snd-seq-midi output_buffer_size=65536" | sudo tee /etc/modprobe.d/snd-seq-midi.conf
+  ```
 - **The helper stops with an error.** Errors print in red and halt all writes. Re-run the command from step 4 (each new step 1 generates a new command) to restart cleanly.
 - **A pack misbehaves.** Boot with **help** held, delete the pack, and reboot.
 - **Boot screen shows `stock (4 need base)`.** `base.pack` is missing from `packs/`. Copy `builder/base.pack` into `packs/` (or re-run the install on macOS) and reboot.
