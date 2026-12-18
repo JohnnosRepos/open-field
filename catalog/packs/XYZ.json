@@ -5,13 +5,13 @@
   "categories": [
     "sequencing"
   ],
-  "description": "Eight-track sequencer with scenes, a piano roll, two banks of playable and recordable effects, and Tape recording.",
+  "description": "Eight-track sequencer with scenes, per-track groove, piano roll, Play view, performance effects and Tape recording.",
   "repository": "https://github.com/ha1dcre/field-packs",
-  "commit": "9c2748b533e6e98f26d86258849dc582d26843ac",
+  "commit": "91343607315924cfbe97fe22a6ff42170c49c557",
   "path": "xyz/XYZ.pack",
-  "sha256": "30ffc43a7917cc6798d162b37a290dbec1f8d2a3906d0db74c87c4bbfd046d12",
-  "bytes": 277780,
-  "version": 32,
+  "sha256": "354d63298f2e1e50192f15a21660efe0d6ebe41f385645dc88c15118445be5ff",
+  "bytes": 290676,
+  "version": 33,
   "firmware": "1.7.3",
   "places": 1,
   "needs": [],
