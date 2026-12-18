@@ -15,6 +15,9 @@
   "firmware": "1.7.3",
   "needs": [],
   "folders": [],
+  "picture": {
+    "path": "ringmod/thumb.png"
+  },
   "changes": {
     "path": "ringmod/changes.json"
   },
