@@ -98,6 +98,7 @@ CHECKS = [
     "blocks: sixteen loads' wait at most, given back only at the worker's own rank; more stay taken, with a line",
     "list: the highlighted row's place, a row another pack added, none past the last or with no row",
     "list: 0 in another mode, on another screen, or while the mode's object is another's",
+    "list: 2 while a name is typed, 3 while a delete is asked, 1 for its rows",
     "list: a delete and a name make the rows anew, the highlight on its tape, or on a row that is there",
     "list: a change of the hidden places and a load too; a pack's own rows behind them, the highlight held there as well",
     "list: a name or a delete begun there is given up when its tape is gone, and only then",

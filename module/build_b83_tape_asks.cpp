@@ -1278,7 +1278,8 @@ extern "C" void op1f_tape_aside_clear(void) {
     for (u32 i = 0; i < (u32)OP1F_SLOT_WORDS; ++i) asides[i] = 0;
 }
 
-// The rows are the key thread's, which cuts in on the display thread: read whole under the mask, with nothing called.
+// The rows are the key thread's, which cuts in on the display thread: read whole under the mask, with nothing called. 1 the
+// rows, 2 a name being typed, 3 a delete being asked.
 extern "C" int op1f_tape_list(unsigned* place) {
     if (place) *place = NO_PLACE;
     if (W_MODE != (u32)MODE_LIST || W_SCREEN != (u32)SCREEN_LIST) return 0;
@@ -1287,7 +1288,8 @@ extern "C" int op1f_tape_list(unsigned* place) {
     unsigned was = op1f_mask();
     const u8* list = list_up();
     if (list != 0) {
-        up = 1;
+        u32 step = *(const volatile u32*)(list + LIST_STEP);
+        up = step == 1u || step == 2u ? (int)step + 1 : 1;
         u32 n, row = whole_of(*(const volatile u32*)(list + LIST_ROW));
         const u32* rows = list_rows(list, &n);
         if (row < n) found = rows[row];

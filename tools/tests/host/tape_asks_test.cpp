@@ -1198,6 +1198,9 @@ static void the_list() {
     ok = ok && at(4.5f, &p) == 1 && p == 0xffffffffu && at(-1.0f, &p) == 1 && p == 0 && at(1e20f, &p) == 1 && p == 0xffffffffu;
     *(const u32**)(object + 0x64) = rows; ok = ok && at(0.5f, &p) == 1 && p == 0xffffffffu; *(const u32**)(object + 0x64) = rows + 4;
     check("list: the highlighted row's place, a row another pack added, none past the last or with no row", ok);
+    *(u32*)(object + 0x58) = 1; ok = at(1.5f, &p) == 2 && p == 2; *(u32*)(object + 0x58) = 2; ok = ok && at(1.5f, &p) == 3 && p == 2;
+    *(u32*)(object + 0x58) = 7; ok = ok && at(1.5f, &p) == 1; *(u32*)(object + 0x58) = 0; ok = ok && at(1.5f, &p) == 1;
+    check("list: 2 while a name is typed, 3 while a delete is asked, 1 for its rows", ok);
     w_screen = 27; ok = at(1.5f, &p) == 0 && p == 0xffffffffu; w_screen = 50; w_mode = 3; ok = ok && at(1.5f, &p) == 0; w_mode = 12;
     *(u32*)(object + 4) = 3; ok = ok && at(1.5f, &p) == 0; w_list = 0; ok = ok && op1f_tape_list(&p) == 0;
     w_mode = w_screen = 0;

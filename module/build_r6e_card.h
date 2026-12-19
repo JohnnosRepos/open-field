@@ -3861,8 +3861,9 @@ extern "C" const unsigned op1f_seqhost_1 OP1F_NAMED("op1f_seqhost_1");
 //      and nothing of another's, for a pack knows its own pairs of tapes only. Each load of a tape ends every card's word,
 //      before any `changed` is called. op1f_tape_aside(), from any thread: 1 while any card says so. A pack that shows or
 //      keeps something of the loaded tape asks it in its frame function, where every `changed` of the load has run.
-//  11. op1f_tape_list(&place), from the pack's frame function: 1 while the unit's tape list is on the screen, `place` (may
-//      be 0) the highlighted row's, 0 to 7; 8 and more for a row another pack added, 0xffffffff for none. 0 otherwise.
+//  11. op1f_tape_list(&place), from the pack's frame function: not 0 while the unit's tape list is on the screen: 1 its
+//      rows, 2 a name being typed there (its left half is the letters' keyboard then), 3 a delete being asked. `place` (may
+//      be 0) gets the highlighted row's, 0 to 7; 8 and more for a row another pack added, 0xffffffff for none. 0 otherwise.
 //  12. op1f_input_events(), from any thread: a count that goes up by one at every key down and every knob's turn the unit
 //      hands in, whoever takes it: a pack before this one, the base's own page, a page that holds the input, or the unit.
 //      It is raised before the first pack's input function is called for the event, so in its own input function a pack
