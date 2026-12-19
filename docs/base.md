@@ -114,6 +114,7 @@ Starting with base 33, new capabilities are added without incrementing the level
 | 82 | [A label in the unit's lists](level-8.md#a-label-in-the-lists-base-82): a sequencer, an effect (a layer too), a synth engine, an LFO layer or a drum engine may carry a `label`, the text its row shows in the unit's list in place of its name, which stays what identifies it everywhere else; the base leaves aside, with a line, a label another row of the list shows or is named so, and an older base shows the name | none |
 | 82 | [What each pack costs, for packs](#base-75-what-each-pack-costs-on-a-page): `op1f_usage_of` and `op1f_usage_all` exported, with a sequencer's `seq_ticks` | `op1f_usage_1` |
 | 82 | [On-demand working memory](level-6.md#on-demand-working-memory) requested and released from a pack's frame function | `op1f_memory_dynamic_1` |
+| 83 | [Input engines](level-9.md#an-input-engine-base-83): a synth engine whose ask says `"input": true` rides the unit's amp engine and plays the live input once a block, whatever the keys do, through the sound's effect, its LFO and the slot; its sounds are amp sounds and its page stands in on the amp page | `op1f_input_engines_1` |
 
 A pack with a card does not need to list `base` in its recipe's `works_with`—the level mark handles that dependency. The four packs in [open-field-packs](https://github.com/LaP0573/open-field-packs) (`8 tracks`, `fx train`, `lfo`, and `sidechain`) only list each other in `works_with` for symbols they exchange directly (`8 tracks` with `sidechain`, and `fx train` with `lfo`).
 
