@@ -287,6 +287,7 @@ extern "C" int op1f_path(const Op1fCard* card, unsigned folder, const char* name
 static int tape_write_turns;
 extern "C" void op1f_tape_write_turn(void) { ++tape_write_turns; }
 extern "C" void op1f_tape_asks_turn(void) {}               // and behind it a pack's ask for a tape: its own harness too
+extern "C" void op1f_map_turn(void) {}                     // base 84, the last: its own harness too
 
 // The base's cards and keeps units, for the save: the card's place 0, its frame function called while `calling` is 1.
 extern "C" u32 op1f_cards_calling() { return calling; }

@@ -776,6 +776,27 @@
    "sum": "0xb0587296",
    "group": "base",
    "name": "The entry of the function that writes what is in use (the tape's position, its loop, the tempo, the mixer) into the tape's document."
+  },
+  {
+   "address": "0x8fc22e44",
+   "length": 8,
+   "sum": "0x819b1972",
+   "group": "base",
+   "name": "In the writing of a tape's map: the rename of the temporary file over the good one, with the hand-over of its second path."
+  },
+  {
+   "address": "0x8c0d79cc",
+   "length": 8,
+   "sum": "0x38d9668c",
+   "group": "base",
+   "name": "The entry of the tape list's new tape."
+  },
+  {
+   "address": "0x8c0d838c",
+   "length": 8,
+   "sum": "0x7a196008",
+   "group": "base",
+   "name": "The entry of the tape list's copy of a tape."
   }
  ],
  "image": [
@@ -1526,6 +1547,28 @@
      "room": "op1f_tape_saver_room",
      "copies": 8,
      "does": "A jump to ours, which runs the firmware's function (through a trampoline) unless a tape load a pack asked for is under way: then nothing is written, and it is asked for again behind the load. The base calls the function itself right before such a load, for the tape left. Here ours also gives back the memory such a load left behind."
+    },
+    {
+     "address": "0x8fc22e44",
+     "form": "call",
+     "target": "op1f_map_swap",
+     "does": "A call to ours, which reads the temporary file back and renames it over the good map only when it holds the map in memory, whole; else it removes the temporary, keeps the good map and says so in the log."
+    },
+    {
+     "address": "0x8c0d79cc",
+     "form": "jump",
+     "target": "op1f_map_new",
+     "room": "op1f_map_new_room",
+     "copies": 8,
+     "does": "A jump to ours, which runs the firmware's function (through a trampoline) unless under 2 MiB are free on the disk and another tape is there: then nothing is begun and the screen says DISK FULL."
+    },
+    {
+     "address": "0x8c0d838c",
+     "form": "jump",
+     "target": "op1f_map_copy",
+     "room": "op1f_map_copy_room",
+     "copies": 8,
+     "does": "A jump to ours, which runs the firmware's function (through a trampoline) unless under 2 MiB are free on the disk: then nothing is begun and the screen says DISK FULL."
     }
    ]
   }

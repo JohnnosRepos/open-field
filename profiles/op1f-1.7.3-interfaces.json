@@ -87,7 +87,7 @@
    "name": "file_size",
    "group": "files",
    "what": "The size of the file at a path, in bytes; -1 when there is no such file. It writes nothing into the log, so it is the way to ask whether a file is there.",
-   "thread": "Not the audio thread. Ours: the main thread at the start, the display thread, the disk mode's thread."
+   "thread": "Not the audio thread. Ours: the main thread at the start, the display thread, the disk mode's thread, the threads that write a tape's map."
   },
   "0x8fc8a9d8": {
    "name": "file_open",
@@ -123,7 +123,7 @@
    "name": "file_remove",
    "group": "files",
    "what": "Removes the file at a path. Gives back 0 when the file is gone.",
-   "thread": "Ours: the disk mode's thread; the display thread and the background worker (inside a sound list's load) when a rename must first remove its target."
+   "thread": "Ours: the disk mode's thread; the display thread and the background worker (inside a sound list's load) when a rename must first remove its target; the threads that write a tape's map, for a temporary that was not written whole."
   },
   "0x8c051e28": {
    "name": "dir_open",
@@ -453,7 +453,7 @@
    "name": "rename",
    "group": "files",
    "what": "Renames a file: `from` and `to` are paths as `file_size` takes them. Both must be counted from the top of the disk or both begin with a slash: one of each stops the unit. Not 0 when the rename was made. The file system behind it replaces a target that is there in one step.",
-   "thread": "Not the audio thread. Ours: the display thread, the background worker (inside a sound list's load), the main task when it handles a SysEx message."
+   "thread": "Not the audio thread. Ours: the display thread, the background worker (inside a sound list's load), the main task when it handles a SysEx message, and the threads that write a tape's map."
   },
   "0x8d4ea984": {
    "name": "file_copy",
@@ -477,13 +477,13 @@
    "name": "free_space",
    "group": "files",
    "what": "The free bytes of the file system the path names, as one number of 64 bits (R1:R0); -1 on a failure. Our code hands over `/yaffs2`, the text the firmware's own callers hand over.",
-   "thread": "Ours: the main task when it handles a SysEx message, and the key thread before a tape a pack asked for."
+   "thread": "Ours: the main task when it handles a SysEx message, and the key thread before a tape a pack asked for, before a new tape or a copy in the tape list, and while a tape is not saved."
   },
   "0x8fcba988": {
    "name": "open",
    "group": "files",
    "what": "The second family: the calls of the firmware's file class. Opens a file and gives back a handle, or -1 with a line in the log. `mode` is one of four texts, compared as texts: `rb`, `ab`, `r+b` and `w+b`, which makes the file anew. Any other mode is refused with a line. A path that begins with a slash is taken from the device's root; any other is counted from the top of the unit's disk.",
-   "thread": "Not the audio thread. Ours: the display thread, the disk mode's thread, the main task when it handles a SysEx message."
+   "thread": "Not the audio thread. Ours: the display thread, the disk mode's thread, the main task when it handles a SysEx message, and the threads that write a tape's map."
   },
   "0x8fcba954": {
    "name": "read",
@@ -1144,6 +1144,12 @@
    "group": "tapes",
    "what": "The tape list's pick of the tape to load once one is deleted: takes the deleted one's place and the list's tape type, and selects the tape it picks (`place_select`).",
    "thread": "Ours: the key thread, in place of the firmware's own call."
+  },
+  "0x8d4fc91c": {
+   "name": "place_selected",
+   "group": "tapes",
+   "what": "The place of the selected tape, 0 to 7; -1 when none is, as after the delete of the last one. Our code asks it before a new tape in the tape list.",
+   "thread": "Ours: the key thread."
   }
  }
 }

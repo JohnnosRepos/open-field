@@ -111,6 +111,8 @@ extern "C" int op1f_keeps_set_element(u32 host, void* list, u32 index, void* ele
 extern "C" void op1f_tape_write_turn(void) OP1F_NAMED("op1f_tape_write_turn");
 // Behind base 82: a tape asked for by a pack (module/build_b83_tape_asks.cpp), behind the write's.
 extern "C" void op1f_tape_asks_turn(void) OP1F_NAMED("op1f_tape_asks_turn");
+// Base 84: a tape whose map the disk had no room for, saved again (module/build_b84_map_whole.cpp), behind it.
+extern "C" void op1f_map_turn(void) OP1F_NAMED("op1f_map_turn");
 
 #ifdef OP1F_HOST
 // The harness's: STOCK_LOG, STOCK_POST_SYNTH, STOCK_POST_DRUM, STOCK_STRING_CTOR, STOCK_FREE, STOCK_FILE_SIZE,
@@ -1704,6 +1706,7 @@ extern "C" void op1f_sounds_key_turn() {
     }
     op1f_tape_write_turn();
     op1f_tape_asks_turn();
+    op1f_map_turn();
 }
 
 // The knob words' read, at its entry (the display thread): the read's own vector, to be handed back as it stands,

@@ -115,6 +115,7 @@ Starting with base 33, new capabilities are added without incrementing the level
 | 82 | [What each pack costs, for packs](#base-75-what-each-pack-costs-on-a-page): `op1f_usage_of` and `op1f_usage_all` exported, with a sequencer's `seq_ticks` | `op1f_usage_1` |
 | 82 | [On-demand working memory](level-6.md#on-demand-working-memory) requested and released from a pack's frame function | `op1f_memory_dynamic_1` |
 | after 82 | [Tapes asked for by a pack](#after-base-82-tapes-asked-for-by-a-pack): `op1f_tape_ask` loads, makes, deletes or names one of the unit's tapes for a pack; `op1f_tape_hide` leaves places out of the unit's tape list; `op1f_tape_aside` tells whether a pack said the loaded tape stands beside another; `op1f_tape_list` the list's highlighted row; `op1f_input_events` counts the key downs and turns, whoever took them; `op1f_tape_undo_room` lends the memory in which the undo steps of a tape are kept over such a load | `op1f_tape_asks_1` (imported weak) |
+| 84 (not released) | [A full disk and the tapes](#base-84-a-full-disk-and-the-tapes): a tape's map is replaced only by one that was written whole; `op1f_tape_unsaved` says the same of a pack's own file beside it | none: the name is imported weak |
 
 A pack with a card does not need to list `base` in its recipe's `works_with`—the level mark handles that dependency. The four packs in [open-field-packs](https://github.com/LaP0573/open-field-packs) (`8 tracks`, `fx train`, `lfo`, and `sidechain`) only list each other in `works_with` for symbols they exchange directly (`8 tracks` with `sidechain`, and `fx train` with `lfo`).
 
@@ -643,6 +644,16 @@ if (&op1f_tape_asks_1 != 0) {
 
 The other names are declared the same way.
 
+### Base 84: a full disk and the tapes
+
+A tape's recordings are found through its map, a small file the unit writes anew after every change and at every unload. On a full disk the unit used to put a map cut short in the place of the good one, and the recordings of that tape were lost. With this base they are not:
+
+- **The map.** The new map is read back and compared, byte for byte, before it takes the good one's place. When it is not whole, the good one stays, with a line in the log.
+- **On the screen.** When something was recorded that the good map does not hold, a red notice at the top left says DISK FULL: TAPE NOT SAVED for five seconds. While that tape stays loaded, the base looks every ten seconds, and once 256 KiB are free the tape is saved, with a line in the log. So make room on the unit itself, for example by deleting a sound, before loading another tape or opening the disk mode: a tape unloaded before that is the one its last whole map describes, without what was recorded after the disk was full.
+- **A new tape and a copy.** With less than 2 MiB free, NEW and the copy in the unit's tape list are not begun, and the screen says DISK FULL.
+
+**For a pack with a file of its own beside the map.** Write the file beside the good one, close it, read it back and compare it, and only then rename it over the good one. On a full disk neither the answer of the close nor the file's length says that something was lost. After each try, on the thread that writes the file, call `op1f_tape_unsaved(place, unsaved)` (`module/build_r6e_card.h`): `1` when it could not be written whole, `0` when it was. The base then shows the same notice, and asks the unit to save the tape again once there is room. Take the name as an optional (weak) one: an older base does not have it.
+
 ### Base 40 and the next loader
 
 Base 40 adds support for loader N2, which has been the default on the install page since 2026-11-26. Under loader N1, the base management endpoint behaves as before. Packs do not need any changes for either loader.
@@ -1031,6 +1042,7 @@ Base log lines report pack loading, runtime behavior, and performance. Each line
 | | `aud` | Every 16 seconds: audio-thread CPU load, longest block duration, and blocks per second |
 | | `os heap:` | Every 16 seconds: free space at the top of the firmware heap and its low-water mark, then its real free memory (all free pieces together, how many, the largest) and how much of the base's reserve was given to it |
 | `op1f_heap` | `os heap topped up:` | When the firmware heap ran out of room and the base gave it a step of its 32 MiB reserve: the step, the request it was for, the total given, and the free memory after it. The screen shows LOW MEMORY at its top left for 5 seconds. When the reserve cannot hold a request, the unit stops with `op1_heap_malloc error` as it does without open-field |
+| `op1f_map` | `tape` | A tape's map that was not written whole, with how much of it was read back, and that the good one is kept; the tape saved once the disk had room again; one unloaded before that; a new tape or a copy not begun on a nearly full disk |
 | | `frame cost:` | On screen changes and periodically: frame time broken down into firmware pre-draw work, firmware rendering, and open-field frame callbacks |
 
 Sample log output from a unit running the first three examples:
