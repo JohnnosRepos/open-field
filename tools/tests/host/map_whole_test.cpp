@@ -262,8 +262,9 @@ int main() {
     fresh(); good = files[map_path(0)]; change_map(0); rename_fails = true; save(0);
     HOLD(files[map_path(0)] == good); HOLD(!files.count(made_path(0))); HOLD(kept.unsaved); HOLD(lines.size() == 1);
     fresh(); change_map(0); rename_lies = true; save(0);
-    HOLD(files[map_path(0)] == live_map()); HOLD(!kept.unsaved); HOLD(lines.size() == 1 && strstr(lines[0].c_str(), "holds the same"));
-    done("a rename the disk refuses: the good map stays; one that was made and answered wrong counts as made");
+    HOLD(files[map_path(0)] == live_map()); HOLD(kept.unsaved); HOLD(lines.size() == 1 && strstr(lines[0].c_str(), "could not take the old one's place"));
+    rename_lies = false; frames(11000); HOLD(!kept.unsaved); HOLD(files[map_path(0)] == live_map()); HOLD(lines.size() == 2);
+    done("a rename the disk refuses: the good map stays; one whose new name shows although it was refused is made again");
 
     fresh(); left = 10; unload();
     HOLD(files[map_path(0)] == live_map()); HOLD(lines.size() == 1 && strstr(lines[0].c_str(), "holds the same")); HOLD(!kept.unsaved);
@@ -318,6 +319,9 @@ int main() {
     w_loaded = 1; { Bytes two = files[map_path(1)]; left = 3000; frames(200);
         HOLD(notices.size() == 1 && notices[0] == "DISK FULL: TAPE NOT SAVED"); HOLD(!kept.unsaved); HOLD(lines.size() == 2 && strstr(lines[1].c_str(), "tape 1: unloaded as its last whole map has it"));
         left = ROOMY; frames(30000); HOLD(w_dirty == 0); HOLD(files[map_path(1)] == two); HOLD(files[map_path(0)] == good); }
+    fresh(); change_map(0); rename_fails = true; w_dirty = 1; frames(5100); HOLD(kept.unsaved && kept.said);
+    { size_t before = lines.size(); u32 tries = apart_ms; for (int i = 0; i < 12000 && apart_ms == tries; ++i) frame(); unload(); w_loaded = 1; frames(100);           // within the second of the base's own try
+        HOLD(!kept.unsaved); HOLD(lines.size() > before && strstr(lines.back().c_str(), "tape 1: unloaded as its last whole map has it")); }
     done("a tape unloaded while it is not saved: said once more, and nothing is asked for the tape loaded after it");
 
     fresh(); w_loaded = -1; w_selected = -1; change_map(0); left = 100; save(0); frame(); frames(200);

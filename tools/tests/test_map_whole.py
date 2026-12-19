@@ -2,7 +2,7 @@
 for a 32-bit target and run, every case in that one program, every count of bytes left on the disk among them. Built with
 emscripten and node where both are at hand, else with Visual Studio's compiler for x86 (found by vswhere, or
 OP1F_VCVARSALL); skipped where neither is. Built once more without the part (OP1F_BEFORE), where the checks must fail: so
-they do see a map lost. Also the tree's side: the sources and the one name listed, the four places in both profiles, and
+they do see a map lost. Also the tree's side: the sources and the one name listed, the five places in both profiles, and
 where the base calls the part.
 
   python -I -m unittest discover -s tools/tests -p "test_map_whole.py"
@@ -27,7 +27,7 @@ CHECKS = [
     "every count of bytes left, a disk that loses pieces at the close: the good map is the one before or the new one, whole",
     "an unload with a piece lost, the length whole: the good map stays, a line says so",
     "a temporary that could not be opened: an older one beside the map is not taken for it, and goes",
-    "a rename the disk refuses: the good map stays; one that was made and answered wrong counts as made",
+    "a rename the disk refuses: the good map stays; one whose new name shows although it was refused is made again",
     "an unload on a full disk with nothing new to save: a line, no notice",
     "the compare sees every byte of the head, the first, a middle and the last of the map, and the length",
     "a recording on a full disk: the notice within two frames, once, and the disk left alone while it stays full",
@@ -137,7 +137,7 @@ class MapWhole(unittest.TestCase):
             profile = load("profiles", file)
             patches = {p["address"]: p for p in profile["patches"]}
             table = {e["address"]: e for t in profile["tables"] for e in t["entries"]}
-            for address, form, target, room in (("0x8fc22e44", "call", "op1f_map_swap", None), ("0x8fc221da", "call", "op1f_map_open", None),
+            for address, form, target, room in (("0x8fc22e44", "call", "op1f_map_swap", None), ("0x8fc221da", "call", "op1f_map_open", None), ("0x8d4fb41a", "call", "op1f_map_open", None),
                                                 ("0x8c0d79cc", "jump", "op1f_map_new", "op1f_map_new_room"),
                                                 ("0x8c0d838c", "jump", "op1f_map_copy", "op1f_map_copy_room")):
                 self.assertEqual((patches[address]["length"], patches[address]["group"]), (8, "base"), file)

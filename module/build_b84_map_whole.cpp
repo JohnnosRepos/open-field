@@ -84,7 +84,7 @@ extern "C" u8 op1f_map_copy_room[] OP1F_NAMED("op1f_map_copy_room");
 #define W_DIRTY (*(volatile u8*)0x848cff9cu)                 // 1: the map changed, and is to be saved once the tape rests
 #endif
 
-extern "C" int op1f_cards_slot(const Op1fCard* card) OP1F_NAMED("op1f_cards_slot");           // a card's slot, -1 for none (module/build_d1_cards.cpp)
+extern "C" int op1f_cards_slot(const Op1fCard* card) OP1F_NAMED("op1f_cards_slot");           // a card's slot, -1 for none (module/build_r6d_cards.cpp)
 
 // The heap unit's notice (module/build_r31_heap.cpp), from the display thread.
 extern "C" void op1f_notice_say(const char* words) OP1F_NAMED("op1f_notice_say");
@@ -199,10 +199,10 @@ extern "C" void op1f_map_swap(const char* path) {
                   whole ? "could not take the old one's place" : size == (int)WHOLE ? "is not what is in memory" : "was not written whole",
                   size < 0 ? 0 : size, (int)WHOLE,
                   held ? "the one on the disk is kept, and holds the same" : there ? "the one on the disk is kept" : "there is none on the disk");
-    word(place, -1, !held);
+    word(place, -1, whole || !held);                         // a refused rename is tried again, whatever the path shows now
 }
 
-// In place of the disk's open, in the firmware's opening of a map, to read it and to write it.
+// In place of the disk's open, where the firmware opens a map: to read it, to write it, and to copy a tape.
 extern "C" int op1f_map_open(void* top, const char* path, int flags, int mode) OP1F_NAMED("op1f_map_open");
 extern "C" int op1f_map_open(void* top, const char* path, int flags, int mode) {
     int handle = STOCK_OPEN_AT(top, path, flags, mode);
@@ -248,7 +248,7 @@ extern "C" void op1f_map_frame(void) {
     }
     if (!kept.unsaved) { counting = 0; return; }
     u32 now = op1f_ms();
-    if (!counting || (int)(now - next_ms) >= 0) {
+    if (!counting || (int)(now - next_ms) >= 0 || W_LOADED != kept.place) {        // at once when the tape is unloaded
         if (counting) kept.due = 1;
         counting = 1;
         next_ms = now + (u32)RETRY_MS;

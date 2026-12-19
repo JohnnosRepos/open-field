@@ -788,6 +788,13 @@
    "name": "The entry of the function that writes what is in use (the tape's position, its loop, the tempo, the mixer) into the tape's document."
   },
   {
+   "address": "0x8d4fb41a",
+   "length": 8,
+   "sum": "0x6fcbf8b4",
+   "group": "base",
+   "name": "In the copy of a tape, where its map is opened to be read: the call of the disk's open."
+  },
+  {
    "address": "0x8fc221da",
    "length": 8,
    "sum": "0x6fcbf8b4",
@@ -1564,6 +1571,12 @@
      "room": "op1f_tape_saver_room",
      "copies": 8,
      "does": "A jump to ours, which runs the firmware's function (through a trampoline) unless a tape load a pack asked for is under way: then nothing is written, and it is asked for again behind the load. The base calls the function itself right before such a load, for the tape left. Here ours also gives back the memory such a load left behind."
+    },
+    {
+     "address": "0x8d4fb41a",
+     "form": "call",
+     "target": "op1f_map_open",
+     "does": "The same call to ours in the copy of a tape, which would else leave the map and the recordings out of the copy."
     },
     {
      "address": "0x8fc221da",
