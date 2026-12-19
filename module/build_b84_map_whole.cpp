@@ -15,7 +15,7 @@
 //   Who calls: the thread that writes the map, with the tape's lock held, or with no tape loaded (a new tape's first map).
 //   So the map in memory is the one just written, and the buffer here has one user at a time.
 //
-// The handle 0 (op1f_map_open, at the place 0x8fc221da, where the firmware's opening of a map calls the disk). The disk
+// The handle 0 (op1f_map_open, at the places 0x8fc221da and 0x8d4fb41a, where the firmware opens a map and where a tape's copy does). The disk
 // hands out the lowest handle that is free, 0 first, and the firmware takes a 0 for "no file": it leaves the file open,
 // begins with an empty layout when it was reading a map, and writes nothing when it was saving one. The log's file holds 0
 // as a rule. A start on a full disk cannot make that file: the loaded tape then showed none of its recordings, and the first
