@@ -372,6 +372,15 @@ static void (*const r18_none_drum_changed)(unsigned where, unsigned which, unsig
 extern "C" void op1f_drum_changed(unsigned where, unsigned which, unsigned how) OP1F_NAMED("op1f_drum_changed") __attribute__((weak));
 #endif
 
+// Behind base 82: tapes asked for by a pack (module/build_b83_tape_asks.cpp): a pack's word of the loaded tape ended, right
+// before a load of a tape is told. Weak: away, nothing is called.
+#if defined(OP1F_HOST)
+static void (*const b83_none_aside_clear)() = 0;
+#define op1f_tape_aside_clear (*b83_none_aside_clear)
+#else
+extern "C" void op1f_tape_aside_clear(void) OP1F_NAMED("op1f_tape_aside_clear") __attribute__((weak));
+#endif
+
 // Base 65: the more unit's (module/build_b64_more.h): the member op1f_more of a sound loaded or of the start handed to
 // it, and its frame. Weak: away, nothing is called. And its call of this unit, op1f_keeps_more_set, below.
 #if defined(OP1F_HOST)
@@ -2404,6 +2413,7 @@ extern "C" void op1f_keeps_frame() {
         told[index] = 0;
         MASK_ON(mask);
         if (!bits) continue;
+        if (index == (u32)TAPE && (bits & LOADS_UNTOLD) && &op1f_tape_aside_clear != 0) op1f_tape_aside_clear();   // behind base 82: a pack's word of the tape before is over
         if (index != (u32)TAPE && (bits & 1u << TOLD_STORE)) store_changed();
         // The tape's loads in OP1F_KEPT_LOADED's place: a tape switched to, or one just made (OP1F_KEPT_MADE), or both
         // since the last frame, the earlier first and the later, whose values the base holds now, last.

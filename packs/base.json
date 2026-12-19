@@ -67,6 +67,8 @@
     "module/build_b75_perfs.cpp",
     "module/build_b79_tapes.cpp",
     "module/build_b80_key_pass.cpp",
+    "module/build_b83_tape_asks.cpp",
+    "module/build_b83_tape_asks.s",
     "module/build_r6d_popups.s",
     "module/build_r6b_keeps.cpp",
     "module/build_r4_keeps.s",
@@ -258,7 +260,19 @@
     "op1f_guest_run",
     "op1f_guest_bends",
     "op1f_guest_show",
-    "op1f_seqhost_1"
+    "op1f_seqhost_1",
+    "op1f_tape_ask",
+    "op1f_tape_ask_state",
+    "op1f_tape_ask_end",
+    "op1f_tape_hide",
+    "op1f_tape_hidden",
+    "op1f_tape_aside_say",
+    "op1f_tape_aside",
+    "op1f_tape_list",
+    "op1f_input_events",
+    "op1f_tape_undo_room",
+    "op1f_tape_undo_part",
+    "op1f_tape_asks_1"
   ],
   "pictures": [
     {

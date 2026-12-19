@@ -755,6 +755,20 @@
    "sum": "0xfbd91a5a",
    "group": "base",
    "name": "In the taking in of a drum kit copied onto the unit's disk: the call of the check of the sound's document."
+  },
+  {
+   "address": "0x8c0d7246",
+   "length": 8,
+   "sum": "0x091cf3ee",
+   "group": "base",
+   "name": "In the function that makes the rows of the tape list, once a place: the call of the test that says the place holds no tape."
+  },
+  {
+   "address": "0x8c0d865c",
+   "length": 8,
+   "sum": "0xe5548b90",
+   "group": "base",
+   "name": "In the tape list's delete: the load of the list's tape type and the call that picks the tape to load next."
   }
  ],
  "image": [
@@ -1485,6 +1499,18 @@
      "form": "call",
      "target": "op1f_keeps_import_check",
      "does": "A call to ours, which makes the firmware's call with the registers as they came and, when the check takes the sound, puts back the members of the base and of packs that it left out."
+    },
+    {
+     "address": "0x8c0d7246",
+     "form": "call",
+     "target": "op1f_tape_row",
+     "does": "A call to ours, which makes the firmware's call and, where a tape is there, answers as for a place with none while a pack hides it and it is not the loaded one; with nothing hidden, the firmware's answer."
+    },
+    {
+     "address": "0x8c0d865c",
+     "form": "call",
+     "target": "op1f_tape_next_stub",
+     "does": "A call to our stub, which does the load and, while a pack hides a place, picks the tape to load next in the firmware's order without the hidden ones; with nothing hidden, or no other tape there, the firmware's pick."
     }
    ]
   }

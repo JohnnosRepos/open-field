@@ -57,6 +57,10 @@
    "title": "The tape's audio and its undo",
    "about": "A write into a track (base 72) is made on the key thread, with the tape standing, in the order of the unit's own undo key and drop: the unit's edits idle, the tape's pending work done, then the tape's lock held from the gate's second reading to after the two calls that follow the write. A chunk is 16,384 frames of one track."
   },
+  "tapes": {
+   "title": "The unit's tapes: load, make, delete, name",
+   "about": "The unit has eight places for tapes, 0 to 7. Our code calls these for a pack that asks for a tape (`op1f_tape_ask`), as the unit's tape list does, on the thread the list works on, and while the display thread stands still for a load. The loaded tape's place is the word at `0x848cfcec`, -1 while none is loaded."
+  },
   "disk": {
    "title": "The disk mode",
    "about": "When the unit is a disk on a computer, the firmware builds a tree of folders and files to show. A folder has a behaviour: an object whose first word is a table of functions. The word at +0x10 makes the behaviour of a folder inside it by its name, and the word at +0x14 gives a file object for a file of it by its name; each answers 0 for a name it does not take."
@@ -252,6 +256,12 @@
    "group": "memory",
    "what": "How many bytes of such a heap are not in use, by the heap's number.",
    "thread": "Ours: the display thread."
+  },
+  "0x8fcc5934": {
+   "name": "heap_give",
+   "group": "memory",
+   "what": "Gives a block of heap 0 of the C runtime back: takes the block's address; gives back nothing. Found beside the unit's own takes of such blocks (`0x8fcc53d8`, a size in bytes; a pair of them at `0x8c0522f0` and `0x8c052342`). Our code gives back the four blocks whose addresses the unit kept in the words at `0x0802fe70` before a tape load the base made for a pack, once those words name others (`op1f_tape_ask`).",
+   "thread": "It takes no lock. Ours: the display thread, with the interrupts masked around each call, as where the base takes a block of that heap (`0x8fcc5a68`)."
   },
   "0x8c040298": {
    "name": "parse_svg",
@@ -1021,6 +1031,12 @@
    "what": "The unit's undo key's own step back: takes two pointers to words (either may be 0), into which it puts the first and the last frame of what changed, or -1; answers 1 when it went one step back, 0 when there was none. Our code calls it once when a write into a track stops short, so that the track holds what it held before the write's step began (base 72).",
    "thread": "Ours: the key thread, with the tape's lock held."
   },
+  "0x8fc22498": {
+   "name": "undo_live",
+   "group": "tape_audio",
+   "what": "Makes one of the undo's eight records the live one: takes its number, 0 to 7; gives back nothing. Our code calls it once when it puts the undo steps of a tape back that a pack asked to keep (`OP1F_TAPE_KEEP_UNDO`), behind the load of that tape: the records from `0x84c68d88`, the bytes from `0x84c94208`, how many records there are at `0x848cff94` and the place the search for a free chunk begins at `0x848cff98` are written first, as they were saved; the record live until then, 0, last.",
+   "thread": "Ours: the key thread, with the tape's lock held."
+  },
   "0x8f01f728": {
    "name": "track_write",
    "group": "tape_audio",
@@ -1038,6 +1054,78 @@
    "group": "tape_audio",
    "what": "Takes a range of frames (the first and the one after the last), the loop's first frame and the frame after its last (the words at `0x84c62220` and `0x84c62224`), and a mask of tracks (bit t for track t + 1), the fourth and fifth arguments on the stack; gives back nothing. Found at the unit's own call of it, `0x8fc2185a`. Our code calls it after every write into a track, after `chunks_stale`, with the write's range, the two words and that track's bit, so that the loop plays the frames written at its ends too (base 72).",
    "thread": "Ours: the key thread, with the tape's lock held."
+  },
+  "0x8c0d6c84": {
+   "name": "tape_load",
+   "group": "tapes",
+   "what": "Loads a tape: takes its place (0 to 7, one that holds a tape) and 1 for a tape just made, else 0. Gives back nothing. It closes the tape loaded before by itself, and makes the tape screen's view anew: our code calls it only while the display thread stands still. The word at `0x848cfcec` then holds the place.",
+   "thread": "Ours: the key thread."
+  },
+  "0x8c0d6c30": {
+   "name": "tape_eject",
+   "group": "tapes",
+   "what": "Stops the tape, has its settings written and closes it; nothing while no tape is loaded. Takes nothing. Our code calls it before it makes a new tape, as the list does.",
+   "thread": "Ours: the key thread."
+  },
+  "0x8c0c3414": {
+   "name": "tape_stop",
+   "group": "tapes",
+   "what": "Stops the tape's transport. Our code calls it before it lets the unit write out the tape's pending work, ahead of a load. Takes nothing our code has to hand it.",
+   "thread": "Ours: the key thread."
+  },
+  "0x8d4fcb90": {
+   "name": "place_empty",
+   "group": "tapes",
+   "what": "Answers not 0 when the place holds no tape, by its label. Takes the place. The unit stops on a place past the end of its index of the tapes (the JSON list at `0x08023a68`, its lock's word at `0x08023a74`): our code asks the list's size first.",
+   "thread": "Ours: the key thread, and in place of the firmware's own call in the tape list."
+  },
+  "0x8d4fcc6c": {
+   "name": "place_free",
+   "group": "tapes",
+   "what": "The first place that holds no tape, -1 when each holds one. Takes nothing.",
+   "thread": "Ours: the key thread."
+  },
+  "0x8d4fca4c": {
+   "name": "place_label",
+   "group": "tapes",
+   "what": "Names the tape of a place and writes the index of the tapes: takes the place and a text object (`text_make`).",
+   "thread": "Ours: the key thread."
+  },
+  "0x8d4fcb38": {
+   "name": "place_clear",
+   "group": "tapes",
+   "what": "Deletes the tape of a place as the list does: its label becomes the unit's word for no tape. Takes the place.",
+   "thread": "Ours: the key thread."
+  },
+  "0x8d4fc9a0": {
+   "name": "place_select",
+   "group": "tapes",
+   "what": "Makes the tape of a place the selected one, which the list's delete then loads. Takes the place.",
+   "thread": "Ours: the key thread."
+  },
+  "0x8d4f2bf0": {
+   "name": "place_type",
+   "group": "tapes",
+   "what": "The tape type of the tape at a place. Takes the place.",
+   "thread": "Ours: the key thread."
+  },
+  "0x8d4f2bc8": {
+   "name": "tape_type",
+   "group": "tapes",
+   "what": "The tape type of the loaded tape. Takes nothing.",
+   "thread": "Ours: the key thread."
+  },
+  "0x8d4fb720": {
+   "name": "tape_format",
+   "group": "tapes",
+   "what": "Makes an empty tape's files at a place: takes the place, the tape type and 1. No tape may be loaded: our code calls `tape_eject` first.",
+   "thread": "Ours: the key thread."
+  },
+  "0x8c0d8560": {
+   "name": "list_pick",
+   "group": "tapes",
+   "what": "The tape list's pick of the tape to load once one is deleted: takes the deleted one's place and the list's tape type, and selects the tape it picks (`place_select`).",
+   "thread": "Ours: the key thread, in place of the firmware's own call."
   }
  }
 }

@@ -3806,4 +3806,133 @@ extern "C" int op1f_guest_show(const Op1fCard* card, const Op1fSequencer* guest)
 //   (the same for op1f_guest_tick, op1f_guest_key, op1f_guest_run, op1f_guest_bends and op1f_guest_show)
 extern "C" const unsigned op1f_seqhost_1 OP1F_NAMED("op1f_seqhost_1");
 
+// After base 82: tapes asked for by a pack (module/build_b83_tape_asks.cpp). Up to here every word is the earlier
+// bases' (the sequencers hosted last); this part only adds behind it. No new level or kind of ask.
+//
+// A pack asks the base to load one of the unit's tapes, to make an empty one, to delete one or to name one, as the
+// unit's own tape list does; it may leave places out of that list, and say that the loaded tape stands beside another.
+// A place is 0 to 7, as op1f_tape_place (base 79) counts them.
+//
+// The rules.
+//   1. op1f_tape_ask(card, ask), from the pack's frame function. 0: taken. OP1F_TAPE_ASK_REFUSED, with a line in the
+//      log that says why, and nothing changed: no card or no record, `bytes` under 32, a `what` or a flag this base does
+//      not know, a place over 7, a label that is not 1 to 15 printable signs of ASCII (or is "(empty)", the unit's
+//      word for no tape), the tape records or winds, the disk mode is open, no tape is loaded, a LOAD or a DELETE of the
+//      loaded tape, or eight other packs keep the state of an ask of theirs (rule 8). OP1F_TAPE_ASK_BUSY, with a line:
+//      an ask, this card's or another's, a capture (base 71) or a write (base 72) waits or runs: one at a time on the
+//      unit; while an ask waits or runs, theirs answer their own BUSY. The base keeps a copy of the record.
+//   2. Once taken it waits for the key thread's next turn. While a LOAD or a NEW runs, the screen stands still, the picture
+//      before the load on it, and no pack's frame function is called; the sound goes on, the tape is stopped.
+//   3. LOAD: the tape at `place` is loaded by the unit's own load. A tape that plays is stopped by it. The base first waits
+//      until the unit has written what the tape left holds. The screen stays the one it was. A tape loaded gives each
+//      pack its `changed`, OP1F_KEPT_LOADED, as any load does.
+//      OP1F_TAPE_FOLLOW: the tape loaded takes the tempo, the metronome, the sync and the tape type of the tape left, and
+//      keeps them from then on as its own. Everything else of it (the place, the loop, the mixer, the master) is its own.
+//   4. NEW: an empty tape in the first free place of the list, with `label`, of the type of the tape loaded now, then loaded
+//      as the list's own new tape is: the tempo in use stays. Each pack's `changed` tells OP1F_KEPT_MADE.
+//   5. DELETE: the tape at `place` is deleted as the list deletes one. LABEL: the tape at `place` is named `label`.
+//      Neither touches the loaded tape's sound or stops it.
+//   6. op1f_tape_ask_state(card, &place), from any thread: the card's state. DONE for a LOAD and a NEW comes only once the
+//      packs' `changed` has told the load. `place` (may be 0) gets the place the ask was about, for a NEW the place made once
+//      it is done; 0xffffffff before that and for a card with no ask.
+//   7. Not done, each with a line in the log: OP1F_TAPE_ASK_UNIT_BUSY (the unit had work of its own with the tape; nothing
+//      changed but that a tape that played may stand, ask again), OP1F_TAPE_ASK_NO_ROOM (a NEW, and every place holds a tape: nothing changed),
+//      OP1F_TAPE_ASK_GONE (the place holds no tape, or the disk mode opened meanwhile: nothing changed),
+//      OP1F_TAPE_ASK_FAILED (begun, and the unit does not show it done: look with op1f_tape_place).
+//   8. op1f_tape_ask_end(card), from the pack's frame function: the state goes back to NONE, and an ask that still waits
+//      is withdrawn. One that runs goes to its end, its state WAITING until then, then NONE. The base keeps the states of
+//      eight packs' asks at most: a pack ends its ask once it has read the state.
+//   9. op1f_tape_hide(card, places), from the pack's frame function: the places left out of the unit's tape list, a bit a
+//      place (bits 0 to 7), in place of what the card said before; 0 for none. 1: held until the card's next word or the
+//      next start. 0: refused (not from its frame function, or a bit above 7). The loaded tape's row is always there. The
+//      unit still counts a hidden place as taken, and after a delete in the list it loads a hidden tape only when no
+//      other is there. The list on the screen is as it was made: a word said meanwhile shows when it is made next.
+//      op1f_tape_hidden(), from any thread: every card's bits together.
+//  10. op1f_tape_aside_say(card): the loaded tape stands beside another one (a draft's beside its master's, say). From the
+//      pack's `changed` when a load is told, or its frame function. Each load of a tape ends the word, before any
+//      `changed` is called. op1f_tape_aside(), from any thread: 1 while it is said. A pack that shows or keeps something of
+//      the loaded tape asks it in its frame function, where every `changed` of the load has run.
+//  11. op1f_tape_list(&place), from the pack's frame function: 1 while the unit's tape list is on the screen, `place` (may
+//      be 0) the highlighted row's, 0 to 7; 8 and more for a row another pack added, 0xffffffff for none. 0 otherwise.
+//  12. op1f_input_events(), from any thread: a count that goes up by one at every key down and every knob's turn the unit
+//      hands in, whoever takes it: a pack before this one, the base's own page, a page that holds the input, or the unit.
+//      It is raised before the first pack's input function is called for the event, so in its own input function a pack
+//      reads it with that event counted. Key ups, notes a pack or the base makes and a press handed on later
+//      (op1f_key_pass) do not count. A pack that answered OP1F_SEEN to a key's down and waits for its up learns from it
+//      whether another key or knob came between, also one an earlier pack took and it was never handed.
+//  13. The log: one line when an ask is taken or refused, one when it is done, not done or withdrawn, with its time.
+//  14. OP1F_TAPE_KEEP_UNDO, of a LOAD and a NEW: the undo steps of the tape left are kept in the asking pack's room,
+//      and when a later ask with the flag loads that tape again, it has them back, undo and redo as it was left. The
+//      unit forgets them at every load. They go back only on a tape that is what it was: its content is compared first,
+//      and where anything differs they are dropped, with a line in the log, and the tape is as the unit loads it. Every
+//      history held is dropped when any tape is loaded without the flag (the tape list, the disk mode, a copy, a delete,
+//      a new tape, another pack) and at the switch-off; one tape's, when a DELETE names its place.
+//  15. op1f_tape_undo_room(card, buffer, bytes), from the pack's frame function: memory of the pack's, on 4 bytes,
+//      lent to the base for rule 14 and the base's alone until it is given back with 0, 0. 1: held, or given back. 0,
+//      with a line: not from its frame function, no buffer, an ask runs (say it again in a later frame), or four other
+//      packs lend one. Another buffer in place of the first, or none, drops what was held; the same one said again
+//      changes nothing. A history takes 22,160 bytes for each of its 2 to 8 records (the tape as it is, and each step
+//      back or forward), 8,192 more, and what rule 16's parts keep; the longest part's bytes for one record stay free at
+//      the end. 512 KiB hold two of the longest, 8 KiB a record from the parts included. Where the room is too small for
+//      one more the oldest goes, never that of the tape being loaded; one that has no room even so is not kept, with a
+//      line. Without a room nothing is kept.
+//  16. op1f_tape_undo_part(card, part), from the frame function, for a pack that keeps something of its own with
+//      each undo step. The base calls `take` for each record of the tape left and `put` for each when they go back, on
+//      the key thread with the tape's lock held: they copy `each` bytes and do nothing else. `take(0, to)` is also
+//      called behind a load, for the compare: what the pack has loaded itself is in its record 0 by then.
+//      OP1F_TAPE_UNDO_CHUNKS says that the pack keeps audio of the tape with the steps, in chunks of the tape's storage
+//      that it marks as held where the unit does. While any record has such chunks and no part says so, no history of
+//      that tape is kept: a step back would lose that audio. 1: held, until the pack's next word, or 0 for `part`. 0,
+//      with a line: refused, or an ask runs. A history held under another set of parts is not put back.
+//
+// The mark of a base that offers the names (a constant 1; its address is not 0 there). A pack that also runs on an
+// older base takes the mark and the names as optional (weak) ones:
+//   extern "C" const unsigned op1f_tape_asks_1 OP1F_NAMED("op1f_tape_asks_1") __attribute__((weak));
+//   extern "C" int op1f_tape_ask(const Op1fCard*, const Op1fTapeAsk*) OP1F_NAMED("op1f_tape_ask") __attribute__((weak));
+//   (the same for the others)
+extern "C" const unsigned op1f_tape_asks_1 OP1F_NAMED("op1f_tape_asks_1");
+
+enum { OP1F_TAPE_LOAD = 1, OP1F_TAPE_NEW = 2, OP1F_TAPE_DELETE = 3, OP1F_TAPE_LABEL = 4 };     // what
+enum { OP1F_TAPE_FOLLOW = 1 };                                                                 // flags, of a LOAD
+enum { OP1F_TAPE_KEEP_UNDO = 2 };                                                              // flags, of a LOAD and a NEW
+struct Op1fTapeAsk {
+    unsigned bytes;      // sizeof, 32 or more
+    unsigned what;       // OP1F_TAPE_LOAD, _NEW, _DELETE or _LABEL
+    unsigned place;      // LOAD, DELETE, LABEL: 0 to 7. NEW: not read
+    unsigned flags;      // LOAD: OP1F_TAPE_FOLLOW, OP1F_TAPE_KEEP_UNDO or both. NEW: OP1F_TAPE_KEEP_UNDO. Or 0, as the others
+    char label[16];      // NEW, LABEL: 1 to 15 signs and an end
+};                       // 32 bytes
+// What op1f_tape_ask answers (0: taken).
+enum { OP1F_TAPE_ASK_REFUSED = 1, OP1F_TAPE_ASK_BUSY = 2 };
+// The states op1f_tape_ask_state answers.
+enum { OP1F_TAPE_ASK_NONE = 0,                         // the card has no ask (never taken, or ended)
+       OP1F_TAPE_ASK_WAITING = 1,                      // taken, waiting or running
+       OP1F_TAPE_ASK_DONE = 2,
+       OP1F_TAPE_ASK_UNIT_BUSY = -1,                   // nothing changed: ask again
+       OP1F_TAPE_ASK_NO_ROOM = -2,                     // NEW: no free place, nothing changed
+       OP1F_TAPE_ASK_GONE = -3,                        // the place holds no tape, or the disk mode opened meanwhile
+       OP1F_TAPE_ASK_FAILED = -4 };                    // begun, and the unit does not show it done
+
+extern "C" int op1f_tape_ask(const Op1fCard* card, const Op1fTapeAsk* ask) OP1F_NAMED("op1f_tape_ask");
+extern "C" int op1f_tape_ask_state(const Op1fCard* card, unsigned* place) OP1F_NAMED("op1f_tape_ask_state");
+extern "C" void op1f_tape_ask_end(const Op1fCard* card) OP1F_NAMED("op1f_tape_ask_end");
+extern "C" int op1f_tape_hide(const Op1fCard* card, unsigned places) OP1F_NAMED("op1f_tape_hide");
+extern "C" unsigned op1f_tape_hidden(void) OP1F_NAMED("op1f_tape_hidden");
+extern "C" void op1f_tape_aside_say(const Op1fCard* card) OP1F_NAMED("op1f_tape_aside_say");
+extern "C" int op1f_tape_aside(void) OP1F_NAMED("op1f_tape_aside");
+extern "C" int op1f_tape_list(unsigned* place) OP1F_NAMED("op1f_tape_list");
+extern "C" unsigned op1f_input_events(void) OP1F_NAMED("op1f_input_events");
+
+// What a pack keeps with each of the unit's undo steps (rule 16).
+enum { OP1F_TAPE_UNDO_CHUNKS = 1 };                                                            // flags
+struct Op1fTapeUndoPart {
+    unsigned bytes;                                  // sizeof; 16 for a record without `flags`
+    unsigned each;                                   // what it keeps for one record: a multiple of 4, 262,144 at most
+    void (*take)(unsigned record, void* to);         // its bytes of undo record 0 to 7 into `to`
+    void (*put)(unsigned record, const void* from);  // and back
+    unsigned flags;                                  // 0 or OP1F_TAPE_UNDO_CHUNKS
+};                                                   // 20 bytes
+extern "C" int op1f_tape_undo_room(const Op1fCard* card, void* buffer, unsigned bytes) OP1F_NAMED("op1f_tape_undo_room");
+extern "C" int op1f_tape_undo_part(const Op1fCard* card, const Op1fTapeUndoPart* part) OP1F_NAMED("op1f_tape_undo_part");
+
 #endif

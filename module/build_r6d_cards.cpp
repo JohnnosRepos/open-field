@@ -913,6 +913,9 @@ extern "C" int op1f_drum_holds(unsigned card_slot, unsigned ask) OP1F_NAMED("op1
 #endif
 // R48 (base 55): the tape view's frame work (module/build_r48_tape_view.cpp), weak: away, nothing of it.
 extern "C" void op1f_tape_view_tick() OP1F_NAMED("op1f_tape_view_tick") __attribute__((weak));
+// Behind base 82: tapes asked for by a pack (module/build_b83_tape_asks.cpp), weak: away, nothing of it.
+extern "C" void op1f_tape_asks_hold(void) OP1F_NAMED("op1f_tape_asks_hold") __attribute__((weak));
+extern "C" void op1f_tape_asks_frame(void) OP1F_NAMED("op1f_tape_asks_frame") __attribute__((weak));
 // Base 59: extra sounds: the extra sounds' frame work (module/build_b59_extra.cpp), weak: away, nothing of it.
 #if defined(OP1F_HOST)
 static void (*const b59_none_extra_frame)() = 0;
@@ -4005,6 +4008,14 @@ extern "C" int op1f_input_turn(int knob, int turn) {
     return 1;
 }
 
+// Behind base 82 (module/build_r6e_card.h, "tapes asked for by a pack"): the key downs and the turns handed in so far,
+// whoever took them: both counts are raised first thing above, before the top page and any pack's function. Two words
+// that only grow, so the sum read in between two of them only grows too. Any thread.
+extern "C" unsigned op1f_input_events(void) OP1F_NAMED("op1f_input_events");
+extern "C" unsigned op1f_input_events(void) {
+    return input.down + input.turns;
+}
+
 // ---------------------------------------------------------------- R4c: the unit's own popups over a pack's page
 
 // A byte of one of the firmware's screens, as the firmware's own loop left it in this frame.
@@ -4705,7 +4716,9 @@ extern "C" void op1f_cards_frame() {
     op1f_notes_frame();
     op1f_memory_frame();                                    // R4: the memory unit's frame work, then the stages unit's
     op1f_stages_frame();
+    if (&op1f_tape_asks_hold != 0) op1f_tape_asks_hold();   // Behind base 82: the display thread stands here while a tape a pack asked for loads
     op1f_keeps_frame();                                     // R4b: the values' unit's, before any frame function
+    if (&op1f_tape_asks_frame != 0) op1f_tape_asks_frame(); // and the ask's outcome, behind the packs' `changed`
     if (&op1f_options_frame != 0) op1f_options_frame();     // R8 (base 32): the options unit's, before any frame function
     if (&op1f_effects_frame != 0) op1f_effects_frame();     // R5: the effects unit's, behind the values' unit's and the memory unit's
     if (&op1f_engines_frame != 0) op1f_engines_frame();     // R6: the engines unit's, behind the effects unit's

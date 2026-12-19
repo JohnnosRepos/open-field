@@ -110,6 +110,8 @@ op1f_boot_table:
     .long 0x00000012, 0x8d4f4e42, op1f_sounds_drum_effect_clear, 0x1321f9c3, 0    /* A call to ours, which makes the firmware's call as it was, except while the base applies a sound to a slot that is not, at that moment, the built slot of the instrument that plays (a pack's load on another slot or on the other instrument): then it makes none, so that the sound that plays keeps its effect. */
     .long 0x00000012, 0x8fcc1246, op1f_keeps_import_check, 0xfbd91a5a, 0    /* A call to ours, which makes the firmware's call with the registers as they came and, when the check takes the sound, puts back the members of the base and of packs that it left out. */
     .long 0x00000012, 0x8fcc1734, op1f_keeps_import_check, 0xfbd91a5a, 0    /* A call to ours, which makes the firmware's call with the registers as they came and, when the check takes the sound, puts back the members of the base and of packs that it left out. */
+    .long 0x00000012, 0x8c0d7246, op1f_tape_row, 0x091cf3ee, 0    /* A call to ours, which makes the firmware's call and, where a tape is there, answers as for a place with none while a pack hides it and it is not the loaded one; with nothing hidden, the firmware's answer. */
+    .long 0x00000012, 0x8c0d865c, op1f_tape_next_stub, 0xe5548b90, 0    /* A call to our stub, which does the load and, while a pack hides a place, picks the tape to load next in the firmware's order without the hidden ones; with nothing hidden, or no other tape there, the firmware's pick. */
 .size op1f_boot_table, .-op1f_boot_table
 .global op1f_boot_table_end
 .type op1f_boot_table_end, STT_OBJECT

@@ -114,6 +114,7 @@ Starting with base 33, new capabilities are added without incrementing the level
 | 82 | [A label in the unit's lists](level-8.md#a-label-in-the-lists-base-82): a sequencer, an effect (a layer too), a synth engine, an LFO layer or a drum engine may carry a `label`, the text its row shows in the unit's list in place of its name, which stays what identifies it everywhere else; the base leaves aside, with a line, a label another row of the list shows or is named so, and an older base shows the name | none |
 | 82 | [What each pack costs, for packs](#base-75-what-each-pack-costs-on-a-page): `op1f_usage_of` and `op1f_usage_all` exported, with a sequencer's `seq_ticks` | `op1f_usage_1` |
 | 82 | [On-demand working memory](level-6.md#on-demand-working-memory) requested and released from a pack's frame function | `op1f_memory_dynamic_1` |
+| after 82 | [Tapes asked for by a pack](#after-base-82-tapes-asked-for-by-a-pack): `op1f_tape_ask` loads, makes, deletes or names one of the unit's tapes for a pack; `op1f_tape_hide` leaves places out of the unit's tape list; `op1f_tape_aside` tells whether a pack said the loaded tape stands beside another; `op1f_tape_list` the list's highlighted row; `op1f_input_events` counts the key downs and turns, whoever took them; `op1f_tape_undo_room` lends the memory in which the undo steps of a tape are kept over such a load | `op1f_tape_asks_1` (imported weak) |
 
 A pack with a card does not need to list `base` in its recipe's `works_with`—the level mark handles that dependency. The four packs in [open-field-packs](https://github.com/LaP0573/open-field-packs) (`8 tracks`, `fx train`, `lfo`, and `sidechain`) only list each other in `works_with` for symbols they exchange directly (`8 tracks` with `sidechain`, and `fx train` with `lfo`).
 
@@ -589,6 +590,57 @@ static unsigned places_of_mine() {
     return &op1f_rack_places != 0 ? op1f_rack_places : OP1F_RACK_PLACES;
 }
 ```
+
+### After base 82: tapes asked for by a pack
+
+A pack may ask the base to load one of the unit's tapes, to make an empty one, to delete one or to name one, as the unit's own tape list does. It may also leave places out of that list, say that the loaded tape stands beside another one, and learn whether any key or knob came between two moments. No new level and no new kind of ask: this part only adds names behind the earlier bases'. A place is 0 to 7, as `op1f_tape_place` ([base 79](#base-79-the-tapes-on-the-unit-and-sub-folders)) counts them.
+
+- **The ask.** From its frame function, a pack calls `op1f_tape_ask(card, ask)` with an `Op1fTapeAsk` (32 bytes): `bytes` (the record's size), `what`, `place`, `flags` and `label` (1 to 15 printable ASCII signs and an end). The base keeps a copy. It answers `0` when taken; `OP1F_TAPE_ASK_REFUSED` when the record is no good, the tape records or winds, the disk mode is open, no tape is loaded, or a load or a delete names the loaded tape; `OP1F_TAPE_ASK_BUSY` while an ask, a capture ([base 71](#base-71-the-tapes-place-and-a-capture)) or a write ([base 72](#base-72-a-write-into-a-tape-track)) waits or runs: one at a time on the unit, and theirs answer their own busy while an ask does.
+
+| `what` | What it does |
+| --- | --- |
+| `OP1F_TAPE_LOAD` | Loads the tape at `place`. A tape that plays is stopped. With the flag `OP1F_TAPE_FOLLOW`, the tape loaded takes the tempo, the metronome, the sync and the tape type of the tape left, and keeps them from then on as its own; everything else of it stays its own |
+| `OP1F_TAPE_NEW` | Makes an empty tape in the first free place, named `label`, of the type of the tape loaded now, and loads it. The tempo in use stays |
+| `OP1F_TAPE_DELETE` | Deletes the tape at `place` as the list deletes one. Never the loaded one |
+| `OP1F_TAPE_LABEL` | Names the tape at `place` `label`. The loaded one too |
+
+- **While it runs.** A load and a new tape hold the screen: the picture stands still and no frame function is called until the tape is loaded. The screen then is the one it was. A delete and a name do not hold it, and the tape plays on.
+- **The state.** `op1f_tape_ask_state(card, &place)`, from any thread. A load or a new tape is `DONE` only once every pack's `changed` has told it ([level 7](level-7.md)), `OP1F_KEPT_LOADED` or `OP1F_KEPT_MADE`. `place` gets the place the ask was about; for a new tape the place made.
+
+| State | Meaning |
+| --- | --- |
+| `OP1F_TAPE_ASK_NONE` | The card has no ask |
+| `OP1F_TAPE_ASK_WAITING` | Taken, waiting or running |
+| `OP1F_TAPE_ASK_DONE` | Done |
+| `OP1F_TAPE_ASK_UNIT_BUSY` | The unit had work of its own with the tape. Nothing changed but that a tape that played may stand: ask again |
+| `OP1F_TAPE_ASK_NO_ROOM` | A new tape, and every place holds one. Nothing changed |
+| `OP1F_TAPE_ASK_GONE` | The place holds no tape, or the disk mode opened meanwhile. Nothing changed |
+| `OP1F_TAPE_ASK_FAILED` | Begun, and the unit does not show it done: look with `op1f_tape_place` |
+
+- **Undo kept.** The unit forgets a tape's undo steps at every load. With the flag `OP1F_TAPE_KEEP_UNDO`, of a load or a new tape, the base keeps those of the tape left, and puts them back when a later ask with the flag loads that tape again: undo and redo are as they were left.
+  - **The room.** The pack lends the memory, once, from its frame function: `op1f_tape_undo_room(card, buffer, bytes)`, on 4 bytes. It answers `1` when held, `0` when refused (a line in the log says why; while an ask runs, say it again in a later frame). The memory is the base's until the pack gives it back with `0, 0`. 512 KiB hold the steps of two tapes at their longest. When it is full the oldest go first, never those of the tape being loaded. Without a room the switch is made and nothing is kept.
+  - **Only on the tape they are of.** The base compares the tape it finds with the one it left, and drops the steps where anything differs. It also drops every tape's steps when a tape is loaded any other way (the tape list, the disk mode, a copy, a delete, a new tape, a pack without the flag), and one tape's when a pack deletes it. Each comes with a line in the log, `tape undo:`.
+  - **A pack with more to keep.** A pack that keeps something of its own with each undo step joins a part, `op1f_tape_undo_part(card, part)`, an `Op1fTapeUndoPart`: `each` (its bytes for one undo record, a multiple of 4), `take` and `put` (copy them out and in, called on the key thread), and `flags`. A pack that keeps audio of the tape with the steps, as more tracks than the unit's four do, sets `OP1F_TAPE_UNDO_CHUNKS`. While such audio is on a tape and no part says so, that tape's steps are not kept.
+- **The end.** `op1f_tape_ask_end(card)`, from the frame function, puts the state back to `NONE` and withdraws an ask that still waits. One that runs goes to its end first. The base keeps the states of eight packs' asks, so a pack ends its ask once it has read the state.
+- **Places left out of the list.** `op1f_tape_hide(card, places)`, from the frame function: a bit a place, in place of what the card said before; `0` for none. It answers `1`, or `0` when refused. The word holds until the card's next one or the next start. The loaded tape's row always shows. The unit still counts a hidden place as taken. After a delete in the list, the unit loads a hidden tape only when no other is there. A list already on the screen keeps its rows until the unit makes it anew. `op1f_tape_hidden()` answers every card's places together.
+- **Beside another.** `op1f_tape_aside_say(card)` says that the loaded tape stands beside another one, as a draft's does beside its master's. A pack says it in its `changed` when a load is told, or in its frame function; each load of a tape ends the word before any `changed` is called. Another pack that shows or keeps something of the loaded tape asks `op1f_tape_aside()` in its frame function.
+- **The list on the screen.** `op1f_tape_list(&place)`, from the frame function, answers `1` while the unit's tape list is on the screen. `place` gets the highlighted row's: 0 to 7, 8 and more for a row another pack added, `0xffffffff` for none.
+- **The input's events.** `op1f_input_events()`, from any thread, is a count that goes up by one at every key down and every knob's turn the unit hands in, whoever takes it: an earlier pack, the base's own page, a page that holds the input, or the unit. It is raised before the first pack's input function is called for the event. Key ups, notes a pack or the base makes, and a press handed on later ([base 80](#base-80-a-keys-press-handed-on-later)) do not count. A pack that answered `OP1F_SEEN` to a key's down and waits for its up learns from it whether another key or knob came between, also one an earlier pack took.
+
+A pack that also runs on an older base takes these names as optional (weak) ones on its own declarations, and uses them only while the mark's address is not 0:
+
+```cpp
+extern "C" const unsigned op1f_tape_asks_1 OP1F_NAMED("op1f_tape_asks_1") __attribute__((weak));
+extern "C" int op1f_tape_ask(const Op1fCard*, const Op1fTapeAsk*) OP1F_NAMED("op1f_tape_ask") __attribute__((weak));
+
+// in the frame function: the tape in place 3, at the tempo of the one left
+if (&op1f_tape_asks_1 != 0) {
+    Op1fTapeAsk ask = { sizeof ask, OP1F_TAPE_LOAD, 2, OP1F_TAPE_FOLLOW, "" };
+    if (op1f_tape_ask(&my_card, &ask) == 0) { /* op1f_tape_ask_state in the frames that follow */ }
+}
+```
+
+The other names are declared the same way.
 
 ### Base 40 and the next loader
 
