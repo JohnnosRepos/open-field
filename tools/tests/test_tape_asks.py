@@ -56,6 +56,9 @@ CHECKS = [
     "follow: a member missing, or no number, left as the tape has it; a document that is none carries nothing",
     "follow: without the flag the tape loaded keeps its own",
     "follow: every value copied is given back, also when the load never reaches its settings, and no later load takes one",
+    "a full disk: under 2 MiB free a load and a new tape are DISK_FULL, one line each, nothing written or stopped; at 2 MiB they run",
+    "a full disk: a free space that cannot be read is DISK_FULL too, a delete and a label run all the same",
+    "a full disk: the space read with the frames running, at the last look before the hold; not read by then: UNIT_BUSY, nothing touched",
     "new: the first free place, in the list's own order, of the loaded tape's type, the tempo in use kept",
     "new: DONE with the place made",
     "new: no free place: NO_ROOM, nothing changed and the tape plays on",
@@ -195,7 +198,7 @@ class TapesAskedFor(unittest.TestCase):
         self.assertIn('extern "C" int op1f_tape_hide(const Op1fCard* card, unsigned places) OP1F_NAMED("op1f_tape_hide");', text)
         self.assertIn('extern "C" int op1f_tape_list(unsigned* place) OP1F_NAMED("op1f_tape_list");', text)
         self.assertIn('extern "C" void op1f_tape_aside_say(const Op1fCard* card, int aside) OP1F_NAMED("op1f_tape_aside_say");', text)
-        for name, value in (("NONE", "0"), ("WAITING", "1"), ("DONE", "2"), ("UNIT_BUSY", "-1"), ("NO_ROOM", "-2"), ("GONE", "-3"), ("FAILED", "-4"), ("REFUSED", "1"), ("BUSY", "2")):
+        for name, value in (("NONE", "0"), ("WAITING", "1"), ("DONE", "2"), ("UNIT_BUSY", "-1"), ("NO_ROOM", "-2"), ("GONE", "-3"), ("FAILED", "-4"), ("DISK_FULL", "-5"), ("REFUSED", "1"), ("BUSY", "2")):
             self.assertRegex(text, r"\bOP1F_TAPE_ASK_%s = %s\b" % (name, value))
 
     def test_the_three_places_in_both_profiles(self):

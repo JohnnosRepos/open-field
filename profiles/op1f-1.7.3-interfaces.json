@@ -477,7 +477,7 @@
    "name": "free_space",
    "group": "files",
    "what": "The free bytes of the file system the path names, as one number of 64 bits (R1:R0); -1 on a failure. Our code hands over `/yaffs2`, the text the firmware's own callers hand over.",
-   "thread": "Ours: the main task when it handles a SysEx message."
+   "thread": "Ours: the main task when it handles a SysEx message, and the key thread before a tape a pack asked for."
   },
   "0x8fcba988": {
    "name": "open",

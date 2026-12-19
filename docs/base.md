@@ -616,6 +616,7 @@ A pack may ask the base to load one of the unit's tapes, to make an empty one, t
 | `OP1F_TAPE_ASK_NO_ROOM` | A new tape, and every place holds one. Nothing changed |
 | `OP1F_TAPE_ASK_GONE` | The place holds no tape, or the disk mode opened meanwhile. Nothing changed |
 | `OP1F_TAPE_ASK_FAILED` | Begun, and the unit does not show it done: look with `op1f_tape_place` |
+| `OP1F_TAPE_ASK_DISK_FULL` | A load or a new tape, and under 2 MiB is free on the unit's disk, or that cannot be read. Nothing changed: on a full disk the tape left could be lost |
 
 - **Undo kept.** The unit forgets a tape's undo steps at every load. With the flag `OP1F_TAPE_KEEP_UNDO`, of a load or a new tape, the base keeps those of the tape left, and puts them back when a later ask with the flag loads that tape again: undo and redo are as they were left.
   - **The room.** The pack lends the memory, once, from its frame function: `op1f_tape_undo_room(card, buffer, bytes)`, on 4 bytes. It answers `1` when held, `0` when refused (a line in the log says why; while an ask runs, say it again in a later frame). The memory is the base's until the pack gives it back with `0, 0`. 512 KiB hold the steps of two tapes at their longest. When it is full the oldest go first, never those of the tape being loaded. Without a room the switch is made and nothing is kept.

@@ -26,6 +26,21 @@
 // edit queue idle, the worker out of the settings saver, the audio of a recording just stopped written, and the document's
 // lock had once. That lock is the worker's while it writes the document out; waiting for it there lends the worker this
 // thread's rank, so the write ends at its full speed and the picture moves wherever it waits for the disk. READY_MS at most.
+// And the disk's free space, read there at every look.
+//
+// A full disk. A tape that goes leaves its map in a file written anew and put over the one before, and nothing looks at whether
+// the disk took it whole. On a full disk a good map is so lost to a short one, and with it the tape (shown on an emulated unit,
+// with a load from the tape list). An ask makes a tape go, far more often than a hand does: so a LOAD and a NEW are refused
+// (DISK_FULL) before anything is touched while less than DISK_KB is free, or the free space cannot be read.
+//   - The number. One ask writes, at the very most: the map (8 KiB), the map of further tracks a pack keeps beside it (27 KiB, at
+//     times twice), the tape's settings with every clip there can be, a pack's with them (140 KiB), the unit's own settings (19 KiB)
+//     and its lists of sounds and of tapes (65 KiB): under 300 KiB, reckoned from the records' sizes (a switch seen on an emulated
+//     unit: 11 to 18 KB). A dozen files, and each takes up to four of the disk's pieces of 4 KiB more than its bytes: under 200 KiB.
+//     Twice all that is under 1 MiB. DISK_KB is 2 MiB, for what other threads (a pack's sounds at a load) write meanwhile.
+//   - The cost. The disk keeps the count in memory: no scan, a few sums behind the disk's one lock. That lock may be another
+//     thread's for the length of a write, so the count is read here, the frames running, never under the hold. Where the key thread
+//     did not come to it before the hold began, nothing is known: UNIT_BUSY, and the ask may be made again.
+//   - A DELETE and a LABEL make no tape go and are not refused: a delete is what frees a place.
 // A LOAD, in order, on the key thread: the gate's words; the place still holds a tape; the unit's edit queue idle, waited
 // for with short sleeps; the transport stopped, as the unit's own eject does; the tape's service until no work is left; the
 // document of the tape left brought up to now (below); the gate, the queue and the audio not yet saved looked at again:
@@ -166,6 +181,7 @@ typedef const void* (*JsonMemberFn)(const void* value, const char* key);
 typedef u32 (*JsonSizeFn)(const void* value);
 typedef void (*UndoLiveFn)(int record);
 typedef void (*BlockFreeFn)(void* block);
+typedef long long (*FreeSpaceFn)(const char* path);
 
 #ifdef OP1F_HOST
 // The harness's: every name of the list below.
@@ -195,6 +211,7 @@ typedef void (*BlockFreeFn)(void* block);
 #define STOCK_BLOCK_FREE ((BlockFreeFn)0x8fcc5934u)        // gives a block of the C runtime's heap back
 #define STOCK_EDITS_BUSY ((EditsBusyFn)0x8f00bfbcu)        // the unit's edit queue: 0 idle
 #define STOCK_TAPE_SERVICE ((TapeServiceFn)0x8f01f6b8u)    // (1) until 0: the tape's work written out
+#define STOCK_FREE_SPACE ((FreeSpaceFn)0x8c0a4730u)        // the disk's free bytes, -1 on a failure
 #define STOCK_WAKE ((WakeFn)0x8c0b2530u)                   // the give of the key loop's semaphore
 #define STOCK_SLEEP ((SleepFn)0x8fca81f0u)                 // (seconds, ms): the calling thread sleeps
 #define STOCK_TAPE_STOP ((TapeStopFn)0x8c0c3414u)          // the transport stopped, as the eject begins
@@ -245,6 +262,7 @@ extern "C" int op1f_tape_capture_busy(void) OP1F_NAMED("op1f_tape_capture_busy")
 extern "C" int op1f_tape_write_busy(void) OP1F_NAMED("op1f_tape_write_busy");
 
 static const char ASKS_LOG[] = "../src/main/op1f_tape_asks.cpp";
+static const char DISK[] = "/yaffs2";                // the disk, as the door unit names it (module/build_r4c_door.cpp)
 enum {
     PLACES = 8, LABEL = 16, ASKERS = 8, CARDS = OP1F_SLOTS_MOST,
     FLUSH_TRIES = 256,                               // the service's calls at most
@@ -254,6 +272,7 @@ enum {
     CLAIM_MS = 500,                                  // the display thread's wait for the key thread's claim
     RUN_MS = 20000,                                  // and for the end of what it claimed
     TOLD_FRAMES = 120,                               // the frames a load may wait to be told
+    DISK_KB = 2048,                                  // the disk's free KiB a LOAD and a NEW ask for (the head: a full disk)
     CYCLES_PER_MS = 400000,
     HELD_RECORDS = 24, HELD_BYTES = 28, HELD_PENDING = 2, HELD_MASK = 4,
     KIND_AT = 4, KIND_INT = 1, KIND_REAL = 3, KIND_LIST = 6, KIND_OBJECT = 7,   // the library's kinds: 1 to 3 the numbers
@@ -285,6 +304,7 @@ static volatile i32 ask_result;
 static volatile u32 ask_dropped;                     // its card ended it meanwhile: NONE once it is published
 static u32 ask_since, ask_cycles;                    // the display thread's: the frame's ms and the cycles at the take
 static u32 ask_left_behind, ask_untold;              // and: a hold given up; the frames a load waited to be told
+static volatile u32 disk_seen;                       // the key thread's, of this ask: 0 not read yet, 1 enough, 2 too little, 3 unreadable
 
 static struct {
     u32 what, place, flags;
@@ -838,8 +858,22 @@ static i32 run_new() {
     return load_tape(place, 1);
 }
 
+// The disk's free space, with the frames running: what ask_run goes by.
+static void disk_look() {
+    long long left = STOCK_FREE_SPACE(DISK);
+    disk_seen = left < 0 ? 3u : left < (long long)DISK_KB * 1024 ? 2u : 1u;
+}
+
+static i32 disk_gate() {
+    if (disk_seen == 1) return 0;
+    if (disk_seen == 0) { why = "the disk's free space was not read yet"; return OP1F_TAPE_ASK_UNIT_BUSY; }
+    why = disk_seen == 2 ? "under 2 MiB is free on the disk" : "the disk's free space could not be read";
+    return OP1F_TAPE_ASK_DISK_FULL;
+}
+
 static i32 ask_run() {
     i32 s = ask_gate();
+    if (s == 0 && stands_still(job.what)) s = disk_gate();
     if (s != 0) return s;
     if (job.what == (u32)OP1F_TAPE_NEW) return run_new();
     if (job.what == (u32)OP1F_TAPE_LOAD) {
@@ -922,7 +956,9 @@ static u32 at_work() {                               // what a load or a new tap
 // The key thread, the frames running: looked at again at the next frame where the unit is at work; else the worker's write of the
 // document waited for, and the display thread may stand.
 static void make_ready() {
-    if (ask_ready || at_work()) return;
+    if (ask_ready) return;
+    disk_look();
+    if (at_work()) return;
     STOCK_LOCK(DOCUMENT_LOCK_WORD);
     STOCK_UNLOCK(DOCUMENT_LOCK_WORD);
     ask_ready = 1;
@@ -1081,7 +1117,7 @@ extern "C" int op1f_tape_ask(const Op1fCard* card, const Op1fTapeAsk* a) {
                 askers[mine].place = job.place;
                 askers[mine].state = OP1F_TAPE_ASK_WAITING;
                 ask_ready = ask_held = ask_running = ask_over = ask_dropped = 0;
-                ask_left_behind = ask_untold = 0;
+                ask_left_behind = ask_untold = disk_seen = 0;
                 ask_since = op1f_ms();
                 ask_cycles = CYCLES_NOW();
                 ask_live = mine;

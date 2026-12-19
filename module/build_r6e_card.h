@@ -3842,7 +3842,10 @@ extern "C" const unsigned op1f_seqhost_1 OP1F_NAMED("op1f_seqhost_1");
 //   7. Not done, each with a line in the log: OP1F_TAPE_ASK_UNIT_BUSY (the unit had work of its own with the tape; nothing
 //      changed but that a tape that played may stand, ask again), OP1F_TAPE_ASK_NO_ROOM (a NEW, and every place holds a tape: nothing changed),
 //      OP1F_TAPE_ASK_GONE (the place holds no tape, or the disk mode opened meanwhile: nothing changed),
-//      OP1F_TAPE_ASK_FAILED (begun, and the unit does not show it done: look with op1f_tape_place).
+//      OP1F_TAPE_ASK_FAILED (begun, and the unit does not show it done: look with op1f_tape_place),
+//      OP1F_TAPE_ASK_DISK_FULL (a LOAD or a NEW, and under 2 MiB is free on the unit's disk, or that cannot be read: nothing
+//      changed. On a full disk the tape left could be lost: say so, and ask again once the owner has made room).
+//      More may come: any state below 0 is an ask not done.
 //   8. op1f_tape_ask_end(card), from the pack's frame function: the state goes back to NONE, and an ask that still waits
 //      is withdrawn. One that runs goes to its end, its state WAITING until then, then NONE. The base keeps the states of
 //      eight packs' asks at most: a pack ends its ask once it has read the state.
@@ -3922,7 +3925,8 @@ enum { OP1F_TAPE_ASK_NONE = 0,                         // the card has no ask (n
        OP1F_TAPE_ASK_UNIT_BUSY = -1,                   // nothing changed: ask again
        OP1F_TAPE_ASK_NO_ROOM = -2,                     // NEW: no free place, nothing changed
        OP1F_TAPE_ASK_GONE = -3,                        // the place holds no tape, or the disk mode opened meanwhile
-       OP1F_TAPE_ASK_FAILED = -4 };                    // begun, and the unit does not show it done
+       OP1F_TAPE_ASK_FAILED = -4,                      // begun, and the unit does not show it done
+       OP1F_TAPE_ASK_DISK_FULL = -5 };                 // LOAD, NEW: too little room on the unit's disk, nothing changed
 
 extern "C" int op1f_tape_ask(const Op1fCard* card, const Op1fTapeAsk* ask) OP1F_NAMED("op1f_tape_ask");
 extern "C" int op1f_tape_ask_state(const Op1fCard* card, unsigned* place) OP1F_NAMED("op1f_tape_ask_state");

@@ -202,6 +202,13 @@ static int model_service(int flush) {
 }
 static int wakes;
 static bool wake_runs = true;
+static long long disk_free = 1ll << 33;                  // the disk's free bytes, more than a word holds
+static unsigned disk_looks;
+static long long model_free_space(const char* path) {    // the disk's lock may be held long by another thread: never under the hold
+    ++disk_looks;
+    if (!key_runs || ask_held_now() || strcmp(path, "/yaffs2") != 0) ++wrong;
+    return disk_free;
+}
 static void model_wake() {                                                       // the key thread's rank is over the display thread's
     ++wakes;
     if (mask_depth) ++wrong;
@@ -342,6 +349,7 @@ extern "C" int op1f_tape_write_busy(void) { return write_busy; }
 #define STOCK_EDITS_BUSY model_edits_busy
 #define STOCK_TAPE_SERVICE model_service
 #define STOCK_WAKE model_wake
+#define STOCK_FREE_SPACE model_free_space
 #define STOCK_SLEEP model_sleep
 #define STOCK_TAPE_STOP model_stop
 #define STOCK_TAPE_EJECT model_eject
@@ -439,6 +447,7 @@ static void fresh_unit() {                               // everything back: the
     memset(&root_value, 0, sizeof root_value); root_value.kind = 7;
     key_away = key_runs = untold = capture_busy = write_busy = load_lost = clear_lost = play_again = false;
     saver_left = edits_left = flush_left = 0; saver_takes = 3; wakes = 0; sleeps = 0;
+    disk_free = 1ll << 33; disk_looks = disk_seen = 0;
     in_clear = 0; told = 0; calls.clear(); picked.clear(); lines.clear(); read_at_load.clear();
     in_use = tapes[0].doc; in_use["tempobpmdecimal"] = number(1234); in_use["tempometronometype"] = number(2);   // turned since the last save
     for (auto& a : askers) { a.card = 0; a.state = 0; a.place = 0; }
@@ -671,6 +680,46 @@ static void the_follow() {
     ok = ok && state(A) == OP1F_TAPE_ASK_FAILED && values_live == 0 && follow_armed == 0;
     load_lost = false; w_tape = 0; key_runs = true; model_load(3, 0); key_runs = false;          // a load of the owner's, from the list
     check("follow: every value copied is given back, also when the load never reaches its settings, and no later load takes one", ok && read_at_load["tempobpmdecimal"].number == 1003);
+}
+
+static void the_full_disk() {
+    const long long ENOUGH = 2 * 1024 * 1024;
+    bool ok = OP1F_TAPE_ASK_DISK_FULL == -5;
+    for (int i = 0; i < 4; ++i) {                        // a load and a new tape, one byte short and not
+        fresh_unit();
+        bool fresh = (i & 1) != 0, full = i < 2;
+        w_transport = 2; disk_free = full ? ENOUGH - 1 : ENOUGH;
+        ok = ok && ask(A, record(fresh ? OP1F_TAPE_NEW : OP1F_TAPE_LOAD, 1, fresh ? "x" : "", fresh ? 0 : OP1F_TAPE_FOLLOW)) == 0;
+        frame();
+        if (full) ok = ok && state(A) == OP1F_TAPE_ASK_DISK_FULL && lines.size() == 2 && line_has("not done (-5): ") && line_has("under 2 MiB is free") && calls.empty() && w_transport == 2
+                       && w_tape == 0 && saves_by_key == 0 && tapes[4].label == "(empty)" && values_live == 0 && saver_shut == 0 && op1f_tape_ask_busy() == 0 && sleeps < 5;
+        else ok = ok && state(A) == OP1F_TAPE_ASK_DONE && w_tape == (fresh ? 4 : 1);
+    }
+    check("a full disk: under 2 MiB free a load and a new tape are DISK_FULL, one line each, nothing written or stopped; at 2 MiB they run", ok);
+
+    fresh_unit();
+    disk_free = -1;
+    ok = ask(A, record(OP1F_TAPE_LOAD, 1)) == 0; frame();
+    ok = ok && state(A) == OP1F_TAPE_ASK_DISK_FULL && line_has("could not be read") && calls.empty() && w_tape == 0;
+    disk_free = 0; disk_looks = 0;
+    ok = ok && ask(A, record(OP1F_TAPE_DELETE, 2)) == 0; key_wakes(); frame(); ok = ok && state(A) == OP1F_TAPE_ASK_DONE;
+    ok = ok && ask(A, record(OP1F_TAPE_LABEL, 1, "n")) == 0; key_wakes(); frame(); ok = ok && state(A) == OP1F_TAPE_ASK_DONE && disk_looks == 0;
+    check("a full disk: a free space that cannot be read is DISK_FULL too, a delete and a label run all the same", ok);
+
+    fresh_unit();                                        // (model_free_space counts a look under the hold, or off the key thread, as wrong)
+    edits_left = 100;
+    ok = ask(A, record(OP1F_TAPE_LOAD, 1)) == 0; frame(); frame(); ok = ok && state(A) == OP1F_TAPE_ASK_WAITING && disk_looks >= 2;
+    disk_free = 4096;                                    // filled while the ask waited for the unit's edits
+    for (int i = 0; i < 12 && state(A) == OP1F_TAPE_ASK_WAITING; ++i) frame();
+    ok = ok && state(A) == OP1F_TAPE_ASK_DISK_FULL && calls.empty();
+    disk_free = ENOUGH;                                  // room made: the next ask has a look of its own
+    ok = ok && ask(A, record(OP1F_TAPE_LOAD, 1)) == 0; frame(); ok = ok && state(A) == OP1F_TAPE_ASK_DONE && w_tape == 1;
+    calls.clear(); disk_looks = 0; key_away = true;
+    ok = ok && ask(A, record(OP1F_TAPE_LOAD, 2)) == 0;
+    for (int i = 0; i < 62; ++i) frame();
+    key_away = false; frame();                           // the key thread's first turn is under the hold
+    ok = ok && state(A) == OP1F_TAPE_ASK_UNIT_BUSY && line_has("not read yet") && calls.empty() && w_tape == 1 && disk_looks == 0;
+    check("a full disk: the space read with the frames running, at the last look before the hold; not read by then: UNIT_BUSY, nothing touched", ok);
 }
 
 static void the_rest_of_the_asks() {
@@ -1229,7 +1278,7 @@ int main() {
         cards.push_back(&card_store[i]);
     }
     A = cards[0]; B = cards[1];
-    the_take(); the_load(); the_follow(); the_rest_of_the_asks(); the_end(); hidden_places(); beside_another(); the_undo(); the_undo_room(); the_undo_parts(); the_four_blocks(); the_list(); the_list_anew(); the_input_count();
+    the_take(); the_load(); the_follow(); the_full_disk(); the_rest_of_the_asks(); the_end(); hidden_places(); beside_another(); the_undo(); the_undo_room(); the_undo_parts(); the_four_blocks(); the_list(); the_list_anew(); the_input_count();
     printf("tape asks host test: %s\n", failed ? "FAILED" : "ok");
     return failed ? 1 : 0;
 }
