@@ -17,7 +17,7 @@ typedef int (*FileSizeFn)(const char* path);
 
 **The threads.** *The main thread* runs the start-up. *The display thread* draws a frame some sixty times a second; the shared part calls our frame functions from it. *The key thread* hands key presses and knob turns to the mode that is shown. *The audio thread* makes the sound, a block of 64 samples at a time, and must never wait: no log line, no file, no memory asked for there. Where the last column says "ours", it names the threads our code calls the function on today; that it is safe on another thread has not been shown.
 
-There are 198 functions bound in the sources. 180 are described below, by subject. The other 18 are listed at the end with their type and the files that bind them: their words are still to be written.
+There are 199 functions bound in the sources. 181 are described below, by subject. The other 18 are listed at the end with their type and the files that bind them: their words are still to be written.
 
 ## The log
 
@@ -54,6 +54,7 @@ A path is a C text, counted from the top of the unit's disk, with no slash in fr
 | `0x8fcba954` | `int read(void* buffer, u32 size, u32 count, int handle)` | Reads `count` items of `size` bytes from a file opened with `open`. Gives back the number of items read. The handle is the fourth argument, so it travels on the stack. | As `open`. |
 | `0x8fcba8c0` | `int write(const void* data, u32 size, u32 count, int handle)` | Writes `count` items of `size` bytes into a file opened with `open`. Gives back the number of items written, or 0 with the line `write error` in the log. The handle is the fourth argument. | As `open`. |
 | `0x8fcba8ac` | `void close(int handle)` | Closes a file opened with `open`. | As `open`. |
+| `0x8c0a57a0` | `int open_at(void* top, const char* path, int flags, int mode)` | The disk's own open, under both families: the folder the path is counted from, the path, the flags and the rights, the fourth argument on the stack. A handle, from 0 on, or -1. Our code stands where the firmware calls it for a tape's map and hands the four arguments on as they came. The handle 0 is a good one, though some callers in the firmware take it for a failure. | Ours: the threads that load and write a tape's map. |
 
 ## JSON values and JSON files
 

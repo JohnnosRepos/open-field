@@ -3958,13 +3958,15 @@ extern "C" int op1f_tape_undo_part(const Op1fCard* card, const Op1fTapeUndoPart*
 // good one's place only when it was written whole: written beside it, closed, read back and compared, then renamed. The
 // length does not tell a write the full disk lost, and closing the file does not either.
 //
-// op1f_tape_unsaved(place, unsaved), from the thread that writes the file, with the tape's lock held, after each try:
+// op1f_tape_unsaved(card, place, unsaved), from the thread that writes the file, with the tape's lock held, after each try:
 //   1: the pack's file for the loaded tape could not be written whole, and the good one was kept. While that tape stays
 //      loaded the base shows DISK FULL: TAPE NOT SAVED (for five seconds, at each failed save of the unit's own), and asks
-//      the unit to save the tape again once the disk has room. For another place than the loaded tape's it does nothing.
-//   0: written whole. It ends what a 1 for that place began.
+//      the unit to save the tape again once the disk has room. For a place whose tape is not loaded, a new tape's first
+//      files, it shows DISK FULL and asks for nothing.
+//   0: written whole. It ends what this card's 1 for that place began. The map's own word and other cards' stay: the tape
+//      counts as saved when none of them is left.
 // The map itself is the base's own part: a pack that does not write the map says nothing of it. The log line of the pack's
 // own file is the pack's. A pack that also runs on an older base takes the name as an optional (weak) one.
-extern "C" void op1f_tape_unsaved(int place, int unsaved) OP1F_NAMED("op1f_tape_unsaved");
+extern "C" void op1f_tape_unsaved(const Op1fCard* card, int place, int unsaved) OP1F_NAMED("op1f_tape_unsaved");
 
 #endif

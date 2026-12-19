@@ -6,7 +6,9 @@
 // still fits and answers less than was asked. LATE: the disk gives room in pieces of 4,096 bytes, one for the file itself;
 // every write is taken in and answered whole; a piece that finds no room when the file is closed is lost: it reads as
 // zeros, the length stays and the close says nothing. A file replaced or removed gives its bytes back. The firmware's
-// save is a model too: the temporary written and closed with no answer looked at, then the place the base stands on.
+// save is a model too: the temporary written and closed with no answer looked at, then the place the base stands on. Its
+// load and its save open the map through one function, whose call of the disk's open is a place of the base's as well; both
+// take the handle 0 for no file and leave it open. The disk hands out the lowest free handle; the log's file holds 0.
 // Built with OP1F_BEFORE defined, the places run the firmware's own rename, new tape and copy: the checks fail then.
 // Built for a 32-bit target, once for every case:
 //   em++ -std=c++17 -DOP1F_HOST -I module tools/tests/host/map_whole_test.cpp -o <out>.js && node <out>.js
@@ -39,8 +41,8 @@ enum { PIECE_BYTES = 4096, ROOMY = 1 << 30 };
 static Way way;
 static std::map<std::string, Bytes> files;
 static long long left;                                        // what a write may still take
-static bool unreadable, open_fails, rename_fails, rename_lies;
-static struct Open { bool used, writes; std::string path; size_t at; Bytes data; } opens[4];
+static bool unreadable, open_fails, rename_fails, rename_lies, rename_loses;
+static struct Open { bool used, writes; std::string path; size_t at; Bytes data; } opens[8];          // the first is the log's
 static int wrong;                                             // a call the firmware would stop on, or a file left open
 
 static long long takes(const Bytes& b) { return way == LATE ? ((long long)(b.size() + PIECE_BYTES - 1) / PIECE_BYTES + 1) * PIECE_BYTES : (long long)b.size(); }
@@ -50,7 +52,7 @@ static int model_remove(const char* path) { if (!files.count(path)) return -1; d
 static int model_open(const char* path, const char* mode) {
     bool writes = mode[0] == 'w';
     if (writes ? open_fails : !files.count(path)) return -1;
-    for (int i = 0; i < 4; ++i) if (!opens[i].used) {
+    for (int i = 0; i < 8; ++i) if (!opens[i].used) {
         opens[i].used = true; opens[i].writes = writes; opens[i].path = path; opens[i].at = 0; opens[i].data.clear();
         if (writes) {
             drop(path);
@@ -62,7 +64,7 @@ static int model_open(const char* path, const char* mode) {
     ++wrong; return -1;
 }
 static int model_read(void* to, u32 size, u32 count, int handle) {
-    if (handle < 0 || handle > 3 || !opens[handle].used || opens[handle].writes || size != 1) { ++wrong; return 0; }
+    if (handle < 0 || handle > 7 || !opens[handle].used || opens[handle].writes || size != 1) { ++wrong; return 0; }
     Bytes& b = files[opens[handle].path];
     size_t n = b.size() - opens[handle].at < count ? b.size() - opens[handle].at : count;
     if (n) memcpy(to, b.data() + opens[handle].at, n);
@@ -91,12 +93,17 @@ static void model_close(int handle) {
     o.used = false;
 }
 static int model_rename(const char* from, const char* to) {
+    if (rename_loses) { drop(to); return 0; }                 // as the unit's disk may: the old one unlinked, the new name not written
     if (rename_fails || !files.count(from)) return 0;
     Bytes b = files[from];
     drop(to);
     files.erase(from);
     files[to] = b;
     return rename_lies ? 0 : 1;
+}
+static int model_open_at(void* top, const char* path, int flags, int mode) {
+    if (top != (void*)0x1234 || mode != 0x100 || (flags != 0 && flags != 0x242)) ++wrong;
+    return model_open(path, flags ? "w" : "r");
 }
 static long long model_free(const char* path) { if (strcmp(path, "/yaffs2")) ++wrong; return unreadable ? -1 : left; }
 
@@ -120,6 +127,7 @@ static void model_copy(void* list) { ++copies; handed = list; }
 #define STOCK_FILE_SIZE model_size
 #define STOCK_FILE_REMOVE model_remove
 #define STOCK_OPEN model_open
+#define STOCK_OPEN_AT model_open_at
 #define STOCK_READ model_read
 #define STOCK_CLOSE model_close
 #define STOCK_RENAME model_rename
@@ -134,33 +142,49 @@ static void model_copy(void* list) { ++copies; handed = list; }
 #define W_DIRTY w_dirty
 
 #include "../../../module/build_b84_map_whole.cpp"
+static const char cards[2] = { 0, 0 };                        // two packs', in the slots 3 and 40
+static const Op1fCard* const ONE = (const Op1fCard*)&cards[0]; static const Op1fCard* const TWO = (const Op1fCard*)&cards[1];
+extern "C" int op1f_cards_slot(const Op1fCard* card) { return card == ONE ? 3 : card == TWO ? 40 : -1; }
 extern "C" void op1f_notice_say(const char* words) { notices.push_back(words); if (verbose) fprintf(stderr, "notice: %s\n", words); }
 
 #ifdef OP1F_BEFORE                                            // the firmware as it is without the part
 static void swap_place(const char* path) { model_rename(path + 0x20, path); }
+static int open_place(const char* path, int flags) { return model_open_at((void*)0x1234, path, flags, 0x100); }
 static void new_place(void* list) { model_new(list); }
 static void copy_place(void* list) { model_copy(list); }
 #else
 static void swap_place(const char* path) { op1f_map_swap(path); }
+static int open_place(const char* path, int flags) { return op1f_map_open((void*)0x1234, path, flags, 0x100); }
 static void new_place(void* list) { op1f_map_new(list); }
 static void copy_place(void* list) { op1f_map_copy(list); }
 #endif
 
 static std::string map_path(int place) { char p[32]; snprintf(p, sizeof p, "user/tape%02d_map.bin", place + 1); return p; }
 static std::string made_path(int place) { char p[32]; snprintf(p, sizeof p, "user/tape%02d_map.tmp", place + 1); return p; }
+static void (*behind)();                                      // run behind the place, in the same save: a pack's own file
 static void (*in_save)();                                     // run between the write and the place: a change the lock does not hold off
 
 static void save(int place) {                                 // the firmware's: no answer looked at
     char paths[64]; memset(paths, 0x55, sizeof paths);
     strcpy(paths, map_path(place).c_str()); strcpy(paths + 0x20, made_path(place).c_str());
     const u8* tables = w_records + w_live * RECORD;
-    int h = model_open(paths + 0x20, "w+b");
+    int h = open_place(paths + 0x20, 0x242);
+    if (h == 0) return;                                       // no file, says the firmware
     model_write("MB", 2, 1, h); model_write("\x01\0", 2, 1, h);
     for (int t = 0; t < 4; ++t) model_write(tables + t * MAP_BYTES / 4, 2, MAP_BYTES / 8, h);
     model_close(h);
     if (in_save) in_save();
     swap_place(paths);
+    if (behind) behind();
     w_dirty = 0;
+}
+static void load(int place) {                                 // and its load: the empty layout when there is no map to read
+    u8* t = w_records + w_live * RECORD;
+    u8 head[4]; int h = files.count(map_path(place)) ? open_place(map_path(place).c_str(), 0) : -1;
+    bool got = h != 0 && h != -1 && model_read(head, 1, 4, h) == 4 && model_read(t, 1, MAP_BYTES, h) == MAP_BYTES;
+    if (h > 0) model_close(h);
+    if (!got) for (int i = 0; i < MAP_BYTES / 2; ++i) { t[2 * i] = (u8)i; t[2 * i + 1] = (u8)(i >> 8); }
+    w_loaded = place;
 }
 static void service() { if (w_dirty && w_loaded != -1) { save(w_loaded); w_dirty = 0; } }        // the idle flush: it clears the byte whatever came of it
 static void unload() { if (w_loaded != -1) save(w_loaded); w_loaded = -1; }
@@ -177,9 +201,11 @@ static Bytes live_map() {
     return b;
 }
 static void fresh(Way w = SHORT) {
-    memset((void*)&kept, 0, sizeof kept); next_ms = counting = 0;
+    memset((void*)&kept, 0, sizeof kept); memset((void*)packs, 0, sizeof packs); next_ms = counting = apart_ms = apart = zeros = 0;
+    for (auto& o : opens) o.used = false;
+    opens[0].used = true; opens[0].writes = false; opens[0].path = "the log";
     files.clear(); lines.clear(); notices.clear();
-    way = w; left = ROOMY; unreadable = open_fails = rename_fails = rename_lies = false; in_save = 0;
+    way = w; left = ROOMY; unreadable = open_fails = rename_fails = rename_lies = rename_loses = false; in_save = behind = 0;
     w_live = 0; w_loaded = w_selected = 0; w_dirty = 0; now_ms = 1000; wakes = 0; news = copies = 0; handed = 0;
     change_map(0); save(0); save(1);                          // tape 1 loaded, its good map on the disk, and tape 2's
     lines.clear(); notices.clear();
@@ -223,7 +249,7 @@ int main() {
     }
 
     fresh(LATE); Bytes good = files[map_path(0)]; change_map(0); left = 2 * PIECE_BYTES; unload();
-    HOLD(files[map_path(0)] == good); HOLD(lines.size() == 1 && strstr(lines[0].c_str(), "tape 1: its map was not written whole (7756 of 7756 bytes): the one on the disk is kept"));
+    HOLD(files[map_path(0)] == good); HOLD(lines.size() == 1 && strstr(lines[0].c_str(), "tape 1: its new map is not what is in memory (7756 of 7756 bytes): the one on the disk is kept"));
     done("an unload with a piece lost, the length whole: the good map stays, a line says so");
 
     fresh(); good = files[map_path(0)]; Bytes stale = good; stale[100] ^= 0x40;
@@ -256,7 +282,7 @@ int main() {
         }
         HOLD(refused == 9); files[made] = whole; HOLD(is_the_map(made.c_str()));
         w_live = 8; HOLD(!is_the_map(made.c_str())); w_live = 0xffffffffu; HOLD(!is_the_map(made.c_str()));
-        for (auto& o : opens) HOLD(!o.used);
+        for (int i = 1; i < 8; ++i) HOLD(!opens[i].used);
     }
     done("the compare sees every byte of the head, the first, a middle and the last of the map, and the length");
 
@@ -311,15 +337,49 @@ int main() {
     left = 2048 * 1024; copy_place(&list); HOLD(copies == 1 && handed == &list);
     done("the list's copy of a tape: not begun under 2 MiB, run at 2 MiB");
 
-    fresh(); left = 1000; op1f_tape_unsaved(0, 1); frames(100);
+    fresh(); left = 1000; op1f_tape_unsaved(ONE, 0, 1); frames(100);
     HOLD(notices.size() == 1 && notices[0] == "DISK FULL: TAPE NOT SAVED"); HOLD(w_dirty == 0);
-    op1f_tape_unsaved(1, 0); HOLD(kept.unsaved); op1f_tape_unsaved(1, 1); HOLD(kept.place == 0);
+    op1f_tape_unsaved(ONE, 1, 0); HOLD(kept.unsaved); op1f_tape_unsaved(0, 0, 0); HOLD(kept.unsaved);
     left = ROOMY; now_ms += 10000; op1f_map_frame(); HOLD(w_dirty == 1); w_dirty = 0;
-    op1f_tape_unsaved(0, 0); HOLD(!kept.unsaved); HOLD(lines.size() == 1);
-    op1f_tape_unsaved(0, 0); HOLD(lines.size() == 1);
-    done("a pack's own file beside the map: the same notice and the same later save, for the loaded tape only");
+    op1f_tape_unsaved(ONE, 0, 0); HOLD(!kept.unsaved); HOLD(lines.size() == 1);
+    op1f_tape_unsaved(ONE, 0, 0); op1f_tape_unsaved(0, 0, 1); HOLD(lines.size() == 1); HOLD(!kept.unsaved);
+    notices.clear(); op1f_tape_unsaved(ONE, 1, 1); frame(); HOLD(notices.size() == 1 && notices[0] == "DISK FULL"); HOLD(!kept.unsaved);
+    done("a pack's own file beside the map: the same notice and the same later save for the loaded tape; DISK FULL for one not loaded");
 
-    HOLD(!wrong); for (auto& o : opens) HOLD(!o.used);
+    fresh(); change_map(0); left = 3000; behind = [] { op1f_tape_unsaved(ONE, 0, 0); }; w_dirty = 1; frames(100);
+    HOLD(kept.unsaved); HOLD(notices.size() == 1 && notices[0] == "DISK FULL: TAPE NOT SAVED"); HOLD(lines.size() == 1);
+    left = ROOMY; frames(10100); HOLD(!kept.unsaved); HOLD(files[map_path(0)] == live_map()); HOLD(lines.size() == 2);
+    fresh(); change_map(0); in_save = [] { op1f_tape_unsaved(ONE, 0, 1); }; left = 3000; w_dirty = 1; frame(); left = ROOMY; in_save = 0; w_dirty = 1; frame();
+    HOLD(files[map_path(0)] == live_map()); HOLD(kept.unsaved); op1f_tape_unsaved(TWO, 0, 0); HOLD(kept.unsaved); op1f_tape_unsaved(ONE, 0, 0); HOLD(!kept.unsaved);
+    fresh(); op1f_tape_unsaved(ONE, 0, 1); op1f_tape_unsaved(TWO, 0, 1); op1f_tape_unsaved(ONE, 0, 0); HOLD(kept.unsaved); op1f_tape_unsaved(TWO, 0, 0); HOLD(!kept.unsaved);
+    done("the map and two packs' files in one save: saved only when none of them says it is not, in any order");
+
+    fresh(); { static int saves; saves = 0; behind = [] { ++saves; op1f_tape_unsaved(ONE, 0, 1); }; w_dirty = 1; frames(60000);
+        HOLD(saves >= 5 && saves <= 9); HOLD(notices.size() == 1 && notices[0] == "TAPE NOT SAVED"); HOLD(lines.empty());
+        saves = 0; rename_fails = true; change_map(0); w_dirty = 1; frames(60000); HOLD(saves >= 5 && saves <= 9); HOLD(notices.size() == 2); HOLD(lines.size() == 1); }
+    done("a pack's file that never can be written, alone or with the map: a try every ten seconds and no more, one notice");
+
+    fresh(); change_map(0); rename_fails = true; unload(); w_loaded = 1; frames(200);
+    HOLD(notices.size() == 1 && notices[0] == "TAPE NOT SAVED"); HOLD(!kept.unsaved); HOLD(lines.size() == 2);
+    done("an unload that could not save with room there: the notice says it too");
+
+    fresh(); change_map(0); rename_loses = true; save(0);
+    HOLD(!files.count(map_path(0))); HOLD(files[made_path(0)] == live_map()); HOLD(lines.size() == 1 && strstr(lines[0].c_str(), "there is none on the disk"));
+    rename_loses = false; save(0); HOLD(files[map_path(0)] == live_map()); HOLD(!files.count(made_path(0)));
+    done("a refused rename that took the good map away: the whole temporary is left, and the next save puts it in place");
+
+    fresh(); { Bytes whole = files[map_path(0)];
+        opens[0].used = false; w_loaded = -1; load(0);        // a start on a full disk: the log has no file
+        HOLD(live_map() == whole); HOLD(lines.size() == 1 && strstr(lines[0].c_str(), "its handle was 0"));
+        for (int i = 0; i < 8; ++i) HOLD(!opens[i].used);
+        u8* t = w_records + w_live * RECORD; t[10] ^= 2; w_dirty = 1; frames(100);
+        Bytes b = files[map_path(0)]; HOLD(b == live_map()); int far = 0; for (size_t i = 0; i < b.size() && i < whole.size(); ++i) far += b[i] != whole[i]; HOLD(far == 1);
+        for (int i = 0; i < 8; ++i) HOLD(!opens[i].used);
+        load(1); HOLD(live_map() == files[map_path(1)]); HOLD(lines.size() == 1);
+        files.erase(map_path(0)); HOLD(open_place(map_path(0).c_str(), 0) == -1); HOLD(!opens[0].used); opens[0].used = true; }
+    done("a start without the log's file: the map is read and saved all the same, with no handle left open");
+
+    HOLD(!wrong); for (int i = 1; i < 8; ++i) HOLD(!opens[i].used);
     done("no file left open, no call out of order");
     printf("map whole host test: %s\n", failures ? "FAILED" : "ok");
     return failures ? 1 : 0;

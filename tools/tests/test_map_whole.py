@@ -2,7 +2,7 @@
 for a 32-bit target and run, every case in that one program, every count of bytes left on the disk among them. Built with
 emscripten and node where both are at hand, else with Visual Studio's compiler for x86 (found by vswhere, or
 OP1F_VCVARSALL); skipped where neither is. Built once more without the part (OP1F_BEFORE), where the checks must fail: so
-they do see a map lost. Also the tree's side: the sources and the one name listed, the three places in both profiles, and
+they do see a map lost. Also the tree's side: the sources and the one name listed, the four places in both profiles, and
 where the base calls the part.
 
   python -I -m unittest discover -s tools/tests -p "test_map_whole.py"
@@ -39,10 +39,15 @@ CHECKS = [
     "a new tape's first map that was not written whole: DISK FULL, and nothing to save later",
     "the list's new tape: not begun under 2 MiB, or with a space that cannot be read; the one behind the last tape's delete goes on",
     "the list's copy of a tape: not begun under 2 MiB, run at 2 MiB",
-    "a pack's own file beside the map: the same notice and the same later save, for the loaded tape only",
+    "a pack's own file beside the map: the same notice and the same later save for the loaded tape; DISK FULL for one not loaded",
+    "the map and two packs' files in one save: saved only when none of them says it is not, in any order",
+    "a pack's file that never can be written, alone or with the map: a try every ten seconds and no more, one notice",
+    "an unload that could not save with room there: the notice says it too",
+    "a refused rename that took the good map away: the whole temporary is left, and the next save puts it in place",
+    "a start without the log's file: the map is read and saved all the same, with no handle left open",
     "no file left open, no call out of order",
 ]
-SAME = (0, 7, 17, 18)
+SAME = (0, 7, 17, 23)
 
 
 def vcvarsall():
@@ -123,16 +128,17 @@ class MapWhole(unittest.TestCase):
         for source in ("module/build_b84_map_whole.cpp", "module/build_b84_map_whole.s"):
             self.assertEqual(recipe["sources"].count(source), 1, source)
         self.assertEqual(recipe["exports"].count("op1f_tape_unsaved"), 1)
-        for name in ("op1f_map_swap", "op1f_map_turn", "op1f_map_frame", "op1f_map_new", "op1f_map_copy", "op1f_notice_say"):
+        for name in ("op1f_map_swap", "op1f_map_open", "op1f_map_turn", "op1f_map_frame", "op1f_map_new", "op1f_map_copy", "op1f_notice_say"):
             self.assertNotIn(name, recipe["exports"], name)                     # names between the base's units, no pack's
-        self.assertIn('extern "C" void op1f_tape_unsaved(int place, int unsaved) OP1F_NAMED("op1f_tape_unsaved");', load("module", "build_r6e_card.h"))
+        self.assertIn('extern "C" void op1f_tape_unsaved(const Op1fCard* card, int place, int unsaved) OP1F_NAMED("op1f_tape_unsaved");', load("module", "build_r6e_card.h"))
 
     def test_the_places_in_both_profiles(self):
         for file in ("op1f-1.7.3.json", "op1f-1.7.3-n2.json"):
             profile = load("profiles", file)
             patches = {p["address"]: p for p in profile["patches"]}
             table = {e["address"]: e for t in profile["tables"] for e in t["entries"]}
-            for address, form, target, room in (("0x8fc22e44", "call", "op1f_map_swap", None), ("0x8c0d79cc", "jump", "op1f_map_new", "op1f_map_new_room"),
+            for address, form, target, room in (("0x8fc22e44", "call", "op1f_map_swap", None), ("0x8fc221da", "call", "op1f_map_open", None),
+                                                ("0x8c0d79cc", "jump", "op1f_map_new", "op1f_map_new_room"),
                                                 ("0x8c0d838c", "jump", "op1f_map_copy", "op1f_map_copy_room")):
                 self.assertEqual((patches[address]["length"], patches[address]["group"]), (8, "base"), file)
                 entry = table[address]

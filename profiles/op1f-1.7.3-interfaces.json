@@ -284,7 +284,7 @@
   "0x8c03dbbe": {
    "name": "apply_matrix",
    "group": "screens",
-   "what": "Gives a part of a picture a transform: nine words, each a number with ten bits behind the point, `[a, b, 0, c, d, 0, e, f, 1024]`, for x' = a\u00b7x + c\u00b7y + e and y' = b\u00b7x + d\u00b7y + f. Keep the third, sixth and ninth word at 0, 0 and 1024.",
+   "what": "Gives a part of a picture a transform: nine words, each a number with ten bits behind the point, `[a, b, 0, c, d, 0, e, f, 1024]`, for x' = a·x + c·y + e and y' = b·x + d·y + f. Keep the third, sixth and ninth word at 0, 0 and 1024.",
    "thread": "Ours: the display thread."
   },
   "0x8fc25abc": {
@@ -1150,6 +1150,12 @@
    "group": "tapes",
    "what": "The place of the selected tape, 0 to 7; -1 when none is, as after the delete of the last one. Our code asks it before a new tape in the tape list.",
    "thread": "Ours: the key thread."
+  },
+  "0x8c0a57a0": {
+   "name": "open_at",
+   "group": "files",
+   "what": "The disk's own open, under both families: the folder the path is counted from, the path, the flags and the rights, the fourth argument on the stack. A handle, from 0 on, or -1. Our code stands where the firmware calls it for a tape's map and hands the four arguments on as they came. The handle 0 is a good one, though some callers in the firmware take it for a failure.",
+   "thread": "Ours: the threads that load and write a tape's map."
   }
  }
 }

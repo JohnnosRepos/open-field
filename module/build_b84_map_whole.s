@@ -2,7 +2,8 @@
  * group base): the tape list's new tape and its copy. The base puts the eight bytes of each entry here, and a jump back
  * behind them. The logic is in module/build_b84_map_whole.cpp. Its third place, 0x8fc22e44, needs no stub: the eight bytes
  * there hand the firmware's rename its second path and call it, with the first path, the good map's, still in R0, so the
- * compiled op1f_map_swap stands there and takes that path; the firmware reads no answer.
+ * compiled op1f_map_swap stands there and takes that path; the firmware reads no answer. Its fourth, 0x8fc221da, needs none
+ * either: the eight bytes there are one call, with four arguments as the compiler hands them, and op1f_map_open takes its place.
  */
 .section .bss
 .balign 4
