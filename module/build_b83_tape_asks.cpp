@@ -22,16 +22,30 @@
 //     claim is made in, and ends UNIT_BUSY. RUN_MS with the load still at work: the display thread goes on, with a line in
 //     the log; the key thread ends the load when it can.
 //
-// A LOAD, in order, on the key thread: the gate's words; the place still holds a tape; the unit's edit queue idle and the
-// tape's settings saver through (its two bytes 0), waited for with short sleeps; the transport stopped, as the unit's own
-// eject does; the tape's service until no work is left; the gate, the queue, the saver and the audio not yet saved looked at
-// again: anything left is UNIT_BUSY and nothing is changed. Then the unit's own load, whole. The saver is also waited for
-// before the hold, with the frames running, so that a long job of the background worker does not freeze the picture.
+// Before the hold, with the frames running (make_ready, the key thread's, woken at the ask and then at each frame): the
+// edit queue idle, the worker out of the settings saver, the audio of a recording just stopped written, and the document's
+// lock had once. That lock is the worker's while it writes the document out; waiting for it there lends the worker this
+// thread's rank, so the write ends at its full speed and the picture moves wherever it waits for the disk. READY_MS at most.
+// A LOAD, in order, on the key thread: the gate's words; the place still holds a tape; the unit's edit queue idle, waited
+// for with short sleeps; the transport stopped, as the unit's own eject does; the tape's service until no work is left; the
+// document of the tape left brought up to now (below); the gate, the queue and the audio not yet saved looked at again:
+// anything left is UNIT_BUSY and nothing is changed. Then the unit's own load, whole.
 // A NEW: the same preparation, then the calls of the tape list's own new tape in its order (eject, label, format, the
 // version's word, the load with its flag 1), without its progress bar, which is drawing and sleeps only.
 //
-// FOLLOW. The saver is asked to write (as a changed value of a pack asks, module/build_r6b_keeps.cpp) when the ask is taken,
-// so the document of the tape left holds what is in use. Its six members are copied before the load, and set in the document
+// The settings of the tape left. The unit puts what is in use (the tape's position and loop, the tempo, the mixer, the packs'
+// values) into the tape's document in one function, a saver's, which its background worker runs once it was asked and has
+// nothing else to do: behind every sound it loads, every other saver and the writing of the document itself, so up to two
+// seconds late. The base does not wait for that: it calls the same function itself, on the key thread, right before the tape
+// goes, and the unit's eject writes the document to the disk. The position is then the one the tape stands at once it is
+// stopped: the sound ends there, and there the tape is found again.
+//   - At the function's entry (0x8c0c1b1c) stands op1f_tape_saver. It says when the worker is inside (`saver_inside`): the two
+//     bytes the unit keeps do not tell it, as a value changed during a run sets them again.
+//   - From the base's own call until the tape asked for is loaded the worker's runs write nothing (`saver_shut`): there what is
+//     in use belongs to one tape and the document to the other. A run that came meanwhile is asked for again behind it. An
+//     ask to save left over from before finds the tape loaded whole, and writes that tape's own values into its own document.
+//
+// FOLLOW. The document of the tape left holds what is in use. Its six members are copied before the load, and set in the document
 // of the tape loaded when the firmware has read its file and before it reads the members there: at the base's place at the
 // load's entry 0x8c0c348c (module/build_r4_keeps.s calls op1f_tape_ask_loading). A member that is missing or no number is
 // left as the tape has it: the JSON library stops the unit on a value of the wrong kind. The set marks the document changed,
@@ -52,30 +66,56 @@
 //   - What is not seen that way is audio written under a chunk that only an undo step holds: so every history held is
 //     dropped at any load of a tape that no ask with the flag makes (op1f_tape_ask_loading is called at each of them).
 //   - A pack that keeps chunks of its own with the undo steps shows in the chunks' bytes: at the copy, every bit must
-//     be a chunk of that record's map. Where one is not, the history is kept only if a part says that it holds chunks
-//     (OP1F_TAPE_UNDO_CHUNKS): else a step back would lose that pack's audio.
+//     be a chunk of that record's map, or one that a part with OP1F_TAPE_UNDO_CHUNKS names in its bytes of that record. One
+//     bit left over, whoever has joined a part: nothing is kept, for a step back would lose that audio. Behind the load none can
+//     be left over unseen: the chunks' bytes, the map and every part's bytes are those of the copy, or nothing goes back.
 //   - The histories of a room lie one behind the other, the oldest first; the longest part's bytes are left free at its end for the
 //     compare. A history is gone from its room once its tape is loaded, put back or not.
 //
 // The four blocks. At every open of a tape the unit takes four blocks of 4,752 bytes from the C runtime's heap (the loop's
 // fades; their addresses in the four words at 0x0802fe70) and never gives the old ones back. For the loads made here the base
-// gives them back, on the display thread at that frame's end: the audio thread alone reads and fills them, takes the
-// address from those words at each block of audio, and is through with it long before a thread of lower rank runs.
+// gives them back, on the background worker: in op1f_tape_saver, asked for behind each load, and where a sound's file is read
+// in one of its jobs (module/build_r6b_keeps.cpp), as a pack that loads sounds at each load keeps it from its savers for long.
+// Why there, and why it is safe:
+//   - That heap takes no lock. Many threads use it, and one may have been stopped in the middle of a take or a give; masking
+//     the interrupts elsewhere keeps others out from then on, and does nothing about that one.
+//   - A thread stopped inside the heap's functions is ready to run, always: they wait for nothing and sleep nowhere (read whole:
+//     the take 0x8fcc5a68, the give 0x8fcc5934, and what they call).
+//   - The unit runs the ready thread of the highest rank. The worker's own is 1. Every other thread's is 2 to 15 and never
+//     set lower (every place that makes a thread or sets a rank read, and the unit's own lists of threads), but the idle one's,
+//     0, which never enters this heap. So none takes turns with the worker at rank 1, and while it runs at that rank no other
+//     thread is ready: none is inside.
+//   - The worker is not always at rank 1: some of its jobs raise it to 2, the display thread's, and a lock it holds while a higher
+//     thread waits lends it that one's. Then another may be inside. So its rank is looked at before each give, inside the
+//     mask, and another than 1 means not now. No other thread passes that look.
+//   - From that look to the end of one give the interrupts are masked: no thread enters. One block at a time, so the mask is as
+//     long as one give: a walk along the heap's free blocks (two of them on an emulated unit after many switches), no more.
+//   - The blocks themselves: the audio thread alone reads and fills them, and takes the address from those words at each block
+//     of audio: it is through with the old ones before any lower thread runs.
+// Sixteen sets of four wait at most (304 KiB of the heap's 32 MiB): with a pack that loads sixteen sounds at every switch, the
+// worker is in kits' jobs, at rank 2, for up to five seconds. With all waiting at a load, the blocks it leaves behind stay taken,
+// with a line in the log.
 //
 // HIDE. The unit's list is built by walking the places and leaving out the one whose label says it holds no tape: at that
 // test (0x8c0d7246) the base also answers so for a hidden place that is not the loaded tape's. The list's delete picks the
 // tape to load next by the same label (its one call at 0x8c0d865c): while a place is hidden, the base picks in the unit's own
 // order without the hidden places, and leaves the pick to the unit when nothing else is there.
 //
+// The list on the screen. An ask that is done, and a changed word of hidden places, make its rows anew where the list is up: on
+// the key thread, which is the list's, with the calls its own delete makes (the builder 0x8c0d719c, what is shown of the row's
+// tape 0x8c0d6e88; the list's step 0x8c0d6d92 where the tape being named or deleted there is gone), so a pack that stands in
+// those functions sees them as ever. The highlight stays on its tape, or on the same row where the tape is gone.
+//
 // The words it reads, all of OS 1.7.3 (the transport's and the tape's are the tape write's, module/build_b72_tape_write.cpp):
-//   0x849a8bc0   the tape's saver: its bytes +4 (asked) and +5 (at work), both 0 when it is through
+//   0x08023280   the lock of the tapes' documents
+//   0x11802f24   the thread that runs: its rank at +0x2c
 //   0x08023a68   the unit's index of its tapes, a JSON list, behind its lock 0x08023a74
 //   0x8400f978   the mode: 12 while the tape list is up; 0x848d2540 the screen shown: 50 for the list
-//   0x08018bd4   the mode's object: its number at +4; for the tape list the rows (places, words) from +0x60 to +0x64 and
-//                the highlighted row as a real number at +0x84
+//   0x08018bd4   the mode's object: its number at +4; for the tape list its step at +0x58 (0 the rows, 1 a name, 2 a delete
+//                asked), the rows (places, words) from +0x60 to +0x64 and the highlighted row as a real number at +0x84
 //   0x84c68d88, 0x848cff90, 0x84c94208, 0x0802fe70   the undo's records, words and bytes and the four blocks, above
-// and it writes one: 0x848ce52c, 1 before a new tape's load, as the list's own new tape does; and, when a history is put
-// back, the undo's.
+// and it writes: 0x848ce52c, 1 before a new tape's load, as the list's own new tape does; the highlighted row, when the rows are
+// made anew; and, when a history is put back, the undo's.
 //
 // Compiled for the PC with OP1F_HOST defined, by a harness (tools/tests/host/tape_asks_test.cpp) that defines the stand-ins
 // named below before it takes this file in. No firmware byte, and nothing divided.
@@ -113,6 +153,9 @@ typedef void (*TextMakeFn)(void* text, const char* chars);
 typedef void (*TapeLockFn)(void* lock);
 typedef void* (*SaverFn)();
 typedef void (*NotifyFn)(void* saver);
+typedef void (*SaverRunFn)(void* saver);
+typedef void (*ListFn)(void* list);
+typedef void (*ListWordFn)(void* list, int word);
 typedef void* (*TapeRootFn)();
 typedef int (*TapeSetFn)(int db, const char* key, const void* value);
 typedef void (*JsonMakeFn)(void* value, int kind);
@@ -132,14 +175,16 @@ typedef void (*BlockFreeFn)(void* block);
 #define W_TAPE (*(volatile i32*)0x848cfcecu)           // the loaded tape's place, -1 none
 #define W_DISK (*(volatile i32*)0x84d25bccu)           // 0 while the disk mode is shut
 #define W_HELD ((volatile u8*)0x84c68ae8u)             // HELD_RECORDS of HELD_BYTES: +2 and +4 all 0, no audio unsaved
-#define W_SAVER ((volatile u8*)0x849a8bc0u)            // the tape's saver: +4 asked, +5 at work
 #define W_VERSION (*(volatile i32*)0x848ce52cu)        // the tape's version, 1 for a tape made now
 #define W_INDEX ((void*)0x08023a68u)                   // the index of the tapes
 #define INDEX_LOCK_WORD ((void*)0x08023a74u)           // its lock
 #define TAPE_LOCK_WORD ((void*)0x84c62214u)            // the tape's lock
+#define DOCUMENT_LOCK_WORD ((void*)0x08023280u)        // the lock of the tapes' documents
+#define W_THREAD (*(const u8* volatile*)0x11802f24u)   // the thread that runs: its rank at +0x2c
+#define W_RANK (*(const volatile u32*)(W_THREAD + 0x2cu))
 #define W_MODE (*(volatile u32*)0x8400f978u)
 #define W_SCREEN (*(volatile u32*)0x848d2540u)
-#define W_CONTROLLER (*(const u8* volatile*)0x08018bd4u)   // the mode's object
+#define W_CONTROLLER (*(u8* volatile*)0x08018bd4u)     // the mode's object
 #define W_RECORDS ((u8*)0x84c68d88u)                   // the undo's eight records, RECORD_BYTES each
 #define W_REFS ((u8*)0x84c94208u)                      // a byte for each chunk of the tape's storage: bit r, record r holds it
 #define W_LIVE (*(volatile i32*)0x848cff90u)           // the live record
@@ -164,11 +209,16 @@ typedef void (*BlockFreeFn)(void* block);
 #define STOCK_TAPE_FORMAT ((TapeFormatFn)0x8d4fb720u)      // (place, type, 1): an empty tape's files
 #define STOCK_TAPE_TYPE ((TapeTypeFn)0x8d4f2bc8u)          // the loaded tape's type
 #define STOCK_LIST_PICK ((ListPickFn)0x8c0d8560u)          // (place, type): the list's pick of the tape to load next
+#define STOCK_LIST_ROWS ((ListWordFn)0x8c0d719cu)          // (list, 0): its rows made anew, the highlight left where it is
+#define STOCK_LIST_USE ((ListFn)0x8c0d6e88u)               // (list): what the list shows of the highlighted tape
+#define STOCK_LIST_STEP ((ListWordFn)0x8c0d6d92u)          // (list, step): 0 the rows, 1 a name, 2 a delete asked
 #define STOCK_TEXT_MAKE ((TextMakeFn)0x8c03e434u)          // a text object from a C text
 #define STOCK_LOCK ((TapeLockFn)0x8fca825au)               // (lock word): waits as long as it takes
 #define STOCK_UNLOCK ((TapeLockFn)0x8fca8272u)             // (lock word)
 #define STOCK_TAPE_SAVER ((SaverFn)0x8c0c1dd0u)            // the tape's saver
 #define STOCK_NOTIFY ((NotifyFn)0x8fca1ed2u)               // a saver asked to save, the background worker woken
+extern "C" u8 op1f_tape_saver_room[] OP1F_NAMED("op1f_tape_saver_room");       // module/build_b83_tape_asks.s
+#define STOCK_SAVER_RUN ((SaverRunFn)(void*)op1f_tape_saver_room)          // the saver's function, behind the base's place
 #define STOCK_TAPE_ROOT ((TapeRootFn)0x8d4f2b80u)          // the loaded tape's document
 #define STOCK_TAPE_SET ((TapeSetFn)0x8d4f24dcu)            // (2, key, value): a member of it set, under its lock
 #define STOCK_JSON_MAKE ((JsonMakeFn)0x8c085ba8u)          // a value of a kind: 0 null
@@ -198,20 +248,20 @@ static const char ASKS_LOG[] = "../src/main/op1f_tape_asks.cpp";
 enum {
     PLACES = 8, LABEL = 16, ASKERS = 8, CARDS = OP1F_SLOTS_MOST,
     FLUSH_TRIES = 256,                               // the service's calls at most
-    SETTLE_MS = 250,                                 // the key thread's wait for the queue and the saver, the picture still
-    SAVER_MS = 1000,                                 // the wait for the saver before the hold, the frames running
+    SETTLE_MS = 250,                                 // the key thread's wait for the queue, and for the saver, the picture still
+    READY_MS = 1000,                                 // the wait before the hold, the frames running
+    AUDIO_MS = 200,                                  // and of it, for the audio of a recording just stopped
     CLAIM_MS = 500,                                  // the display thread's wait for the key thread's claim
     RUN_MS = 20000,                                  // and for the end of what it claimed
     TOLD_FRAMES = 120,                               // the frames a load may wait to be told
     CYCLES_PER_MS = 400000,
     HELD_RECORDS = 24, HELD_BYTES = 28, HELD_PENDING = 2, HELD_MASK = 4,
-    SAVER_ASKED = 4, SAVER_RUNS = 5,
     KIND_AT = 4, KIND_INT = 1, KIND_REAL = 3, KIND_LIST = 6, KIND_OBJECT = 7,   // the library's kinds: 1 to 3 the numbers
     TAPE_DB = 2,
     UNDO_RECORDS = 8, RECORD_BYTES = 22160, MAP_ENTRIES = 4 * 969, MAP_NONE = 0xffff, STORE_CHUNKS = 8192,
     CLIPS_AT = 7752, CLIPS = 512, CLIP_BYTES = 28, CLIP_BITS = 22088,          // in a record: the clips, and a bit for each that is there
-    ROOMS = 4, PARTS = 4, PART_MOST = 0x40000, FADES = 4,
-    MODE_LIST = 12, SCREEN_LIST = 50, OBJECT_MODE = 4, LIST_ROWS = 0x60, LIST_ROWS_END = 0x64, LIST_ROW = 0x84
+    ROOMS = 4, PARTS = 4, PART_MOST = 0x40000, FADES = 4, FADE_SETS = 16, WORKER_RANK = 1,
+    MODE_LIST = 12, SCREEN_LIST = 50, OBJECT_MODE = 4, LIST_STEP = 0x58, LIST_ROWS = 0x60, LIST_ROWS_END = 0x64, LIST_ROW = 0x84
 };
 static const u32 NO_PLACE = 0xffffffffu;
 static_assert(sizeof(Op1fTapeAsk) == 32, "an ask's record is 32 bytes");
@@ -227,6 +277,7 @@ struct Asker {
 };
 static Asker askers[ASKERS];
 static volatile i32 ask_live = -1;                   // the record whose ask is taken and not yet published; -1 none
+static volatile u32 ask_ready;                       // a load's or a new tape's: nothing to wait for, the display thread may stand
 static volatile u32 ask_held;                        // the display thread stands still for it
 static volatile u32 ask_running;                     // the key thread has claimed it
 static volatile u32 ask_over;                        // it is through: `ask_result` holds the outcome
@@ -251,7 +302,13 @@ static volatile u32 follow_armed;                    // the load that comes next
 
 static u8 hides[CARDS];                              // each card's hidden places
 static volatile u32 hides_all;                       // every card's together
-static volatile u32 aside;                           // a pack said the loaded tape stands beside another
+static volatile u32 asides[OP1F_SLOT_WORDS];         // the cards that say the loaded tape stands beside another, a bit a slot
+static volatile u32 list_stale;                      // the tape list's rows are to be made anew, where it is up
+
+// The saver of the tape's settings, at its function's entry: see the head.
+static volatile u32 saver_inside;                    // the background worker is in the unit's function
+static volatile u32 saver_shut;                      // the key thread changes the tape: the worker writes nothing
+static volatile u32 saver_missed;                    // and was asked to meanwhile
 
 // KEEP_UNDO's. A room is taken and given back on the display thread, never while an ask runs; what it holds is the key
 // thread's while one runs. In a room a history is its records, the chunks' bytes, then every part's bytes, record by record.
@@ -270,7 +327,8 @@ struct UndoPart {
 static UndoPart parts[PARTS];                        // `each` 0: none
 static u32 parts_said;                               // goes up whenever one is joined, changed or taken back
 static volatile u32 keep_armed;                      // the load that comes next is an ask's with the flag
-static void* volatile fades_spent[FADES];            // blocks the last load left behind, for the display thread to give back
+static void* volatile fades_spent[FADE_SETS][FADES]; // blocks the loads left behind, for the background worker to give back
+static volatile u32 fades_wait[FADE_SETS];           // the set is whole and waits: the key thread sets it, the worker clears it
 
 static int slot_calling(const Op1fCard* card) {      // the card's slot inside its own frame function, else -1
     int slot = card ? op1f_cards_slot(card) : -1;
@@ -284,7 +342,6 @@ static u32 same_text(const char* a, const char* b) {
 }
 
 static u32 stands_still(u32 what) { return what == (u32)OP1F_TAPE_LOAD || what == (u32)OP1F_TAPE_NEW ? 1u : 0u; }
-static u32 saver_busy() { return W_SAVER[SAVER_ASKED] != 0 || W_SAVER[SAVER_RUNS] != 0 ? 1u : 0u; }
 
 static u32 ms_since(u32 cycles) {                    // up to ten seconds, where the counter wraps; by subtraction
     u32 left = CYCLES_NOW() - cycles, ms = 0;
@@ -359,12 +416,69 @@ static u32 audio_unsaved() {                         // as the tape write's (mod
     return 0;
 }
 
-// Nothing of the tape left unwritten: 0, the transport stopped; else the outcome, the tape's content as it was.
+// The background worker, at rank 1 (the head says why here): the waiting sets' blocks given back, one under a mask.
+extern "C" void op1f_tape_fades_back(void) OP1F_NAMED("op1f_tape_fades_back");
+extern "C" void op1f_tape_fades_back(void) {
+    for (u32 s = 0; s < (u32)FADE_SETS; ++s) {
+        if (!fades_wait[s]) continue;
+        u32 left = 0;
+        for (u32 i = 0; i < (u32)FADES; ++i) {
+            unsigned was = op1f_mask();
+            if (W_RANK != (u32)WORKER_RANK) left = 1;
+            else if (fades_spent[s][i] != 0) {
+                STOCK_BLOCK_FREE(fades_spent[s][i]);
+                fades_spent[s][i] = 0;
+            }
+            op1f_unmask(was);
+        }
+        if (!left) fades_wait[s] = 0;
+    }
+}
+
+// At the entry of the saver's function 0x8c0c1b1c, the background worker's, whenever the tape's saver was asked.
+extern "C" void op1f_tape_saver(void* saver) OP1F_NAMED("op1f_tape_saver");
+extern "C" void op1f_tape_saver(void* saver) {
+    op1f_tape_fades_back();
+    unsigned was = op1f_mask();
+    u32 shut = saver_shut;
+    if (shut) saver_missed = 1;
+    else saver_inside = 1;
+    op1f_unmask(was);
+    if (shut) return;
+    STOCK_SAVER_RUN(saver);
+    saver_inside = 0;
+}
+
+// The key thread: the worker kept out of it from now on. 0: it did not come out.
+static u32 saver_out() {
+    for (u32 slept = 0;; ++slept) {
+        unsigned was = op1f_mask();
+        if (!saver_inside) saver_shut = 1;
+        op1f_unmask(was);
+        if (saver_shut) return 1;
+        if (slept == (u32)SETTLE_MS) return 0;
+        STOCK_SLEEP(0, 1);
+    }
+}
+
+// The ask through, the tape loaded whole or not changed: the worker let in again, and asked where it had come, or where
+// blocks wait for it.
+static void saver_in() {
+    unsigned was = op1f_mask();
+    u32 again = saver_missed;
+    saver_missed = saver_shut = 0;
+    op1f_unmask(was);
+    for (u32 s = 0; s < (u32)FADE_SETS; ++s) again |= fades_wait[s];
+    if (again) STOCK_NOTIFY(STOCK_TAPE_SAVER());
+}
+
+// Nothing of the tape left unwritten, what is in use in its document, the worker kept out of it: 0, the transport stopped; else
+// the outcome, the tape's content as it was.
 static i32 tape_ready() {
     u32 slept = 0;
-    while (STOCK_EDITS_BUSY() != 0 || saver_busy()) {
+    while (STOCK_EDITS_BUSY() != 0) {
         if (slept++ == (u32)SETTLE_MS) {
-            why = saver_busy() ? "the tape's settings were still being written" : "the unit's edits were at work";
+            why = "the unit's edits were at work";
             return OP1F_TAPE_ASK_UNIT_BUSY;
         }
         STOCK_SLEEP(0, 1);
@@ -383,7 +497,14 @@ static i32 tape_ready() {
         }
     s = ask_gate();
     if (s != 0) return s;
-    if (STOCK_EDITS_BUSY() != 0 || saver_busy() || audio_unsaved()) {
+    if (!saver_out()) {
+        why = "the tape's settings were still being written";
+        return OP1F_TAPE_ASK_UNIT_BUSY;
+    }
+    STOCK_SAVER_RUN(STOCK_TAPE_SAVER());             // the position, the loop and the rest as they are now, behind the stop
+    s = ask_gate();
+    if (s != 0) return s;
+    if (STOCK_EDITS_BUSY() != 0 || audio_unsaved()) {
         why = "the tape had work of its own again";
         return OP1F_TAPE_ASK_UNIT_BUSY;
     }
@@ -397,7 +518,7 @@ static void carried_drop() {
     carried_there = 0;
 }
 
-static void carry() {                                // the members of the tape left, the saver through: nothing else writes them
+static void carry() {                                // the members of the tape left, the worker kept out: nothing else writes them
     const void* root = STOCK_TAPE_ROOT();
     if (((const volatile u8*)root)[KIND_AT] != (u32)KIND_OBJECT) return;
     for (u32 k = 0; k < (u32)FOLLOWS; ++k) {
@@ -436,12 +557,6 @@ static u32 parts_each(u32* longest) {                // what the parts keep for 
         if (parts[i].part.each > *longest) *longest = parts[i].part.each;
     }
     return all;
-}
-
-static u32 parts_hold_chunks() {
-    for (u32 i = 0; i < (u32)PARTS; ++i)
-        if (parts[i].part.each != 0 && (parts[i].part.flags & (u32)OP1F_TAPE_UNDO_CHUNKS) != 0) return 1;
-    return 0;
 }
 
 static u32 room_end(const Room* room) { return room->n != 0 ? room->held[room->n - 1u].at + room->held[room->n - 1u].bytes : 0u; }
@@ -489,26 +604,38 @@ static void histories_drop(const char* because) {
     if (any) op1f_log(3, ASKS_LOG, 6, "tape undo: the steps held of %u tape%s dropped: %s", any, any == 1u ? "" : "s", because);
 }
 
-// Whether the chunks' bytes are what the records' maps say; `held` (a byte a chunk) is worked in. Bits that no map accounts
-// for are some pack's, which a part must have said it keeps.
-static const char* chunks_fit(u8* held, u32 steps) {
-    for (u32 c = 0; c < (u32)STORE_CHUNKS; ++c) ((volatile u8*)held)[c] = 0;
-    for (u32 r = 0; r < steps; ++r) {
-        const volatile unsigned short* map = (const volatile unsigned short*)(W_RECORDS + r * (u32)RECORD_BYTES);
-        for (u32 e = 0; e < (u32)MAP_ENTRIES; ++e) {
-            u32 c = map[e];
-            if (c == (u32)MAP_NONE) continue;
-            if (c >= (u32)STORE_CHUNKS) return "the unit's undo was not in a state the base knows";
-            held[c] = (u8)(held[c] | (1u << r));
-        }
+// The chunks a table of half-words names, marked as record r's in `held`. 0: one is no chunk.
+static u32 chunks_named(u8* held, const void* table, u32 entries, u32 r) {
+    const volatile unsigned short* chunk = (const volatile unsigned short*)table;
+    for (; entries; --entries) {
+        u32 c = *chunk++;
+        if (c == (u32)MAP_NONE) continue;
+        if (c >= (u32)STORE_CHUNKS) return 0;
+        held[c] = (u8)(held[c] | (1u << r));
     }
-    u32 others = 0;
+    return 1;
+}
+
+// Whether the chunks' bytes are what the records' maps and the parts' tables say, chunk by chunk and record by record: 0, or
+// why not. `held` (a byte a chunk) is worked in; `kept`: the parts' bytes, as take_locked has laid them.
+static const char* chunks_fit(u8* held, const u8* kept, u32 steps) {
+    for (u32 c = 0; c < (u32)STORE_CHUNKS; ++c) ((volatile u8*)held)[c] = 0;
+    for (u32 r = 0; r < steps; ++r)
+        if (!chunks_named(held, W_RECORDS + r * (u32)RECORD_BYTES, (u32)MAP_ENTRIES, r)) return "the unit's undo was not in a state the base knows";
+    for (u32 i = 0; i < (u32)PARTS; ++i) {
+        u32 each = parts[i].part.each;
+        for (u32 r = 0; each != 0 && r < steps; ++r, kept += each)
+            if ((parts[i].part.flags & (u32)OP1F_TAPE_UNDO_CHUNKS) != 0 && !chunks_named(held, kept, each >> 1, r))
+                return "what a pack hands over names chunks no tape has";
+    }
+    u32 missing = 0, others = 0;
     for (u32 c = 0; c < (u32)STORE_CHUNKS; ++c) {
         u32 refs = ((const volatile u8*)W_REFS)[c];
-        if ((held[c] & ~refs) != 0) return "the unit's undo was not in a state the base knows";
+        missing |= (u32)held[c] & ~refs;
         others |= refs & ~(u32)held[c];
     }
-    return others != 0 && !parts_hold_chunks() ? "another pack keeps audio with them and does not hand it over" : 0;
+    if (missing != 0) return "the unit's undo was not in a state the base knows";
+    return others != 0 ? "another pack keeps audio with them and does not hand it over" : 0;
 }
 
 // With the tape's lock held: the loaded tape's history into the pack's room. 0, or why it is not kept. `next`: the tape
@@ -535,13 +662,13 @@ static const char* take_locked(const Op1fCard* card, u32 next, u32* pushed) {
     }
     u32 at = room_end(room);
     u8* to = room->buffer + at;
-    const char* no = chunks_fit(to + records, (u32)steps);
+    u8* kept = to + records + (u32)STORE_CHUNKS;
+    for (u32 i = 0; i < (u32)PARTS; ++i)
+        for (u32 r = 0; parts[i].part.each != 0 && r < (u32)steps; ++r, kept += parts[i].part.each) parts[i].part.take(r, kept);
+    const char* no = chunks_fit(to + records, to + records + (u32)STORE_CHUNKS, (u32)steps);
     if (no != 0) return no;
     copy_words(to, W_RECORDS, records);
     copy_words(to + records, W_REFS, (u32)STORE_CHUNKS);
-    to += records + (u32)STORE_CHUNKS;
-    for (u32 i = 0; i < (u32)PARTS; ++i)
-        for (u32 r = 0; parts[i].part.each != 0 && r < (u32)steps; ++r, to += parts[i].part.each) parts[i].part.take(r, to);
     History h = { place, at, bytes, (u32)steps, (u32)live, (u32)W_CURSOR, parts_said };
     room->held[room->n] = h;
     room->n += 1u;
@@ -636,6 +763,20 @@ static i32 loaded_is(u32 place) {
     return OP1F_TAPE_ASK_FAILED;
 }
 
+// The blocks a load left behind, put down for the worker.
+static void fades_left(void* const* before) {
+    u32 set = 0, any = 0;
+    while (set < (u32)FADE_SETS && fades_wait[set]) ++set;
+    for (u32 i = 0; i < (u32)FADES; ++i) {
+        void* block = before[i] != W_FADES[i] ? before[i] : 0;
+        if (block == 0) continue;
+        any = 1;
+        if (set < (u32)FADE_SETS) fades_spent[set][i] = block;
+    }
+    if (any && set < (u32)FADE_SETS) fades_wait[set] = 1;
+    else if (any) op1f_log(2, ASKS_LOG, 8, "tape ask: the unit's background work did not come round in sixteen loads: 19008 bytes of the last tape's stay taken");
+}
+
 // The unit's own load with what goes around it: the flag's word for the place the settings are loaded at, the four blocks left
 // behind, the history put back.
 static i32 load_tape(int place, int fresh) {
@@ -645,33 +786,21 @@ static i32 load_tape(int place, int fresh) {
     keep_armed = keep ? 1u : 0u;
     STOCK_TAPE_LOAD(place, fresh);
     keep_armed = 0;
-    for (u32 i = 0; i < (u32)FADES; ++i)
-        if (before[i] != 0 && before[i] != W_FADES[i] && fades_spent[i] == 0) fades_spent[i] = before[i];
+    fades_left(before);
     i32 s = loaded_is((u32)place);
     if (s != OP1F_TAPE_ASK_DONE) histories_drop("the unit did not open the tape asked for");
     else if (keep) undo_put((u32)place);
     return s;
 }
 
-// The display thread, once a frame: the blocks the last load left behind, given back as the base takes from that heap
-// (module/build_r5_memory.cpp), no other thread between.
-static void fades_back() {
-    for (u32 i = 0; i < (u32)FADES; ++i) {
-        void* block = fades_spent[i];
-        if (block == 0) continue;
-        unsigned was = op1f_mask();
-        STOCK_BLOCK_FREE(block);
-        op1f_unmask(was);
-        fades_spent[i] = 0;
-    }
-}
+extern "C" void op1f_tape_aside_clear(void) OP1F_NAMED("op1f_tape_aside_clear");
 
 // Before every load of a tape's settings (the base's place at 0x8c0c348c; the key thread, or the main task for the start's
 // load), the tape's file read and its members not yet: what a pack said of the tape before is over, the histories held are dropped
 // unless an ask with KEEP_UNDO makes the load, and FOLLOW's members go in.
 extern "C" void op1f_tape_ask_loading(int fresh) OP1F_NAMED("op1f_tape_ask_loading");
 extern "C" void op1f_tape_ask_loading(int fresh) {
-    aside = 0;
+    op1f_tape_aside_clear();
     if (!keep_armed || W_TAPE != (i32)job.place) histories_drop("a tape was loaded by other ways");
     if (!follow_armed || fresh != 0 || W_TAPE != (i32)job.place) return;
     for (u32 k = 0; k < (u32)FOLLOWS; ++k)
@@ -736,11 +865,79 @@ static i32 ask_run() {
     return OP1F_TAPE_ASK_DONE;
 }
 
+// The whole part of a real number's word: 0 for one below 1 and for a negative one. And the word of a row's middle, n + 0.5.
+static u32 whole_of(u32 word) {
+    u32 power = (word >> 23) & 0xffu;
+    if ((word >> 31) != 0 || power < 127u) return 0;
+    if (power > 150u) return NO_PLACE;
+    return ((word & 0x7fffffu) | 0x800000u) >> (150u - power);
+}
+static u32 middle_of(u32 n) {
+    u32 twice = 2u * n + 1u, top = 0;
+    while ((twice >> top) > 1u) ++top;
+    return ((126u + top) << 23) | ((twice << (23u - top)) & 0x7fffffu);
+}
+
+static u8* list_up() {                               // the tape list's object while that mode is on
+    u8* list = W_MODE == (u32)MODE_LIST ? W_CONTROLLER : 0;
+    return list != 0 && *(const volatile u32*)(list + OBJECT_MODE) == (u32)MODE_LIST ? list : 0;
+}
+
+static const u32* list_rows(const u8* list, u32* n) {
+    const u32* rows = *(const u32* const volatile*)(list + LIST_ROWS);
+    const u32* end = *(const u32* const volatile*)(list + LIST_ROWS_END);
+    *n = rows != 0 && end > rows ? (u32)(end - rows) : 0u;
+    return rows;
+}
+
+// The key thread: the rows of the list on the screen made anew, the highlight on the tape it was on, or on the same row (the
+// last one at most) where that tape is gone. What was being named or deleted there is then given up as the list gives it up.
+static void list_again() {
+    list_stale = 0;
+    u8* list = list_up();
+    if (list == 0) return;
+    volatile u32* highlight = (volatile u32*)(list + LIST_ROW);
+    u32 n, row = whole_of(*highlight);
+    const u32* rows = list_rows(list, &n);
+    u32 place = row < n ? rows[row] : NO_PLACE, at = 0;
+    *highlight = middle_of(0);                       // a row that is there, whatever comes
+    STOCK_LIST_ROWS(list, 0);
+    rows = list_rows(list, &n);
+    while (at < n && rows[at] != place) ++at;
+    u32 gone = at == n ? 1u : 0u;
+    if (gone) at = n == 0 ? 0u : row < n ? row : n - 1u;
+    if (at != 0) {
+        *highlight = middle_of(at);
+        STOCK_LIST_ROWS(list, 0);
+    }
+    STOCK_LIST_USE(list);
+    if (gone && *(const volatile u32*)(list + LIST_STEP) != 0) STOCK_LIST_STEP(list, 0);
+}
+
+static u32 at_work() {                               // what a load or a new tape would have to wait for
+    if (saver_inside || STOCK_EDITS_BUSY() != 0) return 1;
+    return W_TRANSPORT == 0 && op1f_ms() - ask_since < (u32)AUDIO_MS && audio_unsaved() ? 1u : 0u;
+}
+
+// The key thread, the frames running: looked at again at the next frame where the unit is at work; else the worker's write of the
+// document waited for, and the display thread may stand.
+static void make_ready() {
+    if (ask_ready || at_work()) return;
+    STOCK_LOCK(DOCUMENT_LOCK_WORD);
+    STOCK_UNLOCK(DOCUMENT_LOCK_WORD);
+    ask_ready = 1;
+}
+
 // At every wake of the key loop (module/build_b55_sounds.cpp), behind the tape write's turn: the ask that waits, whole; a
-// LOAD and a NEW only while the display thread stands still.
+// LOAD and a NEW only while the display thread stands still. And the list's rows, where they are to be made anew.
 extern "C" void op1f_tape_asks_turn(void) OP1F_NAMED("op1f_tape_asks_turn");
 extern "C" void op1f_tape_asks_turn(void) {
+    if (list_stale) list_again();
     if (ask_live < 0) return;
+    if (stands_still(job.what) && !ask_held && !ask_over) {
+        make_ready();
+        return;
+    }
     unsigned was = op1f_mask();
     u32 go = ask_live >= 0 && !ask_running && !ask_over && (ask_held || !stands_still(job.what)) ? 1u : 0u;
     if (go) ask_running = 1;
@@ -748,6 +945,8 @@ extern "C" void op1f_tape_asks_turn(void) {
     if (!go) return;
     why = "";
     i32 s = ask_run();
+    if (saver_shut) saver_in();
+    if (s == OP1F_TAPE_ASK_DONE) list_again();
     was = op1f_mask();
     ask_result = s;
     ask_over = 1;
@@ -762,7 +961,10 @@ extern "C" void op1f_tape_asks_turn(void) {
 extern "C" void op1f_tape_asks_hold(void) OP1F_NAMED("op1f_tape_asks_hold");
 extern "C" void op1f_tape_asks_hold(void) {
     if (ask_live < 0 || ask_over || ask_left_behind || !stands_still(job.what)) return;
-    if (saver_busy() && op1f_ms() - ask_since < (u32)SAVER_MS) return;       // the background worker first, the frames running
+    if (!ask_ready && op1f_ms() - ask_since < (u32)READY_MS) {               // the unit's own work first, the frames running
+        STOCK_WAKE();
+        if (!ask_ready) return;                      // the key thread, of the higher rank, has been there by now
+    }
     ask_held = 1;
     STOCK_WAKE();
     for (u32 slept = 0; !ask_over; ++slept) {
@@ -791,10 +993,9 @@ static const char* word_of(u32 what) {
     return what == (u32)OP1F_TAPE_LOAD ? "load" : what == (u32)OP1F_TAPE_NEW ? "new" : what == (u32)OP1F_TAPE_DELETE ? "delete" : "label";
 }
 
-// Once a frame, right behind the values unit's frame: an ask that is through is published, and what its load left is given back.
+// Once a frame, right behind the values unit's frame: an ask that is through is published.
 extern "C" void op1f_tape_asks_frame(void) OP1F_NAMED("op1f_tape_asks_frame");
 extern "C" void op1f_tape_asks_frame(void) {
-    fades_back();
     i32 at = ask_live;
     if (at < 0 || !ask_over) return;
     i32 s = ask_result;
@@ -879,7 +1080,7 @@ extern "C" int op1f_tape_ask(const Op1fCard* card, const Op1fTapeAsk* a) {
                 askers[mine].card = card;
                 askers[mine].place = job.place;
                 askers[mine].state = OP1F_TAPE_ASK_WAITING;
-                ask_held = ask_running = ask_over = ask_dropped = 0;
+                ask_ready = ask_held = ask_running = ask_over = ask_dropped = 0;
                 ask_left_behind = ask_untold = 0;
                 ask_since = op1f_ms();
                 ask_cycles = CYCLES_NOW();
@@ -895,8 +1096,7 @@ extern "C" int op1f_tape_ask(const Op1fCard* card, const Op1fTapeAsk* a) {
     u32 what = a->what, place = a->place, follows = a->flags & (u32)OP1F_TAPE_FOLLOW;
     if (what == (u32)OP1F_TAPE_NEW) op1f_log(3, ASKS_LOG, 1, "tape ask: '%.16s' taken: new", name);
     else op1f_log(3, ASKS_LOG, 1, "tape ask: '%.16s' taken: %s, place %u%s", name, word_of(what), place + 1u, follows ? ", following" : "");
-    if (follows) STOCK_NOTIFY(STOCK_TAPE_SAVER());   // what is in use now into the document of the tape left
-    if (!stands_still(what)) STOCK_WAKE();           // a delete and a label at the key loop's next turn; a load at the next frame's hold
+    STOCK_WAKE();                                    // a delete and a label run now; a load is made ready, and runs at the next frame's hold
     return 0;
 }
 
@@ -1007,7 +1207,11 @@ extern "C" int op1f_tape_hide(const Op1fCard* card, unsigned places) {
     hides[slot] = (u8)places;
     u32 all = 0;
     for (u32 i = 0; i < (u32)CARDS; ++i) all |= hides[i];
-    hides_all = all;
+    if (all != hides_all) {
+        hides_all = all;
+        list_stale = 1;                              // the list on the screen, where it is up: the key thread's
+        STOCK_WAKE();
+    }
     return 1;
 }
 
@@ -1015,27 +1219,27 @@ extern "C" unsigned op1f_tape_hidden(void) {
     return hides_all;
 }
 
-extern "C" void op1f_tape_aside_say(const Op1fCard* card) {
-    if (card != 0 && op1f_cards_slot(card) >= 0) aside = 1;
+extern "C" void op1f_tape_aside_say(const Op1fCard* card, int aside) {
+    int slot = card != 0 ? op1f_cards_slot(card) : -1;
+    if (slot < 0 || slot >= (int)CARDS) return;
+    u32 bit = 1u << ((u32)slot & 31u);
+    unsigned was = op1f_mask();                      // the key thread clears them at a load
+    u32 all = asides[(u32)slot >> 5];
+    asides[(u32)slot >> 5] = aside != 0 ? all | bit : all & ~bit;
+    op1f_unmask(was);
 }
 
 extern "C" int op1f_tape_aside(void) {
-    return aside ? 1 : 0;
+    u32 any = 0;
+    for (u32 i = 0; i < (u32)OP1F_SLOT_WORDS; ++i) any |= asides[i];
+    return any != 0 ? 1 : 0;
 }
 
-// The values unit's, right before it tells the packs of a tape load: a word said for the tape before, behind the load's own
-// clearing (a pack's function may run on while the key thread loads), does not stay.
-extern "C" void op1f_tape_aside_clear(void) OP1F_NAMED("op1f_tape_aside_clear");
+// Every card's word gone: at each load's entry; and the values unit's, right before it tells the packs of a tape load: a word
+// said for the tape before, behind the load's own clearing (a pack's function may run on while the key thread loads), does
+// not stay.
 extern "C" void op1f_tape_aside_clear(void) {
-    aside = 0;
-}
-
-// The whole part of a real number's word: 0 for one below 1 and for a negative one.
-static u32 whole_of(u32 word) {
-    u32 power = (word >> 23) & 0xffu;
-    if ((word >> 31) != 0 || power < 127u) return 0;
-    if (power > 150u) return NO_PLACE;
-    return ((word & 0x7fffffu) | 0x800000u) >> (150u - power);
+    for (u32 i = 0; i < (u32)OP1F_SLOT_WORDS; ++i) asides[i] = 0;
 }
 
 // The rows are the key thread's, which cuts in on the display thread: read whole under the mask, with nothing called.
@@ -1045,13 +1249,12 @@ extern "C" int op1f_tape_list(unsigned* place) {
     u32 found = NO_PLACE;
     int up = 0;
     unsigned was = op1f_mask();
-    const u8* list = W_CONTROLLER;
-    if (list != 0 && *(const volatile u32*)(list + OBJECT_MODE) == (u32)MODE_LIST) {
+    const u8* list = list_up();
+    if (list != 0) {
         up = 1;
-        const u32* rows = *(const u32* const volatile*)(list + LIST_ROWS);
-        const u32* end = *(const u32* const volatile*)(list + LIST_ROWS_END);
-        u32 row = whole_of(*(const volatile u32*)(list + LIST_ROW));
-        if (rows != 0 && end > rows && row < (u32)(end - rows)) found = rows[row];
+        u32 n, row = whole_of(*(const volatile u32*)(list + LIST_ROW));
+        const u32* rows = list_rows(list, &n);
+        if (row < n) found = rows[row];
     }
     op1f_unmask(was);
     if (place) *place = found;

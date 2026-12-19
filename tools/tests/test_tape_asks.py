@@ -4,9 +4,10 @@ time and none beside a capture or a write, a load run while the display thread s
 `changed`, the display thread let go in every case, the members that follow, a new tape and no room, a delete and a
 label, an ask ended while it waits and while it runs, the places hidden by two packs, the word that a tape stands beside
 another, the list's row, the count of the input's events, the undo steps kept over a switch and put back only on the tape
-they are of, the room and the parts they are kept with. Built with emscripten and node where both are at hand, else with Visual Studio's compiler for
+they are of, the room and the parts they are kept with; the tape left with its place and settings whatever the background
+worker does, the rows of the list on the screen made anew. Built with emscripten and node where both are at hand, else with Visual Studio's compiler for
 x86 (found by vswhere, or OP1F_VCVARSALL); skipped where neither is. Also the tree's side: the names exported and no
-inner one, the sources listed, the header's block, the two places in both profiles, where the base's other units call it.
+inner one, the sources listed, the header's block, the three places in both profiles, where the base's other units call it.
 
   python -I -m unittest discover -s tools/tests -p "test_tape_asks.py"
 """
@@ -26,7 +27,8 @@ VSWHERE = os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x
 NAMES = ("op1f_tape_ask", "op1f_tape_ask_state", "op1f_tape_ask_end", "op1f_tape_hide", "op1f_tape_hidden", "op1f_tape_aside_say",
          "op1f_tape_aside", "op1f_tape_list", "op1f_input_events", "op1f_tape_undo_room", "op1f_tape_undo_part", "op1f_tape_asks_1")
 INNER = ("op1f_tape_asks_turn", "op1f_tape_asks_hold", "op1f_tape_asks_frame", "op1f_tape_ask_loading", "op1f_tape_ask_busy",
-         "op1f_tape_aside_clear", "op1f_tape_row", "op1f_tape_next", "op1f_tape_next_stub")
+         "op1f_tape_aside_clear", "op1f_tape_row", "op1f_tape_next", "op1f_tape_next_stub", "op1f_tape_saver", "op1f_tape_saver_room",
+         "op1f_tape_fades_back")
 PLACES = {"0x8c0d7246": "op1f_tape_row", "0x8c0d865c": "op1f_tape_next_stub"}
 
 CHECKS = [
@@ -40,6 +42,10 @@ CHECKS = [
     "load: run once, only while the display thread stands still, and DONE only behind the packs' changed",
     "load: the edits waited for, a playing tape stopped, its work written out, then the load",
     "load: the saver at work waited for with the frames running, the display thread held only then",
+    "left: a load and a new tape leave the place, the loop and the settings as they were, at rest and playing, the worker asked before or not, in one frame",
+    "left: the worker's turn while the tape changes writes nothing, and is asked for again behind it",
+    "left: behind a switch that did not come to its end the worker writes again, what it missed too",
+    "load: the audio of a recording just stopped waited for with the frames running, then the document's lock had once",
     "load: settings, edits or work that do not end, audio not saved, a recording begun: UNIT_BUSY, nothing loaded",
     "load: the key thread away: the ask taken back after half a second, UNIT_BUSY, and nothing runs later",
     "load: one that does not end: the screen goes on after twenty seconds, is not held again, and the end is told when it comes",
@@ -48,7 +54,7 @@ CHECKS = [
     "follow: the six members as in use on the tape left, in the loaded tape's document before the unit reads it there, and kept",
     "follow: everything else is the tape's own",
     "follow: a member missing, or no number, left as the tape has it; a document that is none carries nothing",
-    "follow: without the flag the tape loaded keeps its own, and the saver is not asked",
+    "follow: without the flag the tape loaded keeps its own",
     "follow: every value copied is given back, also when the load never reaches its settings, and no later load takes one",
     "new: the first free place, in the list's own order, of the loaded tape's type, the tempo in use kept",
     "new: DONE with the place made",
@@ -66,6 +72,7 @@ CHECKS = [
     "next: only hidden tapes left: the unit's own pick",
     "aside: a card's word, ended by every load before the packs are told",
     "aside: said in the pack's changed it stays until the next load",
+    "aside: a card takes its own word back while the tape stays loaded, never another's",
     "undo: two tapes' steps kept over ten flips, every record, chunk and word as it was left, with and without another pack's part",
     "undo: edits, steps back and forward behind the flips come out as in a run that never left",
     "undo: eight records, the live one the first or the last",
@@ -80,12 +87,18 @@ CHECKS = [
     "undo: a state the base does not know is not kept",
     "undo: an edit of the unit's found under the lock: UNIT_BUSY, the tape loaded still and its steps there",
     "undo part: chunks of another pack's beside a step and no part that says so: nothing is kept",
+    "undo part: every chunk held looked for in the map and in the parts' tables, one by one: one left over and nothing is kept, the live table untouched",
     "undo part: two packs' bytes taken and put back record by record, under the lock, and compared",
     "undo part: joined late, changed or taken back: what was held before is not put back, what comes after is",
     "undo part: a record that is no good, a fifth pack's or one from elsewhere refused, each with a line",
-    "blocks: the four a load leaves behind given back once, on the display thread, behind the base's own loads only",
+    "blocks: the four a load leaves behind given back once, on the background worker, behind the base's own loads only",
+    "blocks: sixteen loads' wait at most, given back only at the worker's own rank; more stay taken, with a line",
     "list: the highlighted row's place, a row another pack added, none past the last or with no row",
     "list: 0 in another mode, on another screen, or while the mode's object is another's",
+    "list: a delete and a name make the rows anew, the highlight on its tape, or on a row that is there",
+    "list: a change of the hidden places and a load too; a pack's own rows behind them, the highlight held there as well",
+    "list: a name or a delete begun there is given up when its tape is gone, and only then",
+    "list: none left of the type shown: no row; in another mode nothing is made",
     "events: a down and a turn the first pack takes are counted, before its function is called",
     "events: one the unit gets and one the base's page takes are counted, a key's up is not",
 ]
@@ -181,10 +194,11 @@ class TapesAskedFor(unittest.TestCase):
         self.assertIn('extern "C" int op1f_tape_ask(const Op1fCard* card, const Op1fTapeAsk* ask) OP1F_NAMED("op1f_tape_ask");', text)
         self.assertIn('extern "C" int op1f_tape_hide(const Op1fCard* card, unsigned places) OP1F_NAMED("op1f_tape_hide");', text)
         self.assertIn('extern "C" int op1f_tape_list(unsigned* place) OP1F_NAMED("op1f_tape_list");', text)
+        self.assertIn('extern "C" void op1f_tape_aside_say(const Op1fCard* card, int aside) OP1F_NAMED("op1f_tape_aside_say");', text)
         for name, value in (("NONE", "0"), ("WAITING", "1"), ("DONE", "2"), ("UNIT_BUSY", "-1"), ("NO_ROOM", "-2"), ("GONE", "-3"), ("FAILED", "-4"), ("REFUSED", "1"), ("BUSY", "2")):
             self.assertRegex(text, r"\bOP1F_TAPE_ASK_%s = %s\b" % (name, value))
 
-    def test_the_two_places_are_calls_in_both_profiles(self):
+    def test_the_three_places_in_both_profiles(self):
         for file in ("op1f-1.7.3.json", "op1f-1.7.3-n2.json"):
             profile = load("profiles", file)
             patches = {p["address"]: p for p in profile["patches"]}
@@ -193,6 +207,9 @@ class TapesAskedFor(unittest.TestCase):
                 self.assertEqual((patches[address]["length"], patches[address]["group"]), (8, "base"), file)
                 self.assertEqual((table[address]["form"], table[address]["target"]), ("call", target), file)
                 self.assertNotIn("room", table[address])
+            self.assertEqual((patches["0x8c0c1b1c"]["length"], patches["0x8c0c1b1c"]["group"]), (8, "base"), file)
+            saver = table["0x8c0c1b1c"]                                              # an entry: the eight bytes are run from the room
+            self.assertEqual((saver["form"], saver["target"], saver["room"], saver["copies"]), ("jump", "op1f_tape_saver", "op1f_tape_saver_room", 8), file)
 
     def test_where_the_base_calls_the_part(self):
         """The turn behind the write's in the key loop; the display thread's stand right before the values unit's frame, the
@@ -204,6 +221,9 @@ class TapesAskedFor(unittest.TestCase):
         self.assertLess(cards.index("op1f_keeps_frame();"), cards.index("op1f_tape_asks_frame();"))
         told = between(load("module", "build_r6b_keeps.cpp"), 'extern "C" void op1f_keeps_frame() {', "\n}\n")
         self.assertLess(told.index("op1f_tape_aside_clear();"), told.index("tell_cards("))
+        for read in ("op1f_keeps_read_preset", "op1f_keeps_read_sampler", "op1f_keeps_read_drum", "op1f_keeps_read_list_synth", "op1f_keeps_read_list_drum"):      # the background worker's jobs
+            body = between(load("module", "build_r6b_keeps.cpp"), 'OP1F_NAMED("%s");' % read, "\n}\n")
+            self.assertLess(body.index("tape_blocks_back();"), body.index("int ok = "), read)
         stub = between(load("module", "build_r4_keeps.s"), "\nop1f_keeps_tape_load:", "\nop1f_keeps_tape_load_after:")
         code = [re.sub(r"\s*/\*.*", "", line).strip() for line in stub.strip().splitlines()[1:11]]
         self.assertEqual(code, ["[--SP] = RETS;", "[--SP] = R0;", "[--SP] = R1;", "R0 = R1;", "SP += -12;", "CALL op1f_tape_ask_loading;",

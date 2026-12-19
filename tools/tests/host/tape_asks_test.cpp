@@ -4,11 +4,14 @@
 // thread does not come or does not end; what makes a load give up with nothing changed; the members that follow; a new
 // tape in the list's own order, or no room; a delete, a label; an ask ended while it waits and while it runs; the places
 // hidden, the tape the list's delete loads next; the word that a tape stands beside another; the list's row; the undo steps
-// kept over a switch and put back only on the tape they are of, the room and the parts they are kept with, the four blocks given back.
+// kept over a switch and put back only on the tape they are of, the room and the parts they are kept with, the four blocks given
+// back; the tape left with its place and settings as they were at that moment, whatever the background worker has to do, and
+// nothing of one tape in the other's document; the list on the screen made anew.
 //
 // The firmware is a model here: eight places with a label, a type and a document, the loaded place, the transport, the
-// saver with its two bytes, the edit queue, the tape's service, the undo's eight records with the chunks' bytes, the tapes' files. The two threads are one: a sleep of the display thread
-// runs the key thread's turn, a sleep anywhere moves the time and the saver. The words the frame side and the turn share
+// saver asked and run by the background worker, the edit queue, the tape's service, the undo's eight records with the chunks'
+// bytes, the tapes' files, the list's rows. The threads are one: a wake runs the key thread's turn at once, as its rank does on the
+// unit, a sleep of the display thread too; a sleep anywhere moves the time and the worker. The words the frame side and the turn share
 // are the unit's own, so a run that does not end is made by hand.
 // Built for a 32-bit target (the card header holds four-byte addresses), once for every case:
 //   em++ -std=c++17 -DOP1F_HOST -I module tools/tests/host/tape_asks_test.cpp -o <out>.js && node <out>.js
@@ -41,15 +44,19 @@ struct Tape { std::string label; int type; std::map<std::string, Value> doc; };
 static Tape tapes[8];
 static u32 entries = 8;                                                          // of the index
 static volatile int w_transport, w_tape, w_disk, w_version;
-static volatile unsigned char w_recording, w_held[24 * 28], w_saver[8];
+static volatile unsigned char w_recording, w_held[24 * 28];
+static bool saver_asked, worker_runs, worker_in;                                  // the worker: asked, running now, inside the unit's function
+static u32 worker_rank = 1, saves, saves_by_key;                                  // its rank; the runs of the unit's function, and the key thread's of them
+static void (*in_save)();                                                        // run in the middle of the worker's
 static volatile u32 w_mode, w_screen;
-static const unsigned char* volatile w_list;
+static unsigned char* volatile w_list;
 static u32 index_word[4], index_lock;
 static int lock_depth, mask_depth, wrong;                                        // wrong: a call the firmware would stop on
 static u32 now_ms, now_cycles, sleeps, calls_now;
 static bool key_away, key_runs, key_turns_on, untold, capture_busy, write_busy;
 static u32 tape_lock;
-static int saver_left, edits_left, flush_left, slept_before_load;                // what is left of their work: sleeps, calls; -1 without end
+static int saver_left, edits_left, flush_left, slept_before_load;                // what is left of their work: sleeps (the saver's: until its turn), calls; -1 without end
+static int audio_left, place_left, document_lock, document_takes;                // the audio of a recording still to write; the sleeps the worker is in the function; the document's lock
 static bool load_stuck, load_lost, clear_lost, play_again;
 static int values_live;
 static std::string calls;                                                        // the firmware's calls, in order
@@ -61,18 +68,34 @@ static void (*told)();                                                          
 static std::string picked;
 
 static Value number(int n, int kind = 2) { Value v; memset(&v, 0, sizeof v); v.number = n; v.kind = (unsigned char)kind; return v; }
+extern "C" void op1f_tape_saver(void* saver);
+static int saver_object;
+// The unit's function that puts what is in use into the loaded tape's document: the worker's, or the base's own call.
+static void model_save(void* saver) {
+    if (saver != &saver_object || mask_depth || (!worker_runs && !key_runs)) ++wrong;
+    if (worker_in) ++wrong;                                                      // two in it at once
+    ++saves; if (!worker_runs) ++saves_by_key;
+    if (w_tape < 0) return;
+    if (w_transport != 0 && !worker_runs) ++wrong;                               // the place of a tape that still runs
+    if (worker_runs && in_save) { worker_in = true; in_save(); worker_in = false; }
+    for (auto& m : in_use) tapes[w_tape].doc[m.first] = m.second;
+}
+static void worker() {                                                           // its loop comes to the saver
+    if (!saver_asked) return;
+    saver_asked = false; worker_runs = true;
+    op1f_tape_saver(&saver_object);
+    worker_runs = false;
+}
 static void saver_step() {
-    if (saver_left <= 0) return;
-    if (--saver_left == 0) {
-        if (w_tape >= 0) for (auto& m : in_use) tapes[w_tape].doc[m.first] = m.second;
-        w_saver[4] = w_saver[5] = 0;
-    }
+    if (audio_left > 0 && --audio_left == 0) w_held[28 * 2 + 4] = 0;
+    if (saver_left > 0 && --saver_left == 0 && !key_runs) worker();
 }
 extern "C" void op1f_tape_asks_turn(void);
+static void inside_ends();
 static void model_sleep(int seconds, int ms) {
     u32 all = (u32)(seconds * 1000 + ms);
     sleeps += all;
-    for (u32 i = 0; i < all; ++i) { now_cycles += 400000u; saver_step(); if (edits_left > 0) --edits_left; }
+    for (u32 i = 0; i < all; ++i) { now_cycles += 400000u; saver_step(); if (edits_left > 0) --edits_left; if (place_left > 0 && --place_left == 0) inside_ends(); }
     if (!key_runs && !key_away) { key_runs = true; op1f_tape_asks_turn(); key_runs = false; }
 }
 static int model_edits_busy() { return edits_left != 0; }
@@ -114,8 +137,8 @@ static void model_undo_live(int r) {
     if (tape_depth != 1 || r < 0 || r >= u_steps || !key_runs) ++wrong;
     u_live = r;
 }
-static void model_block_free(void* block) {                                      // the display thread's, with no other thread between
-    if (mask_depth != 1 || key_runs || !fades_out.erase(block)) ++wrong;
+static void model_block_free(void* block) {                                      // the background worker's, at its own rank, with no other thread between
+    if (mask_depth != 1 || !worker_runs || worker_rank != 1 || !fades_out.erase(block)) ++wrong;
     for (auto& f : u_fades) if (f == block) ++wrong;
 }
 static int chunk_free() { for (int n = 0; n < CHUNKS; ++n) { int c = (u_cursor + n) % CHUNKS; if (!u_refs[c]) { u_cursor = (c + 1) % CHUNKS; return c; } } ++wrong; return 0; }
@@ -162,11 +185,13 @@ static std::string undo_state() {
     }
     return out;
 }
-static void ext_take(unsigned r, void* to) { if (tape_depth != 1 || !key_runs) ++wrong; ++parts_called; memcpy(to, u_ext[r], sizeof u_ext[0]); }
-static void ext_put(unsigned r, const void* from) { if (tape_depth != 1 || !key_runs) ++wrong; ++parts_called; memcpy(u_ext[r], from, sizeof u_ext[0]); }
+static void ext_take(unsigned r, void* to) { if (tape_depth != 1 || !key_runs) ++wrong; ++parts_called; for (int i = 0; i < EXT; ++i) ((unsigned short*)to)[i] = (unsigned short)(u_ext[r][i] - 1); }   // half-words, 0xffff for none
+static void ext_put(unsigned r, const void* from) { if (tape_depth != 1 || !key_runs) ++wrong; ++parts_called; for (int i = 0; i < EXT; ++i) u_ext[r][i] = (((const unsigned short*)from)[i] + 1) & 0xffff; }
 static u32 u_word[8];                                                            // a second part's, one word a record
 static void word_take(unsigned r, void* to) { *(u32*)to = u_word[r]; }
 static void word_put(unsigned r, const void* from) { u_word[r] = *(const u32*)from; }
+static u32 ask_held_now();
+static void (*in_switch)();                                                      // run where the tape left goes, and under its lock before it
 static int model_service(int flush) {
     if (flush != 1) ++wrong;
     if (play_again) { play_again = false; w_transport = 1; }
@@ -176,12 +201,18 @@ static int model_service(int flush) {
     return 0;
 }
 static int wakes;
-static void model_wake() { ++wakes; }
+static bool wake_runs = true;
+static void model_wake() {                                                       // the key thread's rank is over the display thread's
+    ++wakes;
+    if (mask_depth) ++wrong;
+    if (wake_runs && !key_runs && !key_away) { key_runs = true; op1f_tape_asks_turn(); key_runs = false; }
+}
 static void model_stop() { calls += "stop "; w_transport = 0; }
 extern "C" void op1f_tape_ask_loading(int fresh);
 static void model_eject() {
     if (w_tape < 0) return;
-    if (w_saver[4] || w_saver[5]) ++wrong;                                       // the worker at work on a document that goes
+    if (worker_in) ++wrong;                                                      // the worker at work on a document that goes
+    if (in_switch) in_switch();
     calls += "eject ";
     w_transport = 0;
     undo_close(w_tape);
@@ -200,6 +231,7 @@ static void model_load(int place, int fresh) {
     w_tape = place;
     undo_open(place);
     if (opened) opened();
+    if (in_switch) in_switch();                                                  // the tape loaded, what is in use still the other's
     op1f_tape_ask_loading(fresh);                                                // the base's place at the settings' load
     read_at_load = tapes[place].doc;
     if (!fresh) in_use = tapes[place].doc;
@@ -228,18 +260,20 @@ static void model_text(void* text, const char* chars) {
     *(const char**)text = chars;
 }
 static void model_lock(void* lock) {
-    if (lock == &tape_lock) { if (tape_depth++ || !key_runs) ++wrong; if (edits_in_lock) edits_left = 1; return; }
+    if (lock == &document_lock) { if (!key_runs || ask_held_now() || worker_in) ++wrong; ++document_takes; return; }
+    if (lock == &tape_lock) { if (tape_depth++ || !key_runs) ++wrong; if (edits_in_lock) edits_left = 1; if (edits_in_lock && in_switch) in_switch(); return; }
     if (lock != &index_lock || lock_depth) ++wrong;
     ++lock_depth;
 }
 static void model_unlock(void* lock) {
+    if (lock == &document_lock) return;
     if (lock == &tape_lock) { if (tape_depth-- != 1) ++wrong; return; }
     if (lock != &index_lock || lock_depth != 1) ++wrong;
     --lock_depth;
 }
-static void* model_saver() { return (void*)w_saver; }
-static int saver_takes;                                                          // the sleeps a save takes
-static void model_notify(void* saver) { if (saver != (void*)w_saver) ++wrong; w_saver[4] = w_saver[5] = 1; saver_left = saver_takes; }
+static void* model_saver() { return &saver_object; }
+static int saver_takes;                                                          // the sleeps until the worker comes to a save
+static void model_notify(void* saver) { if (saver != &saver_object) ++wrong; saver_asked = true; saver_left = saver_takes; }
 static Value root_value;
 static void* model_root() { if (w_tape < 0) ++wrong; return &root_value; }
 static int model_set(int db, const char* key, const void* value) { if (db != 2 || w_tape < 0) ++wrong; tapes[w_tape].doc[key] = *(const Value*)value; return 0; }
@@ -249,6 +283,26 @@ static void model_destroy(void*) { --values_live; }
 static int model_has(const void* value, const char* key) { if (value != &root_value) ++wrong; return tapes[w_tape].doc.count(key) ? 1 : 0; }
 static const void* model_member(const void*, const char* key) { return &tapes[w_tape].doc[key]; }
 static u32 model_size(const void* value) { if (value != index_word || lock_depth != 1) ++wrong; return entries; }
+
+// The tape list's object and what its functions do of it: a row for each place the base's place lets through, of the type shown,
+// then the rows a pack adds behind the builder's end.
+static struct { unsigned char bytes[0x100]; std::vector<u32> rows; std::string did; int type; u32 added; } list_model;
+static float list_row() { float f; memcpy(&f, list_model.bytes + 0x84, 4); return f; }
+static void list_row(float f) { memcpy(list_model.bytes + 0x84, &f, 4); }
+static u32& list_word(u32 at) { return *(u32*)(list_model.bytes + at); }
+extern "C" int op1f_tape_row(int place);
+static void model_list_rows(void* list, int to_loaded) {
+    if (list != list_model.bytes || !key_runs || mask_depth || !(list_row() >= 0.5f)) ++wrong;
+    auto& r = list_model.rows; r.clear();
+    for (u32 i = 0; i < entries; ++i) if (!op1f_tape_row((int)i) && tapes[i].type == list_model.type) r.push_back(i);
+    for (u32 i = 0; i < list_model.added; ++i) r.push_back(8 + i);
+    if (to_loaded) for (size_t i = 0; i < r.size(); ++i) if ((int)r[i] == w_tape) list_row((float)i + 0.5f);
+    if (!r.empty() && (u32)list_row() >= r.size()) ++wrong;                      // a row past the last: the unit stops
+    *(u32**)(list_model.bytes + 0x60) = r.data(); *(u32**)(list_model.bytes + 0x64) = r.data() + r.size();
+    list_model.did += "rows ";
+}
+static void model_list_use(void* list) { if (list != list_model.bytes || !key_runs) ++wrong; list_model.did += "use" + (list_model.rows.empty() ? "- " : std::to_string(list_model.rows.at((size_t)list_row())) + " "); }
+static void model_list_step(void* list, int step) { if (list != list_model.bytes || !key_runs) ++wrong; list_word(0x58) = (u32)step; list_model.did += "step" + std::to_string(step) + " "; }
 
 extern "C" unsigned op1f_mask() { if (mask_depth++) ++wrong; return 7; }
 extern "C" void op1f_unmask(unsigned was) { if (was != 7 || --mask_depth) ++wrong; }
@@ -264,11 +318,16 @@ extern "C" int op1f_tape_write_busy(void) { return write_busy; }
 #define W_TAPE w_tape
 #define W_DISK w_disk
 #define W_HELD w_held
-#define W_SAVER w_saver
+#define W_RANK worker_rank
 #define W_VERSION w_version
 #define W_INDEX ((void*)index_word)
 #define INDEX_LOCK_WORD ((void*)&index_lock)
 #define TAPE_LOCK_WORD ((void*)&tape_lock)
+#define DOCUMENT_LOCK_WORD ((void*)&document_lock)
+#define STOCK_SAVER_RUN model_save
+#define STOCK_LIST_ROWS model_list_rows
+#define STOCK_LIST_USE model_list_use
+#define STOCK_LIST_STEP model_list_step
 #define W_RECORDS u_records
 #define W_REFS u_refs
 #define W_LIVE u_live
@@ -311,6 +370,8 @@ extern "C" int op1f_tape_write_busy(void) { return write_busy; }
 #define STOCK_JSON_SIZE model_size
 #define CYCLES_NOW() now_cycles
 #include "../../../module/build_b83_tape_asks.cpp"
+static u32 ask_held_now() { return ask_held; }
+static void inside_ends() { saver_inside = 0; }
 
 // The cards unit's three input functions and its count of events, their own text: the cards unit is compiled for the unit
 // only, so tools/tests/test_tape_asks.py writes this part of it into cards_input.inc, and what it calls stands in here.
@@ -366,11 +427,14 @@ static void fresh_unit() {                               // everything back: the
         tapes[i].doc["temposynctype"] = number(i);
         tapes[i].doc["tape_type"] = number(i);
         tapes[i].doc["loop_in"] = number(50 + i);
+        tapes[i].doc["pos"] = number(9000 + i);
     }
     entries = 8;
     w_transport = w_disk = w_version = 0; w_tape = 0; w_recording = 0;
     for (auto& b : w_held) b = 0;
-    for (auto& b : w_saver) b = 0;
+    saver_asked = worker_runs = worker_in = false; worker_rank = 1; saves = saves_by_key = 0; in_save = in_switch = 0;
+    saver_inside = saver_shut = saver_missed = 0; audio_left = place_left = document_takes = 0; wake_runs = true;
+    w_mode = w_screen = 0; w_list = 0; list_stale = 0; memset(list_model.bytes, 0, sizeof list_model.bytes); list_model.rows.clear(); list_model.did.clear(); list_model.type = 0; list_model.added = 0;
     memset(index_word, 0, sizeof index_word); ((unsigned char*)index_word)[4] = 6;
     memset(&root_value, 0, sizeof root_value); root_value.kind = 7;
     key_away = key_runs = untold = capture_busy = write_busy = load_lost = clear_lost = play_again = false;
@@ -378,10 +442,11 @@ static void fresh_unit() {                               // everything back: the
     in_clear = 0; told = 0; calls.clear(); picked.clear(); lines.clear(); read_at_load.clear();
     in_use = tapes[0].doc; in_use["tempobpmdecimal"] = number(1234); in_use["tempometronometype"] = number(2);   // turned since the last save
     for (auto& a : askers) { a.card = 0; a.state = 0; a.place = 0; }
-    ask_live = -1; ask_held = ask_running = ask_over = ask_dropped = follow_armed = hides_all = aside = 0;
+    ask_live = -1; ask_ready = ask_held = ask_running = ask_over = ask_dropped = follow_armed = hides_all = 0;
+    for (auto& a : asides) a = 0;
     for (auto& h : hides) h = 0;
     memset(rooms, 0, sizeof rooms); memset(parts, 0, sizeof parts); parts_said = keep_armed = 0;
-    for (auto& f : fades_spent) f = 0;
+    memset((void*)fades_spent, 0, sizeof fades_spent); memset((void*)fades_wait, 0, sizeof fades_wait);
     opened = 0; edits_in_lock = false; fades_out.clear(); fade_next = tape_depth = parts_called = 0;
     memset(u_records, 0xcc, sizeof u_records); memset(u_word, 0, sizeof u_word);
     for (auto& d : disk) { memset(d.map, 0xff, sizeof d.map); memset(d.ext, 0, sizeof d.ext); memset(d.sound, 0, sizeof d.sound); d.clips.clear(); }
@@ -410,7 +475,7 @@ static void frame() {                                    // a frame's work, as t
     op1f_tape_asks_hold();
     if (untold) { op1f_tape_aside_clear(); if (told) told(); untold = false; }
     op1f_tape_asks_frame();
-    for (int i = 0; i < 16; ++i) { now_cycles += 400000u; saver_step(); }
+    for (int i = 0; i < 16; ++i) { now_cycles += 400000u; saver_step(); if (edits_left > 0) --edits_left; if (place_left > 0 && --place_left == 0) inside_ends(); }
 }
 static void key_wakes() { key_runs = true; op1f_tape_asks_turn(); key_runs = false; }
 static bool line_has(const char* text) { for (auto& l : lines) if (l.find(text) != std::string::npos) return true; return false; }
@@ -475,6 +540,9 @@ static void the_take() {
 }
 
 static int aside_in_changed, state_in_changed;
+static void list_load(int place);
+static void lent_unit(bool ext);
+static void the_tape_left();
 static void the_load() {
     fresh_unit();
     u32 place = 9;
@@ -491,22 +559,32 @@ static void the_load() {
     fresh_unit();
     w_transport = 2; flush_left = 7; edits_left = 5;
     ok = ask(A, record(OP1F_TAPE_LOAD, 1)) == 0;
-    frame();
-    ok = ok && calls == "stop flushed load1 eject " && sleeps >= 7 && state(A) == OP1F_TAPE_ASK_DONE;
+    frame(); ok = ok && w_tape == 0 && sleeps == 0; frame();                                 // an edit: with the frames running
+    ok = ok && calls == "stop flushed load1 eject " && sleeps < 5 && state(A) == OP1F_TAPE_ASK_DONE;
     check("load: the edits waited for, a playing tape stopped, its work written out, then the load", ok);
 
+    the_tape_left();
+
     fresh_unit();
-    w_saver[5] = 1; saver_left = 40;
+    saver_inside = 1; place_left = 40;                                                       // the worker in the middle of it
     ok = ask(A, record(OP1F_TAPE_LOAD, 1)) == 0;
-    frame(); ok = ok && sleeps == 0 && w_tape == 0; frame(); ok = ok && sleeps == 0; frame(); frame();
-    ok = ok && w_tape == 1 && state(A) == OP1F_TAPE_ASK_DONE && sleeps < 5;
+    frame(); ok = ok && sleeps == 0 && w_tape == 0; frame(); ok = ok && sleeps == 0 && saves == 0; frame(); frame();
+    ok = ok && w_tape == 1 && state(A) == OP1F_TAPE_ASK_DONE && sleeps < 5 && saves_by_key == 1;
     check("load: the saver at work waited for with the frames running, the display thread held only then", ok);
+
+    fresh_unit();
+    w_held[28 * 2 + 4] = 3; audio_left = 70;                                                 // a recording just stopped
+    ok = ask(A, record(OP1F_TAPE_LOAD, 1)) == 0;
+    for (int i = 0; i < 4; ++i) { frame(); ok = ok && sleeps == 0 && w_tape == 0; }
+    frame(); frame();
+    ok = ok && w_tape == 1 && state(A) == OP1F_TAPE_ASK_DONE && document_takes == 1;
+    check("load: the audio of a recording just stopped waited for with the frames running, then the document's lock had once", ok);
 
     const char* why_not[] = { "settings", "edits were at work", "pending work", "work of its own again", "records" };
     ok = true;
     for (int i = 0; i < 5; ++i) {
         fresh_unit();
-        if (i == 0) { w_saver[4] = 1; saver_left = -1; }
+        if (i == 0) saver_inside = 1;
         if (i == 1) edits_left = -1;
         if (i == 2) flush_left = -1;
         if (i == 3) w_held[28 * 23 + 2] = 1;
@@ -514,17 +592,19 @@ static void the_load() {
         ok = ok && ask(A, record(OP1F_TAPE_LOAD, 1, "", i == 0 ? 0 : 0)) == 0;
         int frames = 0;
         while (state(A) == OP1F_TAPE_ASK_WAITING && frames < 200) { frame(); ++frames; }
-        ok = ok && state(A) == OP1F_TAPE_ASK_UNIT_BUSY && w_tape == 0 && calls.find("load") == std::string::npos && line_has(why_not[i]) && sleeps < 300 && (i == 0 ? frames > 50 : frames == 1);
+        ok = ok && state(A) == OP1F_TAPE_ASK_UNIT_BUSY && w_tape == 0 && calls.find("load") == std::string::npos && line_has(why_not[i]) && sleeps < 300
+             && (i < 2 ? frames > 50 && frames < 70 : i == 3 ? frames > 10 && frames < 20 : frames == 1) && saver_shut == 0;
     }
     fresh_unit();
     w_held[28 * 3 + 5] = 1;                                                                  // the half-word's upper byte
-    ask(A, record(OP1F_TAPE_LOAD, 1)); frame();
+    ask(A, record(OP1F_TAPE_LOAD, 1)); for (int i = 0; i < 20; ++i) frame();
     check("load: settings, edits or work that do not end, audio not saved, a recording begun: UNIT_BUSY, nothing loaded", ok && state(A) == OP1F_TAPE_ASK_UNIT_BUSY && w_tape == 0);
 
     fresh_unit();
     key_away = true;
     ok = ask(A, record(OP1F_TAPE_LOAD, 1)) == 0;
-    frame();
+    for (int i = 0; i < 62; ++i) frame();                                                    // the second in which it is to be made ready
+    ok = ok && sleeps == 0; frame();
     ok = ok && sleeps == 500 && state(A) == OP1F_TAPE_ASK_UNIT_BUSY && line_has("other work") && ask_held == 0;
     key_away = false; key_wakes(); frame();
     check("load: the key thread away: the ask taken back after half a second, UNIT_BUSY, and nothing runs later", ok && calls.empty() && w_tape == 0);
@@ -532,7 +612,7 @@ static void the_load() {
     fresh_unit();
     key_away = true;
     ok = ask(A, record(OP1F_TAPE_LOAD, 1)) == 0;
-    ask_running = 1;                                                                         // claimed, and at it without end
+    ask_ready = ask_running = 1;                                                             // claimed, and at it without end
     frame();
     ok = ok && sleeps == 20000 && line_has("still at it") && state(A) == OP1F_TAPE_ASK_WAITING && ask_held == 0;
     frame(); frame();
@@ -582,7 +662,7 @@ static void the_follow() {
 
     fresh_unit();
     ask(A, record(OP1F_TAPE_LOAD, 2)); frame();
-    check("follow: without the flag the tape loaded keeps its own, and the saver is not asked", read_at_load["tempobpmdecimal"].number == 1002 && tapes[0].doc["tempobpmdecimal"].number == 1000);
+    check("follow: without the flag the tape loaded keeps its own", read_at_load["tempobpmdecimal"].number == 1002 && tapes[0].doc["tempobpmdecimal"].number == 1234);
 
     fresh_unit();
     ok = values_live == 0;
@@ -610,8 +690,8 @@ static void the_rest_of_the_asks() {
     check("new: no free place: NO_ROOM, nothing changed and the tape plays on", ok && state(A) == OP1F_TAPE_ASK_NO_ROOM && calls.empty() && w_transport == 2 && w_tape == 0);
 
     fresh_unit();
-    w_transport = 2; wakes = 0;
-    ok = ask(A, record(OP1F_TAPE_DELETE, 2)) == 0 && wakes == 1;
+    w_transport = 2; wakes = 0; wake_runs = false;
+    ok = ask(A, record(OP1F_TAPE_DELETE, 2)) == 0 && wakes == 1 && calls.empty(); wake_runs = true;
     key_wakes(); ok = ok && state(A) == OP1F_TAPE_ASK_WAITING; frame();
     ok = ok && sleeps == 0 && calls == "clear2 " && state(A, &place) == OP1F_TAPE_ASK_DONE && place == 2 && w_transport == 2 && w_tape == 0;
     ok = ok && ask(A, record(OP1F_TAPE_DELETE, 2)) == 0; key_wakes(); frame(); ok = ok && state(A) == OP1F_TAPE_ASK_GONE;
@@ -619,12 +699,12 @@ static void the_rest_of_the_asks() {
     check("delete: at the key thread's next turn, the screen never held, the tape plays on; an empty place GONE, a label that stays FAILED", ok && state(A) == OP1F_TAPE_ASK_FAILED);
 
     fresh_unit();
-    ok = ask(A, record(OP1F_TAPE_DELETE, 2)) == 0; w_tape = 2; key_wakes(); frame();
+    wake_runs = false; ok = ask(A, record(OP1F_TAPE_DELETE, 2)) == 0; w_tape = 2; key_wakes(); frame();
     check("delete: the tape loaded meanwhile is not deleted: UNIT_BUSY", ok && state(A) == OP1F_TAPE_ASK_UNIT_BUSY && calls.empty());
 
     fresh_unit();
     Op1fTapeAsk name = record(OP1F_TAPE_LABEL, 3, "tape 1 scratch");
-    ok = ask(A, name) == 0; memset(&name, 0xff, sizeof name); key_wakes(); frame();              // the record the pack's again at once
+    wake_runs = false; ok = ask(A, name) == 0; memset(&name, 0xff, sizeof name); key_wakes(); frame(); wake_runs = true;              // the record the pack's again at once
     ok = ok && tapes[3].label == "tape 1 scratch" && state(A) == OP1F_TAPE_ASK_DONE;
     ok = ok && ask(A, record(OP1F_TAPE_LABEL, 7, "x")) == 0; key_wakes(); frame();
     check("label: the place's label set from the base's own copy of the record; an empty place GONE", ok && state(A) == OP1F_TAPE_ASK_GONE && tapes[7].label == "(empty)");
@@ -704,7 +784,7 @@ static int join(const Op1fCard* card, const Op1fTapeUndoPart* part) {
     calls_now = 0;
     return got;
 }
-static const Op1fTapeUndoPart EXT_PART = { 20, sizeof u_ext[0], ext_take, ext_put, OP1F_TAPE_UNDO_CHUNKS };
+static const Op1fTapeUndoPart EXT_PART = { 20, EXT * 2, ext_take, ext_put, OP1F_TAPE_UNDO_CHUNKS };
 static bool flip(int place, u32 flags = KEEP, const Op1fCard* card = 0) {
     const Op1fCard* c = card ? card : A;
     bool ok = ask(c, record(OP1F_TAPE_LOAD, (u32)place, "", flags)) == 0;
@@ -856,11 +936,11 @@ static void the_undo_room() {
     lend(A, room_memory, 2 * three - 4);
     some_edits(3, 20); was = undo_state(); ok = ok && flip(1); some_edits(3, 50); lines.clear();
     ok = ok && flip(0) && undo_state() == was && line_has("too small for both") && held() == 0 && flip(1) && u_steps == 1;
-    for (u32 spare = 76; spare <= 80; spare += 4) {                              // a part's longest bytes stay free for the compare
+    for (u32 spare = 36; spare <= 40; spare += 4) {                              // a part's longest bytes stay free for the compare
         fresh_unit(); join(B, &EXT_PART);
-        lend(A, room_memory, 2 * (three + 4 * 80) + spare);
+        lend(A, room_memory, 2 * (three + 4 * 40) + spare);
         some_edits(3, 20, true); was = undo_state(); ok = ok && flip(1); some_edits(3, 50, true); second = undo_state(); lines.clear();
-        ok = ok && flip(0) && undo_state() == was && line_has("too small for both") == (spare == 76) && flip(1) && (undo_state() == second) == (spare == 80);
+        ok = ok && flip(0) && undo_state() == was && line_has("too small for both") == (spare == 36) && flip(1) && (undo_state() == second) == (spare == 40);
     }
     check("undo room: the oldest history goes for a new one, never that of the tape being loaded", ok);
 
@@ -912,6 +992,29 @@ static void the_undo_parts() {
     lines.clear(); ok = ok && flip(1) && held() == 0 && line_has("another pack keeps audio");   // in the redo's records too
     check("undo part: chunks of another pack's beside a step and no part that says so: nothing is kept", ok);
 
+    // The same with a part that says it keeps chunks, but not these: another pack's, or the same pack's with one left out.
+    ok = true;
+    for (int way = 0; way < 5; ++way) {
+        lent_unit();
+        static u32 table[EXT];
+        Op1fTapeUndoPart others = part_of(4, word_take, word_put, OP1F_TAPE_UNDO_CHUNKS);
+        for (u32& w : u_word) w = 0xffffffffu;                                    // a pack whose records hold no chunk
+        Op1fTapeUndoPart short_of = part_of(EXT * 2, [](unsigned r, void* to) { ext_take(r, to); unsigned short* h = (unsigned short*)to; for (int i = 0; i < EXT; ++i) if (h[i] != 0xffff && r == 2) { h[i] = 0xffff; break; } }, ext_put, OP1F_TAPE_UNDO_CHUNKS);
+        some_edits(4, 20, true);
+        if (way == 0 || way == 4) ok = ok && join(B, &others) == 1;
+        if (way == 1) ok = ok && join(B, &short_of) == 1;
+        if (way == 2) { ok = ok && join(B, &EXT_PART) == 1 && join(cards[2], &others) == 1; u_word[1] = 0xffff0000u | 7777u; }   // one that nobody marks
+        if (way == 3) { ok = ok && join(B, &EXT_PART) == 1 && join(cards[2], &others) == 1; u_word[1] = 0xffff0000u | 8192u; }   // one the storage has not
+        if (way == 4) { for (int i = 2; i < 6; ++i) ok = ok && join(cards[i], &others) == (i < 5 ? 1 : 0); ok = ok && line_has("four other packs"); }   // the one that holds them refused
+        memcpy(table, u_ext[u_live], sizeof table);
+        lines.clear();
+        ok = ok && flip(1) && held() == 0 && line_has("place 1 are not kept") && line_has(way == 2 ? "not in a state" : way == 3 ? "no tape has" : "another pack keeps audio");
+        parts_called = 0;
+        ok = ok && flip(0) && u_steps == 1 && u_live == 0 && parts_called == 0 && !memcmp(table, u_ext[0], sizeof table);      // the table as the unit's load left it
+        if (!ok) { fprintf(stderr, "way %d\n", way); break; }
+    }
+    check("undo part: every chunk held looked for in the map and in the parts' tables, one by one: one left over and nothing is kept, the live table untouched", ok);
+
     lent_unit(true); ok = join(cards[2], &words) == 1;
     some_edits(5, 20, true); undo(); std::string was = undo_state();
     u_word[3] = 0; for (int i = 0; i < 8; ++i) u_word[i] = 0x100u + (u32)i;
@@ -924,7 +1027,7 @@ static void the_undo_parts() {
     ok = true;
     for (int way = 0; way < 5; ++way) {
         lent_unit(way != 0); some_edits(3, 20); ok = ok && flip(1) && held() == 1;
-        Op1fTapeUndoPart more = EXT_PART; more.each = 2 * EXT * 4;
+        Op1fTapeUndoPart more = EXT_PART; more.each = 4 * EXT;
         if (way == 0) ok = ok && join(B, &EXT_PART) == 1;                        // joined late
         if (way == 1) ok = ok && join(B, &more) == 1;
         if (way == 2) ok = ok && join(B, 0) == 1;
@@ -956,23 +1059,82 @@ static void the_four_blocks() {
     list_load(0); ok = ok && fades_out.size() == 8; frame(); ok = ok && fades_out.size() == 8;
     ok = ok && flip(1) && fades_out.size() == 8;
     load_lost = true; ask(A, record(OP1F_TAPE_LOAD, 2)); frame(); frame(); load_lost = false; ok = ok && fades_out.size() == 8;
-    check("blocks: the four a load leaves behind given back once, on the display thread, behind the base's own loads only", ok);
+    check("blocks: the four a load leaves behind given back once, on the background worker, behind the base's own loads only", ok);
+
+    lent_unit();
+    saver_takes = -1;                                                            // the worker does not come round
+    ok = true; for (int i = 1; i <= 16; ++i) ok = ok && flip(2 - (i & 1)) && fades_out.size() == 4u + 4u * (u32)i && !line_has("stay taken");
+    ok = ok && flip(1) && fades_out.size() == 72 && line_has("19008 bytes");
+    worker_rank = 2; worker(); ok = ok && fades_out.size() == 72;                // raised by one of its jobs, or lent a higher thread's rank: not now
+    worker_rank = 1; saver_asked = true; worker(); ok = ok && fades_out.size() == 8;
+    ok = ok && flip(2) && flip(1) && fades_out.size() == 16 && saves == saves_by_key + 2;       // the worker never at its savers: in a sound's job
+    worker_runs = true; op1f_tape_fades_back(); worker_runs = false; ok = ok && fades_out.size() == 8;
+    saver_takes = 3; for (int i = 0; i < 4; ++i) ok = ok && flip(2 - (i & 1)) && fades_out.size() == 8;
+    check("blocks: sixteen loads' wait at most, given back only at the worker's own rank; more stay taken, with a line", ok);
+}
+
+// The tape left: its place, loop and settings as they are in use at the moment it goes, in its own document.
+static void the_tape_left() {
+    bool ok = true;
+    for (int how = 0; how < 12; ++how) {
+        fresh_unit();
+        if (how & 1) w_transport = 2;                                            // it plays
+        in_use["pos"] = number(4711); in_use["loop_in"] = number(88);            // moved, the worker not asked, or asked and behind its queue
+        if (how & 2) { model_notify(&saver_object); saver_left = 500; }
+        u32 what = how < 8 ? (u32)OP1F_TAPE_LOAD : (u32)OP1F_TAPE_NEW;
+        ok = ok && ask(A, record(what, 1, what == OP1F_TAPE_NEW ? "x" : "", how & 4 ? (u32)OP1F_TAPE_FOLLOW : 0u)) == 0;
+        frame();
+        ok = ok && state(A) == OP1F_TAPE_ASK_DONE && sleeps < 5 && tapes[0].doc["pos"].number == 4711 && tapes[0].doc["loop_in"].number == 88 && saves_by_key == 1;
+        ok = ok && (what == OP1F_TAPE_NEW || (read_at_load["pos"].number == 9001 && read_at_load["loop_in"].number == 51));
+        op1f_tape_ask_end(A); list_load(0); ok = ok && in_use["pos"].number == 4711;
+        if (!ok) { fprintf(stderr, "how %d\n", how); break; }
+    }
+    check("left: a load and a new tape leave the place, the loop and the settings as they were, at rest and playing, the worker asked before or not, in one frame", ok);
+
+    // The worker's turn in the middle of the switch: what is in use is one tape's there, the document the other's.
+    fresh_unit();
+    in_use["pos"] = number(4711); saver_takes = 30;
+    in_switch = [] { saver_asked = true; bool was = key_runs; key_runs = false; worker(); key_runs = was; };
+    ok = ask(A, record(OP1F_TAPE_LOAD, 1)) == 0; frame(); in_switch = 0;
+    ok = ok && state(A) == OP1F_TAPE_ASK_DONE && tapes[0].doc["pos"].number == 4711 && read_at_load["pos"].number == 9001 && saves == 1;
+    in_use["pos"] = number(333);
+    for (int i = 0; i < 3; ++i) frame();
+    ok = ok && saves == 2 && tapes[1].doc["pos"].number == 333 && tapes[0].doc["pos"].number == 4711 && tapes[1].doc["tempobpmdecimal"].number == 1001;
+    check("left: the worker's turn while the tape changes writes nothing, and is asked for again behind it", ok);
+
+    fresh_unit();
+    load_lost = true; ok = ask(A, record(OP1F_TAPE_LOAD, 1)) == 0; frame(); load_lost = false;
+    ok = ok && state(A) == OP1F_TAPE_ASK_FAILED && saver_shut == 0;
+    fresh_unit();
+    flush_left = -1; ok = ok && ask(A, record(OP1F_TAPE_LOAD, 1)) == 0; frame(); flush_left = 0;
+    saver_asked = true; worker(); ok = ok && state(A) == OP1F_TAPE_ASK_UNIT_BUSY && saves == 1 && tapes[0].doc["tempobpmdecimal"].number == 1234;
+    lent_unit(false); saver_takes = 30;
+    edits_in_lock = true; in_switch = [] { in_switch = 0; saver_asked = true; key_runs = false; worker(); key_runs = true; };   // its turn right before the copy finds work
+    ok = ok && ask(A, record(OP1F_TAPE_LOAD, 1, "", OP1F_TAPE_KEEP_UNDO)) == 0; frame(); edits_in_lock = false; edits_left = 0;
+    ok = ok && state(A) == OP1F_TAPE_ASK_UNIT_BUSY && w_tape == 0; in_use["pos"] = number(333); for (int i = 0; i < 3; ++i) frame();
+    ok = ok && saves == 2 && tapes[0].doc["pos"].number == 333;
+    check("left: behind a switch that did not come to its end the worker writes again, what it missed too", ok);
 }
 
 static void beside_another() {
     fresh_unit();
     bool ok = op1f_tape_aside() == 0;
-    op1f_tape_aside_say(0); Op1fCard stranger; memset(&stranger, 0, sizeof stranger); op1f_tape_aside_say(&stranger); ok = ok && op1f_tape_aside() == 0;
-    op1f_tape_aside_say(A); ok = ok && op1f_tape_aside() == 1;
+    op1f_tape_aside_say(0, 1); Op1fCard stranger; memset(&stranger, 0, sizeof stranger); op1f_tape_aside_say(&stranger, 1); ok = ok && op1f_tape_aside() == 0;
+    op1f_tape_aside_say(A, 1); ok = ok && op1f_tape_aside() == 1;
     told = [] { aside_in_changed = op1f_tape_aside(); };
     aside_in_changed = 9; key_runs = true; model_load(1, 0); key_runs = false;                   // a load of the owner's
     ok = ok && op1f_tape_aside() == 0;
-    op1f_tape_aside_say(A);                                                                  // a late word of the tape before
+    op1f_tape_aside_say(A, 1);                                                               // a late word of the tape before
     frame();
     check("aside: a card's word, ended by every load before the packs are told", ok && aside_in_changed == 0 && op1f_tape_aside() == 0);
-    told = [] { op1f_tape_aside_say(A); };
+    told = [] { op1f_tape_aside_say(A, 1); };
     ask(A, record(OP1F_TAPE_LOAD, 2)); frame(); frame();
     check("aside: said in the pack's changed it stays until the next load", op1f_tape_aside() == 1);
+    op1f_tape_aside_say(B, 0); ok = op1f_tape_aside() == 1;                                  // it said nothing
+    op1f_tape_aside_say(B, 7); op1f_tape_aside_say(A, 0); ok = ok && op1f_tape_aside() == 1;
+    op1f_tape_aside_say(B, 0); ok = ok && op1f_tape_aside() == 0;
+    op1f_tape_aside_say(A, 1); ok = ok && op1f_tape_aside() == 1; op1f_tape_aside_say(A, 0); ok = ok && op1f_tape_aside() == 0;
+    check("aside: a card takes its own word back while the tape stays loaded, never another's", ok);
 }
 
 static void the_list() {
@@ -991,6 +1153,57 @@ static void the_list() {
     *(u32*)(object + 4) = 3; ok = ok && at(1.5f, &p) == 0; w_list = 0; ok = ok && op1f_tape_list(&p) == 0;
     w_mode = w_screen = 0;
     check("list: 0 in another mode, on another screen, or while the mode's object is another's", ok);
+}
+
+static void list_shown(std::vector<u32> rows, float row) {                       // the unit's list on the screen as it stands
+    list_model.rows = rows; list_row(row); list_word(4) = 12;
+    *(u32**)(list_model.bytes + 0x60) = list_model.rows.data(); *(u32**)(list_model.bytes + 0x64) = list_model.rows.data() + rows.size();
+    w_list = list_model.bytes; w_mode = 12; w_screen = 50;
+}
+static bool shows(std::vector<u32> rows, float row) { return list_model.rows == rows && list_row() == row; }
+static void the_list_anew() {
+    fresh_unit();
+    list_shown({ 0, 1, 2, 3 }, 2.75f);
+    bool ok = ask(A, record(OP1F_TAPE_DELETE, 2)) == 0; frame();
+    ok = ok && shows({ 0, 1, 3 }, 2.5f) && list_model.did == "rows rows use3 ";                // the highlighted one's: the row that took its place
+    ok = ok && state(A) == OP1F_TAPE_ASK_DONE; op1f_tape_ask_end(A); list_model.did.clear();
+    ok = ok && ask(A, record(OP1F_TAPE_DELETE, 3)) == 0; frame(); op1f_tape_ask_end(A);
+    ok = ok && shows({ 0, 1 }, 1.5f); list_row(1.1f);
+    tapes[2].label = "back"; ok = ok && ask(A, record(OP1F_TAPE_LABEL, 1, "new")) == 0; frame(); op1f_tape_ask_end(A);
+    ok = ok && shows({ 0, 1, 2 }, 1.5f);
+    list_shown({ 0, 1, 2 }, 2.5f); ok = ok && ask(A, record(OP1F_TAPE_DELETE, 1)) == 0; frame(); op1f_tape_ask_end(A);
+    ok = ok && shows({ 0, 2 }, 1.5f);                                                          // one above it: it stays on its tape
+    check("list: a delete and a name make the rows anew, the highlight on its tape, or on a row that is there", ok);
+
+    fresh_unit();
+    list_shown({ 0, 1, 2, 3 }, 3.5f); list_model.added = 2;
+    ok = hide(A, 0x08) == 1 && shows({ 0, 1, 2, 8, 9 }, 3.5f) && list_model.did == "rows rows use8 ";
+    list_row(4.5f); list_model.did.clear();
+    ok = ok && hide(A, 0x08) == 1 && list_model.did.empty() && hide(B, 0x08) == 1 && list_model.did.empty();   // the same places: nothing new
+    ok = ok && hide(A, 0x02) == 1 && shows({ 0, 2, 8, 9 }, 3.5f) && hide(A, 0) == 1 && hide(B, 0) == 1 && shows({ 0, 1, 2, 3, 8, 9 }, 5.5f);
+    list_row(1.5f); ok = ok && ask(A, record(OP1F_TAPE_LOAD, 1)) == 0; list_model.did.clear(); frame(); ok = ok && shows({ 0, 1, 2, 3, 8, 9 }, 1.5f) && list_model.did == "rows rows use1 ";
+    check("list: a change of the hidden places and a load too; a pack's own rows behind them, the highlight held there as well", ok);
+
+    ok = true;
+    for (u32 step = 0; step < 3; ++step)
+        for (u32 gone = 1; gone < 3; ++gone) {
+            fresh_unit();
+            list_shown({ 0, 1, 2, 3 }, 1.5f); list_word(0x58) = step;                          // the second's being named or deleted
+            ok = ok && ask(A, record(OP1F_TAPE_DELETE, gone)) == 0; frame();
+            ok = ok && list_word(0x58) == (gone == 1 ? 0 : step) && (list_model.did.find("step0") != std::string::npos) == (gone == 1 && step != 0);
+        }
+    check("list: a name or a delete begun there is given up when its tape is gone, and only then", ok);
+
+    fresh_unit();
+    for (int i = 0; i < 4; ++i) tapes[i].type = i == 2 ? 1 : 0;
+    list_model.type = 1; list_shown({ 2 }, 0.5f);
+    ok = ask(A, record(OP1F_TAPE_DELETE, 2)) == 0; frame(); ok = ok && shows({}, 0.5f) && list_model.did == "rows use- ";
+    fresh_unit();
+    list_shown({ 0, 1, 2, 3 }, 0.5f); w_mode = 3;
+    ok = ok && ask(A, record(OP1F_TAPE_DELETE, 2)) == 0 && hide(A, 2) == 1; frame(); ok = ok && list_model.did.empty();
+    w_mode = 12; list_word(4) = 3; key_wakes(); ok = ok && hide(A, 4) == 1 && list_model.did.empty() && list_stale == 0;
+    check("list: none left of the type shown: no row; in another mode nothing is made", ok);
+    w_mode = w_screen = 0; w_list = 0;
 }
 
 static void the_input_count() {
@@ -1016,7 +1229,7 @@ int main() {
         cards.push_back(&card_store[i]);
     }
     A = cards[0]; B = cards[1];
-    the_take(); the_load(); the_follow(); the_rest_of_the_asks(); the_end(); hidden_places(); beside_another(); the_undo(); the_undo_room(); the_undo_parts(); the_four_blocks(); the_list(); the_input_count();
+    the_take(); the_load(); the_follow(); the_rest_of_the_asks(); the_end(); hidden_places(); beside_another(); the_undo(); the_undo_room(); the_undo_parts(); the_four_blocks(); the_list(); the_list_anew(); the_input_count();
     printf("tape asks host test: %s\n", failed ? "FAILED" : "ok");
     return failed ? 1 : 0;
 }

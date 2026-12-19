@@ -3822,16 +3822,20 @@ extern "C" const unsigned op1f_seqhost_1 OP1F_NAMED("op1f_seqhost_1");
 //      an ask, this card's or another's, a capture (base 71) or a write (base 72) waits or runs: one at a time on the
 //      unit; while an ask waits or runs, theirs answer their own BUSY. The base keeps a copy of the record.
 //   2. Once taken it waits for the key thread's next turn. While a LOAD or a NEW runs, the screen stands still, the picture
-//      before the load on it, and no pack's frame function is called; the sound goes on, the tape is stopped.
-//   3. LOAD: the tape at `place` is loaded by the unit's own load. A tape that plays is stopped by it. The base first waits
-//      until the unit has written what the tape left holds. The screen stays the one it was. A tape loaded gives each
-//      pack its `changed`, OP1F_KEPT_LOADED, as any load does.
+//      before the load on it, and no pack's frame function is called; the sound goes on, the tape is stopped. Where the
+//      unit still has work of its own with the tape (an edit, the audio of a recording just stopped, its document being
+//      written) the base waits for that first, a second at most, with the screen and the frame functions running.
+//   3. LOAD: the tape at `place` is loaded by the unit's own load. A tape that plays is stopped by it. The tape left keeps
+//      everything as it is at that moment: its loop, its tempo, its mixer, the packs' values, and its position, which is
+//      the one it stands at; of a tape that played, where it was stopped. The screen stays the one it was. A tape loaded
+//      gives each pack its `changed`, OP1F_KEPT_LOADED, as any load does.
 //      OP1F_TAPE_FOLLOW: the tape loaded takes the tempo, the metronome, the sync and the tape type of the tape left, and
 //      keeps them from then on as its own. Everything else of it (the place, the loop, the mixer, the master) is its own.
 //   4. NEW: an empty tape in the first free place of the list, with `label`, of the type of the tape loaded now, then loaded
 //      as the list's own new tape is: the tempo in use stays. Each pack's `changed` tells OP1F_KEPT_MADE.
 //   5. DELETE: the tape at `place` is deleted as the list deletes one. LABEL: the tape at `place` is named `label`.
-//      Neither touches the loaded tape's sound or stops it.
+//      Neither touches the loaded tape's sound or stops it. While the unit's tape list is on the screen its rows are made
+//      anew behind every ask that is done, the highlight on the tape it was on, or on the same row where that tape is gone.
 //   6. op1f_tape_ask_state(card, &place), from any thread: the card's state. DONE for a LOAD and a NEW comes only once the
 //      packs' `changed` has told the load. `place` (may be 0) gets the place the ask was about, for a NEW the place made once
 //      it is done; 0xffffffff before that and for a card with no ask.
@@ -3846,12 +3850,14 @@ extern "C" const unsigned op1f_seqhost_1 OP1F_NAMED("op1f_seqhost_1");
 //      place (bits 0 to 7), in place of what the card said before; 0 for none. 1: held until the card's next word or the
 //      next start. 0: refused (not from its frame function, or a bit above 7). The loaded tape's row is always there. The
 //      unit still counts a hidden place as taken, and after a delete in the list it loads a hidden tape only when no
-//      other is there. The list on the screen is as it was made: a word said meanwhile shows when it is made next.
+//      other is there. A list on the screen is made anew when the places left out change.
 //      op1f_tape_hidden(), from any thread: every card's bits together.
-//  10. op1f_tape_aside_say(card): the loaded tape stands beside another one (a draft's beside its master's, say). From the
-//      pack's `changed` when a load is told, or its frame function. Each load of a tape ends the word, before any
-//      `changed` is called. op1f_tape_aside(), from any thread: 1 while it is said. A pack that shows or keeps something of
-//      the loaded tape asks it in its frame function, where every `changed` of the load has run.
+//  10. op1f_tape_aside_say(card, aside): 1, the loaded tape stands beside another one (a draft's beside its master's, say);
+//      0, it does not any more, as when the pack made it a tape like any other while it stays loaded. From the pack's
+//      `changed` when a load is told, or its frame function. The word is the card's own: 0 takes back what that card said
+//      and nothing of another's, for a pack knows its own pairs of tapes only. Each load of a tape ends every card's word,
+//      before any `changed` is called. op1f_tape_aside(), from any thread: 1 while any card says so. A pack that shows or
+//      keeps something of the loaded tape asks it in its frame function, where every `changed` of the load has run.
 //  11. op1f_tape_list(&place), from the pack's frame function: 1 while the unit's tape list is on the screen, `place` (may
 //      be 0) the highlighted row's, 0 to 7; 8 and more for a row another pack added, 0xffffffff for none. 0 otherwise.
 //  12. op1f_input_events(), from any thread: a count that goes up by one at every key down and every knob's turn the unit
@@ -3880,10 +3886,15 @@ extern "C" const unsigned op1f_seqhost_1 OP1F_NAMED("op1f_seqhost_1");
 //      each undo step. The base calls `take` for each record of the tape left and `put` for each when they go back, on
 //      the key thread with the tape's lock held: they copy `each` bytes and do nothing else. `take(0, to)` is also
 //      called behind a load, for the compare: what the pack has loaded itself is in its record 0 by then.
-//      OP1F_TAPE_UNDO_CHUNKS says that the pack keeps audio of the tape with the steps, in chunks of the tape's storage
-//      that it marks as held where the unit does. While any record has such chunks and no part says so, no history of
-//      that tape is kept: a step back would lose that audio. 1: held, until the pack's next word, or 0 for `part`. 0,
-//      with a line: refused, or an ask runs. A history held under another set of parts is not put back.
+//      1: held, until the pack's next word, or 0 for `part`. 0, with a line: refused, or an ask runs. A history held
+//      under another set of parts is not put back. Four packs may have a part; the fifth is refused, says it again in
+//      later frames if it likes, and until then its bytes are not kept: without chunks of its own its part of a step is
+//      then lost behind a switch, so such a pack empties or rebuilds it at the load.
+//      OP1F_TAPE_UNDO_CHUNKS, for a pack that keeps audio of the tape in chunks of the tape's own storage, marked as held
+//      where the unit marks its own: the part's bytes are then half-words and nothing else, each the number of a chunk
+//      that record holds (0 to 8,191) or 0xffff for none. The base holds every mark of every record against the unit's
+//      map and these tables, chunk by chunk. One mark that neither names, and no history of that tape is kept, with a
+//      line: a step back would lose the audio under it. So such audio is safe whoever joined a part, refused or not.
 //
 // The mark of a base that offers the names (a constant 1; its address is not 0 there). A pack that also runs on an
 // older base takes the mark and the names as optional (weak) ones:
@@ -3918,7 +3929,7 @@ extern "C" int op1f_tape_ask_state(const Op1fCard* card, unsigned* place) OP1F_N
 extern "C" void op1f_tape_ask_end(const Op1fCard* card) OP1F_NAMED("op1f_tape_ask_end");
 extern "C" int op1f_tape_hide(const Op1fCard* card, unsigned places) OP1F_NAMED("op1f_tape_hide");
 extern "C" unsigned op1f_tape_hidden(void) OP1F_NAMED("op1f_tape_hidden");
-extern "C" void op1f_tape_aside_say(const Op1fCard* card) OP1F_NAMED("op1f_tape_aside_say");
+extern "C" void op1f_tape_aside_say(const Op1fCard* card, int aside) OP1F_NAMED("op1f_tape_aside_say");
 extern "C" int op1f_tape_aside(void) OP1F_NAMED("op1f_tape_aside");
 extern "C" int op1f_tape_list(unsigned* place) OP1F_NAMED("op1f_tape_list");
 extern "C" unsigned op1f_input_events(void) OP1F_NAMED("op1f_input_events");
@@ -3930,7 +3941,7 @@ struct Op1fTapeUndoPart {
     unsigned each;                                   // what it keeps for one record: a multiple of 4, 262,144 at most
     void (*take)(unsigned record, void* to);         // its bytes of undo record 0 to 7 into `to`
     void (*put)(unsigned record, const void* from);  // and back
-    unsigned flags;                                  // 0 or OP1F_TAPE_UNDO_CHUNKS
+    unsigned flags;                                  // 0, or OP1F_TAPE_UNDO_CHUNKS: its bytes are half-words, a chunk's number or 0xffff each
 };                                                   // 20 bytes
 extern "C" int op1f_tape_undo_room(const Op1fCard* card, void* buffer, unsigned bytes) OP1F_NAMED("op1f_tape_undo_room");
 extern "C" int op1f_tape_undo_part(const Op1fCard* card, const Op1fTapeUndoPart* part) OP1F_NAMED("op1f_tape_undo_part");

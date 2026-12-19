@@ -112,6 +112,7 @@ op1f_boot_table:
     .long 0x00000012, 0x8fcc1734, op1f_keeps_import_check, 0xfbd91a5a, 0    /* A call to ours, which makes the firmware's call with the registers as they came and, when the check takes the sound, puts back the members of the base and of packs that it left out. */
     .long 0x00000012, 0x8c0d7246, op1f_tape_row, 0x091cf3ee, 0    /* A call to ours, which makes the firmware's call and, where a tape is there, answers as for a place with none while a pack hides it and it is not the loaded one; with nothing hidden, the firmware's answer. */
     .long 0x00000012, 0x8c0d865c, op1f_tape_next_stub, 0xe5548b90, 0    /* A call to our stub, which does the load and, while a pack hides a place, picks the tape to load next in the firmware's order without the hidden ones; with nothing hidden, or no other tape there, the firmware's pick. */
+    .long 0x00080014, 0x8c0c1b1c, op1f_tape_saver, 0xb0587296, op1f_tape_saver_room    /* A jump to ours, which runs the firmware's function (through a trampoline) unless a tape load a pack asked for is under way: then nothing is written, and it is asked for again behind the load. The base calls the function itself right before such a load, for the tape left. Here ours also gives back the memory such a load left behind. */
 .size op1f_boot_table, .-op1f_boot_table
 .global op1f_boot_table_end
 .type op1f_boot_table_end, STT_OBJECT

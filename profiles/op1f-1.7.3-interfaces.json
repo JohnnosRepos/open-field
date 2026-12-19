@@ -261,7 +261,7 @@
    "name": "heap_give",
    "group": "memory",
    "what": "Gives a block of heap 0 of the C runtime back: takes the block's address; gives back nothing. Found beside the unit's own takes of such blocks (`0x8fcc53d8`, a size in bytes; a pair of them at `0x8c0522f0` and `0x8c052342`). Our code gives back the four blocks whose addresses the unit kept in the words at `0x0802fe70` before a tape load the base made for a pack, once those words name others (`op1f_tape_ask`).",
-   "thread": "It takes no lock. Ours: the display thread, with the interrupts masked around each call, as where the base takes a block of that heap (`0x8fcc5a68`)."
+   "thread": "It takes no lock and waits for nothing, so a higher thread may have been stopped inside the heap. Ours: the background worker alone, at its own rank, the lowest that uses this heap: while it runs, no thread is ready and so none is inside; the interrupts are masked around each call, one block at a time."
   },
   "0x8c040298": {
    "name": "parse_svg",
@@ -909,13 +909,13 @@
    "name": "tape_saver",
    "group": "tape",
    "what": "The tape's saver: an object of the firmware's, made at the first call and the same at every call after. Hand it to `notify` to have the tape saved.",
-   "thread": "Ours: the display thread."
+   "thread": "Ours: the display thread, and the key thread around a tape load a pack asked for."
   },
   "0x8fca1ed2": {
    "name": "notify",
    "group": "tape",
    "what": "Marks a saver to save and wakes the background worker, which then saves. It does not wait.",
-   "thread": "Ours: the display thread."
+   "thread": "Ours: the display thread, and the key thread behind a tape load a pack asked for."
   },
   "0x8fcacea0": {
    "name": "root_child",
@@ -1120,6 +1120,24 @@
    "group": "tapes",
    "what": "Makes an empty tape's files at a place: takes the place, the tape type and 1. No tape may be loaded: our code calls `tape_eject` first.",
    "thread": "Ours: the key thread."
+  },
+  "0x8c0d719c": {
+   "name": "list_rows",
+   "group": "tapes",
+   "what": "Makes the rows of the tape list on the screen anew: takes the list's object and a word. 0 leaves the highlighted row's number as it stands in the object (it must be one that is there, or the first); 1 puts it on the loaded tape's row.",
+   "thread": "Ours: the key thread, the list's own."
+  },
+  "0x8c0d6e88": {
+   "name": "list_use",
+   "group": "tapes",
+   "what": "Shows on the tape list how much of the highlighted tape is used: takes the list's object. Nothing with no row.",
+   "thread": "Ours: the key thread."
+  },
+  "0x8c0d6d92": {
+   "name": "list_step",
+   "group": "tapes",
+   "what": "The step the tape list is at: takes the list's object and 0 for its rows, 1 for a name being typed, 2 for a delete being confirmed.",
+   "thread": "Ours: the key thread, with 0, when the tape being named or deleted there is gone."
   },
   "0x8c0d8560": {
    "name": "list_pick",

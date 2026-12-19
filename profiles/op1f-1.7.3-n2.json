@@ -779,6 +779,13 @@
    "sum": "0xe5548b90",
    "group": "base",
    "name": "In the tape list's delete: the load of the list's tape type and the call that picks the tape to load next."
+  },
+  {
+   "address": "0x8c0c1b1c",
+   "length": 8,
+   "sum": "0xb0587296",
+   "group": "base",
+   "name": "The entry of the function that writes what is in use (the tape's position, its loop, the tempo, the mixer) into the tape's document."
   }
  ],
  "image": [
@@ -1521,6 +1528,14 @@
      "form": "call",
      "target": "op1f_tape_next_stub",
      "does": "A call to our stub, which does the load and, while a pack hides a place, picks the tape to load next in the firmware's order without the hidden ones; with nothing hidden, or no other tape there, the firmware's pick."
+    },
+    {
+     "address": "0x8c0c1b1c",
+     "form": "jump",
+     "target": "op1f_tape_saver",
+     "room": "op1f_tape_saver_room",
+     "copies": 8,
+     "does": "A jump to ours, which runs the firmware's function (through a trampoline) unless a tape load a pack asked for is under way: then nothing is written, and it is asked for again behind the load. The base calls the function itself right before such a load, for the tape left. Here ours also gives back the memory such a load left behind."
     }
    ]
   }
