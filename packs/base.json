@@ -258,7 +258,8 @@
     "op1f_guest_run",
     "op1f_guest_bends",
     "op1f_guest_show",
-    "op1f_seqhost_1"
+    "op1f_seqhost_1",
+    "op1f_input_engines_1"
   ],
   "pictures": [
     {
