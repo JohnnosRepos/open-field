@@ -1,4 +1,4 @@
-// After base 82: tapes loaded, made, named, deleted and hidden by a pack (module/build_r6e_card.h, "Tapes asked for by a
+// Base 84: tapes loaded, made, named, deleted and hidden by a pack (module/build_r6e_card.h, "Tapes asked for by a
 // pack", says the interface and its rules). Nothing in it is made for one pack.
 //
 // An ask (op1f_tape_ask) is taken on the display thread, inside the pack's frame function, and run by the key thread, the

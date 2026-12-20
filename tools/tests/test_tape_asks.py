@@ -186,7 +186,7 @@ class TapesAskedFor(unittest.TestCase):
         self.assertIn("const unsigned op1f_tape_asks_1 = 1;", unit)
 
     def test_the_header_block(self):
-        text = between(load("module", "build_r6e_card.h"), "// After base 82: tapes asked for by a pack", "\n// Base ")   # to the next part, or the end
+        text = between(load("module", "build_r6e_card.h"), "// Base 84: tapes asked for by a pack", "\n// Base ")   # to the next part, or the end
         self.assertEqual(sorted(set(re.findall(r'OP1F_NAMED\("(\w+)"\)', text))), sorted(NAMES))
         self.assertIn('extern "C" const unsigned op1f_tape_asks_1 OP1F_NAMED("op1f_tape_asks_1");', text)      # strong: a pack adds the weak
         self.assertIn("enum { OP1F_TAPE_LOAD = 1, OP1F_TAPE_NEW = 2, OP1F_TAPE_DELETE = 3, OP1F_TAPE_LABEL = 4 };", text)

@@ -114,8 +114,9 @@ Starting with base 33, new capabilities are added without incrementing the level
 | 82 | [A label in the unit's lists](level-8.md#a-label-in-the-lists-base-82): a sequencer, an effect (a layer too), a synth engine, an LFO layer or a drum engine may carry a `label`, the text its row shows in the unit's list in place of its name, which stays what identifies it everywhere else; the base leaves aside, with a line, a label another row of the list shows or is named so, and an older base shows the name | none |
 | 82 | [What each pack costs, for packs](#base-75-what-each-pack-costs-on-a-page): `op1f_usage_of` and `op1f_usage_all` exported, with a sequencer's `seq_ticks` | `op1f_usage_1` |
 | 82 | [On-demand working memory](level-6.md#on-demand-working-memory) requested and released from a pack's frame function | `op1f_memory_dynamic_1` |
-| after 82 | [Tapes asked for by a pack](#after-base-82-tapes-asked-for-by-a-pack): `op1f_tape_ask` loads, makes, deletes or names one of the unit's tapes for a pack; `op1f_tape_hide` leaves places out of the unit's tape list; `op1f_tape_aside` tells whether a pack said the loaded tape stands beside another; `op1f_tape_list` the list's highlighted row; `op1f_input_events` counts the key downs and turns, whoever took them; `op1f_tape_undo_room` lends the memory in which the undo steps of a tape are kept over such a load | `op1f_tape_asks_1` (imported weak) |
-| 84 (not released) | [A full disk and the tapes](#base-84-a-full-disk-and-the-tapes): a tape's map is replaced only by one that was written whole; `op1f_tape_unsaved` says the same of a pack's own file beside it | none: the name is imported weak |
+| 84 | [Hosting other packs' sequencers](level-5.md#hosting-other-packs-sequencers): `op1f_seq_other` gives a sequencer the other packs' sequencers one by one; `op1f_guest_tick`, `op1f_guest_key` and `op1f_guest_run` call one of them inside its own, the notes going to its sink | `op1f_seqhost_1` (imported weak) |
+| 84 | [Tapes asked for by a pack](#base-84-tapes-asked-for-by-a-pack): `op1f_tape_ask` loads, makes, deletes or names one of the unit's tapes for a pack; `op1f_tape_hide` leaves places out of the unit's tape list; `op1f_tape_aside` tells whether a pack said the loaded tape stands beside another; `op1f_tape_list` the list's highlighted row; `op1f_input_events` counts the key downs and turns, whoever took them; `op1f_tape_undo_room` lends the memory in which the undo steps of a tape are kept over such a load | `op1f_tape_asks_1` (imported weak) |
+| 84 | [A full disk and the tapes](#base-84-a-full-disk-and-the-tapes): a tape's map is replaced only by one that was written whole; `op1f_tape_unsaved` says the same of a pack's own file beside it | none: the name is imported weak |
 
 A pack with a card does not need to list `base` in its recipe's `works_with`—the level mark handles that dependency. The four packs in [open-field-packs](https://github.com/LaP0573/open-field-packs) (`8 tracks`, `fx train`, `lfo`, and `sidechain`) only list each other in `works_with` for symbols they exchange directly (`8 tracks` with `sidechain`, and `fx train` with `lfo`).
 
@@ -592,7 +593,7 @@ static unsigned places_of_mine() {
 }
 ```
 
-### After base 82: tapes asked for by a pack
+### Base 84: tapes asked for by a pack
 
 A pack may ask the base to load one of the unit's tapes, to make an empty one, to delete one or to name one, as the unit's own tape list does. It may also leave places out of that list, say that the loaded tape stands beside another one, and learn whether any key or knob came between two moments. No new level and no new kind of ask: this part only adds names behind the earlier bases'. A place is 0 to 7, as `op1f_tape_place` ([base 79](#base-79-the-tapes-on-the-unit-and-sub-folders)) counts them.
 

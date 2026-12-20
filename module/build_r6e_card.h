@@ -3733,7 +3733,7 @@ static_assert(sizeof(Op1fSequencerLabelled) == OP1F_SEQUENCER_LABEL_BYTES && OP1
               sizeof(Op1fDrumEngineLabelled) == OP1F_DRUM_ENGINE_LABEL_BYTES && OP1F_PLACE_IN(Op1fDrumEngineLabelled, label) == OP1F_DRUM_ENGINE_LABEL_AT,
               "a label stands behind each kind's latest form");
 
-// After base 82. Sequencers hosted by a sequencer (seqhost, module/build_r6_seq.cpp). Up to here every declaration and
+// Base 84. Sequencers hosted by a sequencer (seqhost, module/build_r6_seq.cpp). Up to here every declaration and
 // value is the earlier bases' (base 82's label last); this part only adds behind it. Names only: no new level or kind
 // of ask, no word of a card changes, and a pack that does not call them is not touched.
 //
@@ -3806,7 +3806,7 @@ extern "C" int op1f_guest_show(const Op1fCard* card, const Op1fSequencer* guest)
 //   (the same for op1f_guest_tick, op1f_guest_key, op1f_guest_run, op1f_guest_bends and op1f_guest_show)
 extern "C" const unsigned op1f_seqhost_1 OP1F_NAMED("op1f_seqhost_1");
 
-// After base 82: tapes asked for by a pack (module/build_b83_tape_asks.cpp). Up to here every word is the earlier
+// Base 84: tapes asked for by a pack (module/build_b83_tape_asks.cpp). Up to here every word is the earlier
 // bases' (the sequencers hosted last); this part only adds behind it. No new level or kind of ask.
 //
 // A pack asks the base to load one of the unit's tapes, to make an empty one, to delete one or to name one, as the
