@@ -137,6 +137,8 @@ Sending a change: [CONTRIBUTING.md](CONTRIBUTING.md). Coding assistants: [AGENTS
   <a href="https://github.com/JohnnosRepos"><img src="https://github.com/JohnnosRepos.png?size=96" width="48" height="48" alt="JohnnosRepos" title="JohnnosRepos"></a>
   <a href="https://github.com/kimoin"><img src="https://github.com/kimoin.png?size=96" width="48" height="48" alt="kimoin" title="kimoin"></a>
   <a href="https://github.com/klaut"><img src="https://github.com/klaut.png?size=96" width="48" height="48" alt="klaut" title="klaut"></a>
+  <a href="https://github.com/krikorparis"><img src="https://github.com/krikorparis.png?size=96" width="48" height="48" alt="krikorparis" title="krikorparis"></a>
+  <a href="https://github.com/Mainmeat"><img src="https://github.com/Mainmeat.png?size=96" width="48" height="48" alt="Mainmeat" title="Mainmeat"></a>
   <a href="https://github.com/matmat3001"><img src="https://github.com/matmat3001.png?size=96" width="48" height="48" alt="matmat3001" title="matmat3001"></a>
   <a href="https://github.com/mdunlap"><img src="https://github.com/mdunlap.png?size=96" width="48" height="48" alt="mdunlap" title="mdunlap"></a>
   <a href="https://github.com/midnightops94"><img src="https://github.com/midnightops94.png?size=96" width="48" height="48" alt="midnightops94" title="midnightops94"></a>
@@ -150,6 +152,7 @@ Sending a change: [CONTRIBUTING.md](CONTRIBUTING.md). Coding assistants: [AGENTS
   <a href="https://github.com/slowmagic222"><img src="https://github.com/slowmagic222.png?size=96" width="48" height="48" alt="slowmagic222" title="slowmagic222"></a>
   <a href="https://github.com/sxvghd"><img src="https://github.com/sxvghd.png?size=96" width="48" height="48" alt="sxvghd" title="sxvghd"></a>
   <a href="https://github.com/THRPYTHRPY"><img src="https://github.com/THRPYTHRPY.png?size=96" width="48" height="48" alt="THRPYTHRPY" title="THRPYTHRPY"></a>
+  <a href="https://github.com/vehka"><img src="https://github.com/vehka.png?size=96" width="48" height="48" alt="vehka" title="vehka"></a>
 </p>
 <!-- thanks:end -->
 

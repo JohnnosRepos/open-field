@@ -755,6 +755,62 @@
    "sum": "0xfbd91a5a",
    "group": "base",
    "name": "In the taking in of a drum kit copied onto the unit's disk: the call of the check of the sound's document."
+  },
+  {
+   "address": "0x8c0d7246",
+   "length": 8,
+   "sum": "0x091cf3ee",
+   "group": "base",
+   "name": "In the function that makes the rows of the tape list, once a place: the call of the test that says the place holds no tape."
+  },
+  {
+   "address": "0x8c0d865c",
+   "length": 8,
+   "sum": "0xe5548b90",
+   "group": "base",
+   "name": "In the tape list's delete: the load of the list's tape type and the call that picks the tape to load next."
+  },
+  {
+   "address": "0x8c0c1b1c",
+   "length": 8,
+   "sum": "0xb0587296",
+   "group": "base",
+   "name": "The entry of the function that writes what is in use (the tape's position, its loop, the tempo, the mixer) into the tape's document."
+  },
+  {
+   "address": "0x8d4fb41a",
+   "length": 8,
+   "sum": "0x6fcbf8b4",
+   "group": "base",
+   "name": "In the copy of a tape, where its map is opened to be read: the call of the disk's open."
+  },
+  {
+   "address": "0x8fc221da",
+   "length": 8,
+   "sum": "0x6fcbf8b4",
+   "group": "base",
+   "name": "In the opening of a tape's map, to read it and to write it: the call of the disk's open."
+  },
+  {
+   "address": "0x8fc22e44",
+   "length": 8,
+   "sum": "0x819b1972",
+   "group": "base",
+   "name": "In the writing of a tape's map: the rename of the temporary file over the good one, with the hand-over of its second path."
+  },
+  {
+   "address": "0x8c0d79cc",
+   "length": 8,
+   "sum": "0x38d9668c",
+   "group": "base",
+   "name": "The entry of the tape list's new tape."
+  },
+  {
+   "address": "0x8c0d838c",
+   "length": 8,
+   "sum": "0x7a196008",
+   "group": "base",
+   "name": "The entry of the tape list's copy of a tape."
   }
  ],
  "image": [
@@ -1485,6 +1541,60 @@
      "form": "call",
      "target": "op1f_keeps_import_check",
      "does": "A call to ours, which makes the firmware's call with the registers as they came and, when the check takes the sound, puts back the members of the base and of packs that it left out."
+    },
+    {
+     "address": "0x8c0d7246",
+     "form": "call",
+     "target": "op1f_tape_row",
+     "does": "A call to ours, which makes the firmware's call and, where a tape is there, answers as for a place with none while a pack hides it and it is not the loaded one; with nothing hidden, the firmware's answer."
+    },
+    {
+     "address": "0x8c0d865c",
+     "form": "call",
+     "target": "op1f_tape_next_stub",
+     "does": "A call to our stub, which does the load and, while a pack hides a place, picks the tape to load next in the firmware's order without the hidden ones; with nothing hidden, or no other tape there, the firmware's pick."
+    },
+    {
+     "address": "0x8c0c1b1c",
+     "form": "jump",
+     "target": "op1f_tape_saver",
+     "room": "op1f_tape_saver_room",
+     "copies": 8,
+     "does": "A jump to ours, which runs the firmware's function (through a trampoline) unless a tape load a pack asked for is under way: then nothing is written, and it is asked for again behind the load. The base calls the function itself right before such a load, for the tape left. Here ours also gives back the memory such a load left behind."
+    },
+    {
+     "address": "0x8d4fb41a",
+     "form": "call",
+     "target": "op1f_map_open",
+     "does": "The same call to ours in the copy of a tape, which would else leave the map and the recordings out of the copy."
+    },
+    {
+     "address": "0x8fc221da",
+     "form": "call",
+     "target": "op1f_map_open",
+     "does": "A call to ours, which makes the same call, and once more when the answer is the handle 0: the firmware takes a 0 for no file, so the map is handed over with another handle and the 0 is closed."
+    },
+    {
+     "address": "0x8fc22e44",
+     "form": "call",
+     "target": "op1f_map_swap",
+     "does": "A call to ours, which reads the temporary file back and renames it over the good map only when it holds the map in memory, whole; else it removes the temporary, keeps the good map and says so in the log."
+    },
+    {
+     "address": "0x8c0d79cc",
+     "form": "jump",
+     "target": "op1f_map_new",
+     "room": "op1f_map_new_room",
+     "copies": 8,
+     "does": "A jump to ours, which runs the firmware's function (through a trampoline) unless under 2 MiB are free on the disk and another tape is there: then nothing is begun and the screen says DISK FULL."
+    },
+    {
+     "address": "0x8c0d838c",
+     "form": "jump",
+     "target": "op1f_map_copy",
+     "room": "op1f_map_copy_room",
+     "copies": 8,
+     "does": "A jump to ours, which runs the firmware's function (through a trampoline) unless under 2 MiB are free on the disk: then nothing is begun and the screen says DISK FULL."
     }
    ]
   }

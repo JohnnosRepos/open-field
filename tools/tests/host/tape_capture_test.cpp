@@ -45,6 +45,8 @@ static unsigned wanted;                                  // the stages' words a 
 extern "C" void op1f_stages_want(unsigned places) { wanted = places; }
 static int write_busy;                                   // the tape write's answer (base 72): 1 while a write waits or runs
 extern "C" int op1f_tape_write_busy(void) { return write_busy; }
+static int ask_busy;                                     // and a pack's ask for a tape (module/build_b83_tape_asks.cpp)
+extern "C" int op1f_tape_ask_busy(void) { return ask_busy; }
 
 #include "../../../module/build_b56_tape_gain.cpp"
 #include "../../../module/build_b71_tape_capture.cpp"

@@ -1,6 +1,21 @@
 {
   "changes": [
     {
+      "version": 84,
+      "release": "0.55",
+      "date": "2026-12-20",
+      "items": [
+        "New pack: scratch tape gives each of your tapes a draft tape, one tap of the tape key away. It needs this version.",
+        "A full disk no longer empties a tape when you load another one, copy or delete one, open the disk mode or switch off.",
+        "If a red notice says DISK FULL: TAPE NOT SAVED, delete a sound on the unit with that tape still loaded and it's saved by itself. Don't use disk mode.",
+        "If you have 8 tracks, update it to 24 as well: older versions save the tape in their own way, and a full disk can still damage it.",
+        "With many packs on the unit there's more working memory for the big ones, about 21 MB more on a unit with 49 packs.",
+        "For pack makers: your pack can load, make, name, hide and delete tapes, and keep the undo steps across a switch (mark op1f_tape_asks_1).",
+        "For pack makers: a sequencer can play other packs' sequencers as parts of its own (op1f_seq_other, op1f_guest_tick).",
+        "For pack makers: op1f_tape_unsaved says that a file your pack keeps beside a tape isn't saved yet, and the red notice covers it too."
+      ]
+    },
+    {
       "version": 82,
       "release": "0.54",
       "date": "2026-12-17",

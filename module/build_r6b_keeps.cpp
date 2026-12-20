@@ -372,6 +372,22 @@ static void (*const r18_none_drum_changed)(unsigned where, unsigned which, unsig
 extern "C" void op1f_drum_changed(unsigned where, unsigned which, unsigned how) OP1F_NAMED("op1f_drum_changed") __attribute__((weak));
 #endif
 
+// Behind base 82: tapes asked for by a pack (module/build_b83_tape_asks.cpp): a pack's word of the loaded tape ended, right
+// before a load of a tape is told. Weak: away, nothing is called.
+#if defined(OP1F_HOST)
+static void (*const b83_none_aside_clear)() = 0;
+#define op1f_tape_aside_clear (*b83_none_aside_clear)
+#define op1f_tape_fades_back (*b83_none_aside_clear)
+#else
+extern "C" void op1f_tape_aside_clear(void) OP1F_NAMED("op1f_tape_aside_clear") __attribute__((weak));
+extern "C" void op1f_tape_fades_back(void) OP1F_NAMED("op1f_tape_fades_back") __attribute__((weak));
+#endif
+// And where the background worker reads a sound's file: the memory a tape load of that unit's left behind, given back
+// there too. It does nothing on another thread, nor while the worker runs at another rank than its own (the kit's job).
+static void tape_blocks_back() {
+    if (&op1f_tape_fades_back != 0) op1f_tape_fades_back();
+}
+
 // Base 65: the more unit's (module/build_b64_more.h): the member op1f_more of a sound loaded or of the start handed to
 // it, and its frame. Weak: away, nothing is called. And its call of this unit, op1f_keeps_more_set, below.
 #if defined(OP1F_HOST)
@@ -1391,6 +1407,7 @@ static void waiting_take(u32 kind, const void* json) {
 // Stands in for the synth's preset read, before the firmware keeps only the members it knows.
 extern "C" int op1f_keeps_read_preset(void* a, void* text, void* json, int flag) OP1F_NAMED("op1f_keeps_read_preset");
 extern "C" int op1f_keeps_read_preset(void* a, void* text, void* json, int flag) {
+    tape_blocks_back();
     int ok = STOCK_JSON_READ_RAW(a, text, json, flag);
     waiting_take(FROM_SYNTH_PRESET, ok ? json : 0);
     return ok;
@@ -1399,6 +1416,7 @@ extern "C" int op1f_keeps_read_preset(void* a, void* text, void* json, int flag)
 // Stands in for the synth sampler's preset read.
 extern "C" int op1f_keeps_read_sampler(const char* path, void* json) OP1F_NAMED("op1f_keeps_read_sampler");
 extern "C" int op1f_keeps_read_sampler(const char* path, void* json) {
+    tape_blocks_back();
     int ok = STOCK_JSON_READ_FILE(path, json);
     waiting_take(FROM_SYNTH_SAMPLER, ok ? json : 0);
     return ok;
@@ -1407,6 +1425,7 @@ extern "C" int op1f_keeps_read_sampler(const char* path, void* json) {
 // Stands in for the drum's preset read.
 extern "C" int op1f_keeps_read_drum(const char* path, void* json) OP1F_NAMED("op1f_keeps_read_drum");
 extern "C" int op1f_keeps_read_drum(const char* path, void* json) {
+    tape_blocks_back();
     int ok = STOCK_JSON_READ_FILE(path, json);
     waiting_take(FROM_DRUM, ok ? json : 0);
     return ok;
@@ -1423,6 +1442,7 @@ extern "C" int op1f_keeps_read_list_synth(const char* path, void* json) OP1F_NAM
 // Base 58: a set of a pack's folder read by a job the base posted: its element [the job's slot] is the document the job
 // goes on with (list_set_take), before the members are taken.
 extern "C" int op1f_keeps_read_list_synth(const char* path, void* json) {
+    tape_blocks_back();
     int ok = STOCK_JSON_READ_FILE(path, json);
     ok = list_set_take(0, path, ok, json);
     waiting_take(FROM_LIST_SYNTH, ok ? json : 0);
@@ -1432,6 +1452,7 @@ extern "C" int op1f_keeps_read_list_synth(const char* path, void* json) {
 
 extern "C" int op1f_keeps_read_list_drum(const char* path, void* json) OP1F_NAMED("op1f_keeps_read_list_drum");
 extern "C" int op1f_keeps_read_list_drum(const char* path, void* json) {
+    tape_blocks_back();
     int ok = STOCK_JSON_READ_FILE(path, json);
     ok = list_set_take(1, path, ok, json);
     waiting_take(FROM_LIST_DRUM, ok ? json : 0);
@@ -2404,6 +2425,7 @@ extern "C" void op1f_keeps_frame() {
         told[index] = 0;
         MASK_ON(mask);
         if (!bits) continue;
+        if (index == (u32)TAPE && (bits & LOADS_UNTOLD) && &op1f_tape_aside_clear != 0) op1f_tape_aside_clear();   // behind base 82: a pack's word of the tape before is over
         if (index != (u32)TAPE && (bits & 1u << TOLD_STORE)) store_changed();
         // The tape's loads in OP1F_KEPT_LOADED's place: a tape switched to, or one just made (OP1F_KEPT_MADE), or both
         // since the last frame, the earlier first and the later, whose values the base holds now, last.
