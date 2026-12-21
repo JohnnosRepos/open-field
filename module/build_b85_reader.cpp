@@ -52,7 +52,7 @@ enum { WIDE = 480, TALL = 224, LAST_X = WIDE - 1, COLUMN = 256, HEAD = 256, CHAP
 // The ops' measures (the contract's section 4, the model's MEASURES): a layout at most LAYOUT_MOST px tall, a bar at most
 // BAR_W_MOST px wide, a frame at most FRAME_H_MOST px tall, a frame's or a dot's radius at most RADIUS_MOST. A glyph's box
 // stands at most 128 px left of its pen (its `left` is a signed byte).
-enum { LAYOUT_MOST = 262144, BAR_W_MOST = 32, FRAME_H_MOST = 4096, RADIUS_MOST = 16, GLYPH_LEFT_MOST = 128 };
+enum { LAYOUT_MOST = 262144, BAR_W_MOST = 32, BAR_H_MOST = 4096, FRAME_H_MOST = 4096, OPS_MOST = 32768, RADIUS_MOST = 16, GLYPH_LEFT_MOST = 128 };
 
 // ---------------------------------------------------------------- pure: numbers, the file
 
@@ -152,7 +152,7 @@ static const char* out_of_measure(const u8* d, u32 kind, const u8* b, u32 height
         if (load32(b + 4) >= height) return "a rule below the layout's height";
     } else if (kind == 3u) {
         u32 y0 = load32(b + 2), y1 = load32(b + 6);
-        if (load16(b) >= (u32)WIDE || b[10] > (u32)BAR_W_MOST || y0 >= y1) return "a bar out of measure";
+        if (load16(b) >= (u32)WIDE || b[10] > (u32)BAR_W_MOST || y0 >= y1 || y1 - y0 > (u32)BAR_H_MOST) return "a bar out of measure";
         if (y0 >= height) return "a bar below the layout's height";
     } else if (kind == 4u) {
         u32 x0 = load16(b), y0 = load32(b + 2), x1 = load16(b + 6), y1 = load32(b + 8);
@@ -207,9 +207,10 @@ static const char* refused(const u8* d, u32 size) {
         const char* why = picture_refused(d, w, h, where, psize);
         if (why) return why;
     }
-    u32 p = ops_at, stop = ops_at + ops_size;
+    u32 p = ops_at, stop = ops_at + ops_size, count = 0;
     while (p < stop) {
         if (p + 2u > stop) return "an op's head runs past the ops";
+        if (++count > (u32)OPS_MOST) return "more than 32768 ops";
         u32 kind = d[p], n = d[p + 1];
         if (p + 2u + n > stop) return "an op runs past the ops";
         const u8* body = d + p + 2;

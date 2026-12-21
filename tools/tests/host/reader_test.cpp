@@ -124,6 +124,19 @@ static void measures() {
     unsigned char bar[15] = { 3, 13, 0,0, 0,0,0,0, 0xe8,3,0,0, 32, 0xff,0xff };
     equal("a bar 32 wide read", verdict_of(bar, 15, 1000, 0) == 0, 1);
     bar[12] = 33; equal("a bar 33 wide refused", verdict_of(bar, 15, 1000, 0) != 0, 1);
+    bar[12] = 32; put32(bar + 4, 10); put32(bar + 8, 4106); equal("a bar 4096 tall read", verdict_of(bar, 15, 1000, 0) == 0, 1);
+    put32(bar + 8, 4107); equal("a bar 4097 tall refused", verdict_of(bar, 15, 1000, 0) != 0, 1);
+    put32(bar + 4, 0); put32(bar + 8, 1000);
+    {   // the ops a file holds: 32768 read, one more refused
+        unsigned size;
+        unsigned char r1[12] = { 2, 10, 0,0, 1,0, 10,0,0,0, 0,0 };
+        unsigned char* d = hostile_file(r1, 12, 32768, 1000, 0, &size);
+        equal("32768 ops read", refused(d, size) == 0, 1);
+        free(d);
+        d = hostile_file(r1, 12, 32769, 1000, 0, &size);
+        equal("32769 ops refused", refused(d, size) != 0, 1);
+        free(d);
+    }
     bar[12] = 2; put32(bar + 8, 0); equal("a bar of no height refused", verdict_of(bar, 15, 1000, 0) != 0, 1);
     put32(bar + 8, 1000); put16(bar + 2, 480); equal("a bar at x 480 refused", verdict_of(bar, 15, 1000, 0) != 0, 1);
     // frame: x0, y0, x1, y1, r, colour
@@ -158,7 +171,7 @@ static void measures() {
     const unsigned char* worst[5] = { frame, dot, bar, pic, text };
     unsigned lens[5] = { 17, 11, 15, 9, 12 };
     put32(frame + 10, 4096); frame[14] = 16; put16(frame + 8, 480); put32(dot + 4, 100); dot[8] = 16; dot[2] = 0xdf; dot[3] = 1;
-    put16(bar + 2, 448); put32(bar + 8, 262144); bar[12] = 32; put16(pic + 2, 240); put16(text + 2, 470); put32(text + 4, 100);
+    put16(bar + 2, 448); put32(bar + 8, 4096); bar[12] = 32; put16(pic + 2, 240); put16(text + 2, 470); put32(text + 4, 100);
     unsigned spoilt = 0;
     for (unsigned k = 0; k < 5; ++k) {
         unsigned size;

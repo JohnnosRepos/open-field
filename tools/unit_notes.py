@@ -13,9 +13,10 @@ held against:
   - `read(path)` reads a notes file and refuses, with a reason, what the unit refuses: another magic or format
     version, a file over 1,048,576 bytes, sizes that do not add up, an op or a picture that runs past its part, an op
     out of measure (`_measure`: a text's x below 480; a rule's x0 below x1 and x1 at most 480; a bar's x below 480,
-    its width at most 32, y0 below y1; a frame's x0 below x1, x1 at most 480, y0 below y1, its height at most 4,096,
-    its radius at most 16; a dot's x below 480, its radius at most 16; a picture's x and width within 480; every
-    op's top below the layout's height) or a layout taller than 262,144 px;
+    its width at most 32, y0 below y1, its height at most 4,096; a frame's x0 below x1, x1 at most 480, y0 below
+    y1, its height at most 4,096, its radius at most 16; a dot's x below 480, its radius at most 16; a picture's x
+    and width within 480; every op's top below the layout's height), more than 32,768 ops, or a layout taller than
+    262,144 px;
   - `draw(notes, top)` gives the window whose top is `top` px down the layout, as a picture on black: texts with the
     glyphs of module/build_b85_letters.h (read from the header itself), rules, bars, frames, dots and pictures;
   - `write(...)` builds a notes file from Python values, for tests.
@@ -75,6 +76,7 @@ FACTS = (("author", 64, 32), ("kind", 96, 16), ("description", 112, 144))
 # The ops' measures (the contract's section 4): the layout's height, a bar's width, a frame's height, a frame's or a dot's
 # radius, at most.
 LAYOUT_MOST, BAR_W_MOST, FRAME_H_MOST, RADIUS_MOST = 262144, 32, 4096, 16
+BAR_H_MOST, OPS_MOST = 4096, 32768      # a bar's height, the ops a file holds, at most
 
 
 def _letters_module():
@@ -218,6 +220,8 @@ def parse(data):
     notes["ops"] = []
     p, stop = ops_at, ops_at + ops_size
     while p < stop:
+        if len(notes["ops"]) >= OPS_MOST:
+            raise Refused("more than %d ops" % OPS_MOST)
         if p + 2 > stop:
             raise Refused("an op's head runs past the ops")
         kind, n = data[p], data[p + 1]
@@ -253,7 +257,7 @@ def _measure(name, v, height, pictures):
     elif name == "rule":
         bad, top = not (v[0] < v[1] <= W), v[2]
     elif name == "bar":
-        bad, top = v[0] >= W or v[3] > BAR_W_MOST or v[1] >= v[2], v[1]
+        bad, top = v[0] >= W or v[3] > BAR_W_MOST or v[1] >= v[2] or v[2] - v[1] > BAR_H_MOST, v[1]
     elif name == "frame":
         x0, y0, x1, y1, r = v[:5]
         bad, top = not (x0 < x1 <= W) or y0 >= y1 or y1 - y0 > FRAME_H_MOST or r > RADIUS_MOST, y0

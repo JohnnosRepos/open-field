@@ -194,6 +194,12 @@ class TheRefusals(unittest.TestCase):
                                      (("picture", 0, 1000, 0), 1000, (pic,)), (("rule", 0, 1, 10, 1), 262145, ())):
             with self.assertRaises(notes_tool.Refused, msg=repr((op, height))):
                 notes_tool.parse(one(op, height, pictures))
+        notes_tool.parse(one(("bar", 0, 10, 4106, 2, 1)))
+        self.refused(one(("bar", 0, 10, 4107, 2, 1)), "out of measure")
+        rule = ("rule", 0, 1, 10, 1)
+        many = notes_tool.write(ops=[rule] * 32768, height=1000, chapters=[(0, "x")])
+        self.assertEqual(len(notes_tool.parse(many)["ops"]), 32768)
+        self.refused(notes_tool.write(ops=[rule] * 32769, height=1000, chapters=[(0, "x")]), "more than 32768 ops")
 
 
 class TheWindow(unittest.TestCase):

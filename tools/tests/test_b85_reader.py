@@ -153,6 +153,8 @@ def bent(sample):
     patch("a bar 255 wide", bar + 12, "<B", 255)
     patch("a bar of no height", bar + 8, "<I", struct.unpack_from("<I", sample, bar + 4)[0])
     patch("a bar at x 480", bar + 2, "<H", 480)
+    patch("a bar 4097 tall", bar + 8, "<I", struct.unpack_from("<I", sample, bar + 4)[0] + 4097)
+    patch("a bar 4096 tall (read)", bar + 8, "<I", struct.unpack_from("<I", sample, bar + 4)[0] + 4096)
     patch("a frame of radius 17", frame + 14, "<B", 17)
     patch("a frame 4097 tall", frame + 10, "<I", struct.unpack_from("<I", sample, frame + 4)[0] + 4097)
     patch("a frame to x 65535", frame + 8, "<H", 65535)
