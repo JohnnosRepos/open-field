@@ -598,7 +598,8 @@ static void keep_place(const char* name, i32 place) {
 
 enum { P_T = 0, P_PILL = 1, PLACES = 5, SAID = 24 };
 static const char* const PLACE[PLACES] = { "rd_t", "rd_p0", "rd_p1", "rd_p2", "rd_p3" };
-static const char* const PILL[4] = { "prev", "pg dn", "pg up", "next" };
+static const char PILLS[] = "prev\0pg dn\0pg up\0next";                    // the four words in one run, each right after the last
+static const char* const PILL[4] = { PILLS, PILLS + 5, PILLS + 11, PILLS + 17 };
 static char said[PLACES][SAID];
 static void say(u32 place, const char* text) {
     char* was = said[place];
