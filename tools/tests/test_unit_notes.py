@@ -45,9 +45,10 @@ A made-up manual for the unit.
 ![This one cannot be decoded](shots/bad.png)
 """
 # Past the unit's 1,048,576 bytes within the page's limits (a manual of at most 64 KB): twelve pictures of noise (about
-# 54 KB each on the unit) and a manual of key caps of one letter (a frame and a text each, about 29 bytes for 3 letters).
+# 54 KB each on the unit) and a manual of 16,000 key caps of one letter (a frame and a text each, about 29 bytes: within
+# the unit's 32,768 ops).
 NOISE = 12                                      # pictures of noise, the most a manual may have without a cover
-HEAVY = "# made-up pack\n\n" + "".join("![noise %d](shots/n%d.png)\n\n" % (n, n) for n in range(NOISE)) + "`a`" * 21000 + "\n"
+HEAVY = "# made-up pack\n\n" + "".join("![noise %d](shots/n%d.png)\n\n" % (n, n) for n in range(NOISE)) + "`a`" * 16000 + "\n"
 
 # ---- PNG files, made here --------------------------------------------------------------------------------------------
 
@@ -239,9 +240,9 @@ const entry = (more = {}) => ({ id: "made-up", author: "someone", status: "liste
   path: "made-up.pack", version: 4, firmware: "1.7.3", needs: ["base"], folders: [], picture: { path: "picture.png" },
   manual: { path: "docs/manual.md", unit: "docs/unit.md" }, ...more });
 const out = {};
-const put = async (key, e, served = files, name) => {
+const put = async (key, e, served = files, name, more = {}) => {
   asked.length = 0;
-  const r = await N.notesForEntry(e, { name, get: serve(served), letters });
+  const r = await N.notesForEntry(e, { name, get: serve(served), letters, ...more });
   writeFileSync(join(job.out, key + ".ofn"), r.bytes);
   out[key] = { path: r.path, manual: r.manual, pictures: r.pictures, cover: r.cover, asked: asked.slice() };
 };
@@ -257,6 +258,8 @@ if (!job.once) {
   const noisy = { ...files, "docs/unit.md": job.heavy };
   for (let n = 0; n < job.noise; n++) noisy["docs/shots/n" + n + ".png"] = bytesOf("n" + n + ".png");
   await put("heavy", entry({ picture: undefined }), noisy);
+  // past the unit's ops (a cap lowered for the test): the manual goes, the facts and the cover stay
+  await put("capped", entry(), files, undefined, { opsMost: 5 });
   let refused = "";
   try { await N.notesForEntry(entry(), { name: "a/b", get: serve(files), letters }); } catch (e) { refused = e.message; }
   out.refused = refused;
@@ -394,7 +397,7 @@ class ANotesFileFromAnEntry(unittest.TestCase):
         self.assertLess(len(HEAVY.encode("utf-8")), 65536)
         heavy = self.notes("heavy")
         self.assertLessEqual(len(self.raw("heavy")), 1048576)
-        self.assertGreater(len(heavy["ops"]), 40000)                            # the manual stays, whole
+        self.assertGreater(len(heavy["ops"]), 30000)                            # the manual stays, whole
         self.assertEqual(heavy["pictures"], [])                                 # its pictures went
         self.assertFalse([op for op in heavy["ops"] if op[0] == "picture"])
         said = self.said["heavy"]
@@ -404,6 +407,16 @@ class ANotesFileFromAnEntry(unittest.TestCase):
         self.assertTrue(all(not p["shown"] and "1048576" in p["error"] for p in said["pictures"]), said["pictures"][0])
         small = " ".join(unit_notes.letters.decode(op[5]) for op in heavy["ops"] if op[0] == "text" and op[3] == 2)
         self.assertIn("noise 11", small)                                        # each shown as its words
+
+    def test_past_the_unit_s_ops_the_manual_goes_and_the_facts_stay(self):
+        capped = self.notes("capped")
+        self.assertEqual((capped["chapters"], capped["ops"], capped["height"]), ([], [], 0))
+        self.assertEqual(capped["description"], "A made-up pack for a test.")
+        self.assertEqual(capped["cover"], 0)                                    # the cover stays
+        said = self.said["capped"]
+        self.assertIn("made-up", said["manual"]["error"])
+        self.assertIn("at most 5", said["manual"]["error"])
+        self.assertEqual(said["manual"]["chapters"], 0)
 
     def test_the_same_inputs_give_the_same_bytes_in_two_separate_runs(self):
         self.assertEqual(self.raw("unit"), self.raw("again"))

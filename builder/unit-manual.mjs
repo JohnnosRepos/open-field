@@ -17,6 +17,8 @@ export const NOTES_FORMAT = 1;
 export const NOTES_LARGEST = 1048576;             // bytes: the unit refuses a larger file
 export const NOTES_CHAPTERS_MOST = 25;
 export const NOTES_PICTURES_MOST = 12;
+export const NOTES_OPS_MOST = 32768;              // the unit refuses a file of more ops
+export const BAR_TALLEST = 4096;                  // px: the unit refuses a taller bar (a long note's bar is several)
 
 const HEAD = 256, CHAPTER = 32, FIRST = 0x20, COUNT = 224;
 const WIDTH = 480;
@@ -287,7 +289,8 @@ class Layout {
         break;
       case "note": {
         const [top, bottom] = this.runs(block.runs, { x0: LEFT + 12, colour: GREYER });
-        this.ops.push({ kind: "bar", x: LEFT, y0: top + 2, y1: bottom - 1, w: 2, colour: OCHRE });
+        // bars of at most BAR_TALLEST px, one under the other
+        for (let y = top + 2; y < bottom - 1; y += BAR_TALLEST) this.ops.push({ kind: "bar", x: LEFT, y0: y, y1: Math.min(y + BAR_TALLEST, bottom - 1), w: 2, colour: OCHRE });
         break;
       }
       case "steps": {
@@ -488,8 +491,8 @@ function putText(out, at, room, text) {
 // (a string, or its bytes in UTF-8), or nothing; `manualPath` its path in its repository, against whose folder its
 // pictures resolve; `pictures` maps a picture's path to {w, h, pixels} (at most 240 x 112); `cover` is the pack's
 // picture, {w, h, pixels} at most 160 x 96, or nothing. The bytes; an error naming the pack when the file would pass
-// 1,048,576 bytes.
-export function notesFile({ name = "", version = 0, author = "", kind = "", description = "", manual = null, manualPath = "", pictures = null, cover = null } = {}, letters) {
+// 1,048,576 bytes or its manual's layout would pass NOTES_OPS_MOST ops. `opsMost`: a lower cap, for a test alone.
+export function notesFile({ name = "", version = 0, author = "", kind = "", description = "", manual = null, manualPath = "", pictures = null, cover = null } = {}, letters, { opsMost = NOTES_OPS_MOST } = {}) {
   const bytes = typeof manual === "string" ? utf8(manual) : manual instanceof Uint8Array ? manual : null;
   const text = bytes ? new TextDecoder().decode(bytes) : "";
   const coverPicture = cover ? checkPicture(cover, COVER_W, COVER_H, "cover") : null;
@@ -497,6 +500,8 @@ export function notesFile({ name = "", version = 0, author = "", kind = "", desc
   if (text.trim()) {
     const tree = readManual(text, manualPath);
     layout = layoutManual(tree, letters, pictures, { room: NOTES_PICTURES_MOST - (coverPicture ? 1 : 0), about: description });
+    const most = Math.min(NOTES_OPS_MOST, opsMost);
+    if (layout.ops.length > most) throw new Error(`the manual of ${name || "a pack"} would be ${layout.ops.length} ops on the unit, and the unit reads at most ${most}`);
   }
   const pics = layout ? layout.pictures.map((p) => ({ w: p.w, h: p.h, pixels: p.pixels })) : [];
   if (coverPicture) pics.push(coverPicture);

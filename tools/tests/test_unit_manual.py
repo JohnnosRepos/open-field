@@ -108,6 +108,13 @@ let large = "";
 try { M.notesFile({ ...facts, name: "too-large", manual: "word ".repeat(300000) }, letters); } catch (e) { large = String(e.message); }
 // a chapter title that wraps, and a row of key caps with no space between them
 put("wrap.ofn", M.notesFile({ ...facts, manual: job.wrap, manualPath: "manual.md" }, letters));
+// the unit's measures: the made-up manual's own ops (from the layout, not read back), a note of 300 lines, and the cap of ops
+const plain = (l) => ({ height: l.height, ops: l.ops.map((o) => ({ ...o, codes: undefined })), pictures: l.pictures.map((p) => ({ w: p.w, h: p.h })) });
+const longNote = M.layoutManual(R.readManual("# made-up\n\n> " + "noted ".repeat(4000) + "\n", "manual.md"), letters, null);
+let capped = "";
+try { M.notesFile({ ...facts, name: "capped", manual }, letters, { opsMost: 50 }); } catch (e) { capped = String(e.message); }
+writeFileSync(join(job.out, "layouts.json"), JSON.stringify({ made: plain(layout), note: plain(longNote), capped,
+  most: { ops: M.NOTES_OPS_MOST, bar: M.BAR_TALLEST } }));
 const marks = { joined: M.codesOf("Cafe\u0301 nai\u0308ve"), lone: M.codesOf("\u0301x\u0308"), tab: M.codesOf("a\tb") };
 writeFileSync(join(job.out, "said.json"), JSON.stringify({ cards: tree.cards.length, chapters: layout.chapters,
   version: M.UNIT_MANUAL_LAYOUT, codes: M.codesOf("a\u00e9\u2192\u2026\u2264\u00a0\u{1F3B9}"), large, marks }));
@@ -320,6 +327,54 @@ class AManualOnTheUnit(unittest.TestCase):
         self.assertGreater(len({op[2] for op in caps}), 1)              # on more than one line
         letters = [op for op in notes["ops"] if op[0] == "text" and op[3] == 2]
         self.assertEqual("".join(unit_notes.letters.decode(op[5]) for op in letters), "a" * 80)
+
+    def layouts(self):
+        with open(os.path.join(self.folder, "layouts.json"), encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_the_made_up_manual_s_ops_are_within_every_measure_of_the_unit(self):
+        made = self.layouts()["made"]
+        self.assertLessEqual(len(made["ops"]), 32768)
+        self.assertLessEqual(made["height"], 262144)
+        for op in made["ops"]:
+            kind = op["kind"]
+            if kind == "text":
+                self.assertLess(op["x"], 480, op)
+            elif kind == "rule":
+                self.assertLessEqual(op["x1"], 480, op)
+            elif kind == "frame":
+                self.assertLessEqual(op["x1"], 480, op)
+                self.assertLessEqual(op["y1"] - op["y0"], 4096, op)
+                self.assertLessEqual(op["radius"], 16, op)
+            elif kind == "bar":
+                self.assertLessEqual(op["w"], 32, op)
+                self.assertLessEqual(op["y1"] - op["y0"], 4096, op)
+            elif kind == "dot":
+                self.assertLessEqual(op["radius"], 16, op)
+            elif kind == "picture":
+                self.assertLessEqual(op["x"] + made["pictures"][op["index"]]["w"], 480, op)
+            else:
+                self.fail("an op of kind %s" % kind)
+
+    def test_a_note_of_300_lines_has_bars_within_measure_that_meet(self):
+        said = self.layouts()
+        self.assertEqual((said["most"]["ops"], said["most"]["bar"]), (32768, 4096))
+        note = said["note"]
+        lines = [op for op in note["ops"] if op["kind"] == "text" and op["x"] == 24]
+        self.assertGreaterEqual(len(lines), 300)
+        bars = [op for op in note["ops"] if op["kind"] == "bar"]
+        self.assertGreater(len(bars), 1)
+        self.assertTrue(all(0 < op["y1"] - op["y0"] <= 4096 for op in bars), bars)
+        for a, b in zip(bars, bars[1:]):                                 # one under the other, the same bar where they meet
+            self.assertEqual(b["y0"], a["y1"])
+            self.assertEqual((a["x"], a["w"], a["colour"]), (b["x"], b["w"], b["colour"]))
+        self.assertEqual(bars[0]["y0"], min(op["y"] for op in lines) - 14 + 2)
+        self.assertGreater(bars[-1]["y1"], max(op["y"] for op in lines))  # down to the last line
+
+    def test_a_manual_past_the_unit_s_ops_is_refused_by_name(self):
+        capped = self.layouts()["capped"]
+        self.assertIn("capped", capped)
+        self.assertIn("at most 50", capped)
 
     def test_a_file_past_the_unit_s_most_is_refused_by_name(self):
         self.assertIn("too-large", self.said["large"])
