@@ -32,7 +32,8 @@ extern "C" void op1f_packs_ask_open(unsigned from_settings) OP1F_NAMED("op1f_pac
 
 // The presses the page hands on, from its frame work on the display thread (never from the key thread): blue press,
 // grey press, red press on the chosen pack, and T4. packs_open_manual is the manual reader's (build_b85_reader.cpp);
-// the others are defined empty in build_b85_packs.cpp until the units behind them.
+// packs_mark (a mark for removal put on or taken off) and packs_remove_marked (the marked files handed to the door,
+// op1f_door_ask_remove of module/build_r4c_door.h) are build_b85_packs.cpp's; packs_pin is empty there until the pins.
 extern "C" void packs_open_manual(unsigned index) OP1F_NAMED("packs_open_manual");
 extern "C" void packs_pin(unsigned index) OP1F_NAMED("packs_pin");
 extern "C" void packs_mark(unsigned index) OP1F_NAMED("packs_mark");

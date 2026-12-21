@@ -13,7 +13,11 @@
 // name and the version), its notes file's head (user/pf/manuals/<name>.ofn, 256 bytes, the contract's section 3: the
 // author, the kind, the description, the chapters), and whether a card of its name is among the cards in use
 // (running). Read again each time the page opens; first when the settings' row asks the count. Never in the disk
-// mode, never from the key thread.
+// mode, never from the key thread. "Not running" is said only for what the base knows: the loader would not take the
+// file by its header (the door's reasons), or the lost-place unit holds the pack or a part of it as off (PERFS's words).
+//
+// The removal (the contract's section 8): the red press marks the chosen pack or takes its mark off; T4 hands the marked
+// files to the door, whose own page asks; declined, PACKS opens again with its marks. Nothing here deletes a file.
 //
 // The keys: the blue turn a row (the list scrolls with it), the ochre turn the next or the previous first letter; the
 // blue, grey and red clicks and T4 are handed on (packs_open_manual, packs_pin, packs_mark, packs_remove_marked) for
@@ -25,13 +29,18 @@
 
 #include "build_r6e_card.h"
 #include "build_b85_packs.h"
+#include "build_r4c_door.h"
 
 typedef unsigned int u32;
 typedef unsigned short u16;
 typedef unsigned char u8;
 
-enum { MOST = OP1F_PACKS_MOST, FILE_ROOM = 48, NAME_ROOM = 17, AUTHOR = 32, KIND = 16, DESCRIPTION = 144, LINE_MOST = 28,
-       LINES_A = 7, LINES_B = 6, NOTES_HEAD = 256, NOTES_MOST = 1048576, CHAPTERS_MOST = 25, PICTURES_MOST = 12, HEADER = 96 };
+enum { MOST = OP1F_PACKS_MOST, FILE_ROOM = 48, NAME_ROOM = 17, AUTHOR = 32, KIND = 16, DESCRIPTION = 144, LINE_MOST = 36,
+       LINE_PX = 282, LINES_A = 7, LINES_B = 6, NOTES_HEAD = 256, NOTES_MOST = 1048576, CHAPTERS_MOST = 25, PICTURES_MOST = 12,
+       HEADER = 96 };
+// The pack's firmware id as its header carries it: the loader's OS_ID (module/build_m4_loader.cpp) and the door's
+// DOOR_OS_ID (module/build_r4c_door.cpp), held equal by tools/tests/test_b85_packs.py.
+static const unsigned PACKS_OS_ID = 0x1aeb34d1u;
 
 // ---------------------------------------------------------------- pure: names, numbers, the notes file
 
@@ -110,6 +119,52 @@ static int pack_header(const u8* h, u32 got, char* name, u32* version) {
     *version = load32(h + 72);
     return n > 0;
 }
+// Why the loader would not take a pack file, by what its header alone tells, in the door's reasons (take_reason of
+// module/build_r4c_door.cpp; the rest of its tests read the whole file): 0 when nothing is known against it, 1 not a pack
+// of format 3 (its magic, its format, its header's size; or a file shorter than a header), 2 made for another firmware, 3
+// its size not its header's, 5 the pack name base on a file that is not base.pack; WHY_UNREAD when its header could not
+// be read. `got`: the bytes read (negative: the read failed), `size` the file's size.
+enum { WHY_UNREAD = 15 };
+static u32 header_why(const u8* h, int got, u32 size) {
+    if (size < (u32)HEADER) return 1;
+    if (got != (int)HEADER) return WHY_UNREAD;
+    if (load32(h) != 0x4631504fu || load32(h + 4) != 0x4b434150u || load32(h + 8) != 3u || load32(h + 12) != (u32)HEADER) return 1;
+    if (load32(h + 16) != PACKS_OS_ID) return 2;
+    if (size != (u32)HEADER + load32(h + 24) + load32(h + 64) + load32(h + 68)) return 3;
+    char name[NAME_ROOM];
+    u32 n = 0;
+    for (; n < 16u && h[40 + n] >= 0x20 && h[40 + n] < 0x7f; ++n) name[n] = low((char)h[40 + n]);
+    name[n] = 0;
+    if (n == 4u && name[0] == 'b' && name[1] == 'a' && name[2] == 's' && name[3] == 'e') return 5;   // base.pack is never listed
+    return 0;
+}
+// The banner's words: "NOT RUNNING: " and the door's reason in capitals, "NOT RUNNING" alone when it has none.
+static char* why_text(char* at, u32 why) {
+    static const char* const WORDS[6] = { "", "NOT A PACK FILE OF FORMAT 3", "ANOTHER FIRMWARE'S FILE", "A SIZE THAT IS NOT ITS HEADER'S", "",
+                                          "THE PACK NAME BASE ON ANOTHER FILE" };
+    const char* w = why < 6u ? WORDS[why] : "";
+    at = put_s(at, "NOT RUNNING");
+    if (w[0]) { at = put_s(at, ": "); at = put_s(at, w); }
+    return at;
+}
+// The words PERFS gives a pack or a part of it that is off (module/build_b75_perfs.cpp WHY and off_text), by the
+// lost-place unit's reasons (module/build_b70_lost.h).
+static char* off_words(char* at, u32 off) {
+    static const char* const WHY[8] = { "", "THE SOUND RAN OUT OF TIME", "TOO MANY SOUND PACKS", "NO MEMORY LEFT", "ITS FILE IS NOT IN ORDER",
+                                        "ONE CALL TOOK TOO LONG", "NO MEMORY LEFT", "ONE CALL TOOK TOO LONG" };
+    at = put_s(at, "OFF: ");
+    return put_s(at, off < 8u ? WHY[off] : "");
+}
+// The words for the door's answer to a removal asked on the unit (module/build_r4c_door.h), shown about three seconds
+// where the marks are counted: 0 for none (taken: the door's page comes; 8: the unit is being switched off).
+static const char* ask_words(int answer) {
+    if (answer == 0 || answer == 8) return 0;
+    if (answer == 1) return "BUSY WITH THE INSTALL PAGE: TRY AGAIN";
+    if (answer == 2) return "NOT WHILE THE DISK MODE IS OPEN";
+    if (answer == 7) return "STOP THE TAPE FIRST";
+    if (answer == 9) return "SWITCH THE UNIT OFF AND ON FIRST";
+    return "CANNOT REMOVE NOW";
+}
 // A text field of the notes file: up to `room` bytes, ended by a zero inside the field (else cut at the field's end).
 static void field(char* out, const u8* p, u32 room) {
     u32 n = 0;
@@ -159,26 +214,43 @@ static char plain(u8 c) {
     if (c == 0xa0) return ' ';
     return '?';
 }
-// The description wrapped at whole words into lines of at most LINE_MOST characters (a longer word cut), at most
-// `most` lines: how many. Each line ended, in small letters for the unit's own font.
+// The description's width on the page, as the unit's own font draws a text place of the picture (its capitals): each
+// character's advance of the unit's letters (builder/unit-letters.json, face 0, its capitals), times 1.35 (173 / 128),
+// the ratio measured on the page's own lines (an emulated unit, 2026-12-21: 283, 258 and 247 px drawn for 208, 196 and
+// 178). A line breaks before it passes LINE_PX, a few pixels short of the place's 290, where the unit's font would
+// shorten it with a mark (the word MELODY lost its last letter at a cut by characters).
+static const u8 ADVANCE[95] = {
+    4, 5, 6, 11, 8, 12, 10, 4, 5, 5, 7, 11, 4, 5, 4, 4, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 4, 4, 11, 11, 11, 7, 13, 9, 9, 9, 10, 8, 8,
+    10, 10, 4, 4, 9, 7, 11, 10, 10, 8, 10, 9, 8, 8, 10, 9, 13, 9, 8, 9, 5, 4, 5, 11, 7, 7, 8, 8, 7, 8, 8, 5, 8, 8, 4, 4, 8, 4,
+    13, 8, 8, 8, 8, 5, 7, 5, 8, 8, 11, 8, 8, 7, 8, 4, 8, 11 };   // the small letters' places are never read: a text is taken in capitals
+static u32 advance_of(char c) { u8 u = (u8)up(plain((u8)c)); return u >= 0x20 && u < 0x7f ? ADVANCE[u - 0x20] : 8u; }
+static u32 fits(u32 advances) { return ((advances * 173u) >> 7) <= (u32)LINE_PX; }
+// The description wrapped into lines that fit, at most `most` lines: how many. A line breaks only between words; a word
+// longer than a line alone is cut (at most LINE_MOST characters a line). Each line ended, in small letters for the unit's
+// own font.
 static u32 wrap(const char* text, char lines[][LINE_MOST + 1], u32 most) {
     u32 count = 0, at = 0;
     while (count < most) {
         while (text[at] == ' ') ++at;
         if (!text[at]) break;
-        u32 len = 0, end = at, best = 0;          // best: the characters up to the last whole word that fits
-        while (text[end] && len < (u32)LINE_MOST + 1u) {
-            if (text[end] == ' ') best = len;
-            ++end; ++len;
+        u32 take = 0, width = 0, i = at;          // take: the characters of the whole words that fit; i: where they end
+        for (;;) {
+            u32 j = i, w = width;
+            while (text[j] == ' ') { w += advance_of(' '); ++j; }
+            if (!text[j]) break;
+            u32 k = j;
+            while (text[k] && text[k] != ' ') { w += advance_of(text[k]); ++k; }
+            if (!fits(w) || k - at > (u32)LINE_MOST) break;
+            take = k - at; width = w; i = k;
         }
-        u32 take;
-        if (!text[end] && len <= (u32)LINE_MOST) take = len;               // the rest fits
-        else if (len == (u32)LINE_MOST + 1u && text[at + LINE_MOST] == ' ') take = LINE_MOST;   // a word ends on the edge
-        else take = best ? best : (u32)LINE_MOST;                          // the last whole word, or a long word cut
-        while (take && text[at + take - 1] == ' ') --take;
-        for (u32 i = 0; i < take; ++i) lines[count][i] = low(plain((u8)text[at + i]));
+        if (take == 0) {                          // a word longer than a line alone: as much of it as fits
+            u32 w = 0;
+            while (text[at + take] && text[at + take] != ' ' && take < (u32)LINE_MOST && fits(w + advance_of(text[at + take]))) w += advance_of(text[at + take++]);
+            if (take == 0) take = 1;
+        }
+        for (u32 n = 0; n < take; ++n) lines[count][n] = low(plain((u8)text[at + n]));
         lines[count][take] = 0;
-        at += take ? take : 1u;
+        at += take;
         ++count;
     }
     return count;
@@ -200,9 +272,41 @@ struct Entry {
     char name[NAME_ROOM];          // its header's name, or its file's less .pack
     u32 version, bytes;            // the header's version (0xffffffff when not read), the file's size
     u8 done, head, notes, manual, running, chapters;
+    u8 marked;                     // marked for removal (the red press)
+    u8 why;                        // header_why's reason the loader would not take it, 0 none
+    u8 off;                        // the lost-place unit's first reason standing for its card, 0 none
 };
 static Entry entry[MOST];
 static u8 order[MOST];             // the entries by name
+
+// The marks: they last while the unit is on and the list is the same; a new listing keeps the marks of the files still
+// there (by their files' names, which are what the door removes).
+static u32 marks_count(const Entry* e, u32 n) {
+    u32 m = 0;
+    for (u32 i = 0; i < n; ++i) m += e[i].marked ? 1u : 0u;
+    return m;
+}
+static int same_file(const char* a, const char* b) {
+    for (u32 i = 0; i < (u32)FILE_ROOM; ++i) {
+        if (a[i] != b[i]) return 0;
+        if (a[i] == 0) return 1;
+    }
+    return 1;
+}
+// The marked files' names into `kept`: how many.
+static u32 marks_save(const Entry* e, u32 n, char kept[][FILE_ROOM]) {
+    u32 k = 0;
+    for (u32 i = 0; i < n; ++i)
+        if (e[i].marked) { put_s(kept[k], e[i].file); ++k; }
+    return k;
+}
+// Each entry marked again when its file's name is among the `k` kept.
+static void marks_restore(Entry* e, u32 n, char kept[][FILE_ROOM], u32 k) {
+    for (u32 i = 0; i < n; ++i) {
+        e[i].marked = 0;
+        for (u32 j = 0; j < k; ++j) if (same_file(e[i].file, kept[j])) { e[i].marked = 1; break; }
+    }
+}
 // The order by name, by insertion (128 at most).
 static void sort_entries(const Entry* e, u32 n, u8* ord) {
     for (u32 i = 0; i < n; ++i) {
@@ -282,11 +386,16 @@ static struct {
     u32 open, from_settings, chosen_id, first, chosen_name_set;
     char chosen_name[NAME_ROOM];
     volatile u32 listed, count;               // listed: the folder was listed once; count: the entries
-    u32 listing, next, with_notes, running;
+    u32 listing, next, with_notes, running, not_taken, with_off;
     u32 facts_id, facts_ok;                   // the entry whose notes' facts are in `facts`, + 1; 0 none
     Notes facts;
     void* document;
+    u32 asked;                                // a removal was asked of the door and its page took the screen (2: declined)
+    u32 declined_at;                          // op1f_ms when the door's answer read declined
+    const char* told;                         // the door's refusal in words, shown until `told_until`
+    u32 told_until;
 } s;
+static char kept_marks[MOST][FILE_ROOM];      // the marked files' names over a new listing
 
 // ---------------------------------------------------------------- what the next units read
 
@@ -331,11 +440,14 @@ extern "C" void op1f_packs_back() {
 }
 extern "C" int op1f_packs_is_open() { return s.open ? 1 : 0; }
 
-// The presses handed on: empty until the units behind them (the pins, the removal); the blue press's,
-// packs_open_manual, is the manual reader's (module/build_b85_reader.cpp).
+// The presses handed on: the grey press's is empty until the pins' unit; the blue press's, packs_open_manual, is the
+// manual reader's (module/build_b85_reader.cpp). The red press marks the pack for removal, or takes its mark off.
 extern "C" void packs_pin(unsigned index) { (void)index; }
-extern "C" void packs_mark(unsigned index) { (void)index; }
-extern "C" void packs_remove_marked() {}
+extern "C" void packs_mark(unsigned index) {
+    if (index >= s.count) return;
+    Entry* e = &entry[order[index]];
+    e->marked = e->marked ? 0 : 1;
+}
 
 #ifndef OP1F_HOST
 // ---------------------------------------------------------------- the unit
@@ -347,6 +459,8 @@ extern "C" void op1f_top_open(void* document, int (*keys)(const Op1fInput* e)) O
 extern "C" unsigned op1f_top_is(void* document) OP1F_NAMED("op1f_top_is");
 extern "C" void op1f_top_close_of(void* document) OP1F_NAMED("op1f_top_close_of");
 extern "C" int op1f_cards_in_use(unsigned slot) OP1F_NAMED("op1f_cards_in_use");
+// The lost-place unit's first reason still standing for a card's slot (module/build_b70_lost.cpp), weak: away, none.
+extern "C" unsigned op1f_lost_first(unsigned slot) OP1F_NAMED("op1f_lost_first") __attribute__((weak));
 #ifndef OP1F_BUILD_R3_BASE_H
 enum { OP1F_SLOTS_MOST = 128 };
 struct Op1fCards2 { unsigned count, more; Op1fCardSlot slots[OP1F_SLOTS_MOST]; };
@@ -445,18 +559,24 @@ static int read_notes(const char* name, Notes* n) {
     int got = read_head(path, head, (u32)NOTES_HEAD);
     return got == (int)NOTES_HEAD && notes_parse((const u8*)head, (u32)got, (u32)size, n);
 }
-static int running(const char* name) {
+// Whether a card of the pack's name is in use, and the lost-place unit's first reason standing for any card of its name
+// (the pack, or a part of it, switched off or left out), into *off.
+static int running(const char* name, u32* off) {
     op1f_cards_lists();
-    u32 n = op1f_cards_2.count > (u32)OP1F_SLOTS_MOST ? (u32)OP1F_SLOTS_MOST : op1f_cards_2.count;
+    u32 n = op1f_cards_2.count > (u32)OP1F_SLOTS_MOST ? (u32)OP1F_SLOTS_MOST : op1f_cards_2.count, in_use = 0;
+    *off = 0;
     for (u32 i = 0; i < n; ++i) {
         const Op1fCard* c = op1f_cards_2.slots[i].card;
-        if (c && op1f_cards_in_use(i) && same_name(c->name, name)) return 1;
+        if (!c || !same_name(c->name, name)) continue;
+        if (op1f_cards_in_use(i)) in_use = 1;
+        u32 why = &op1f_lost_first != 0 ? op1f_lost_first(i) : 0u;
+        if (why && !*off) *off = why;
     }
-    return 0;
+    return (int)in_use;
 }
 // The folder listed: the names, sorted by their files' names for now.
 static void list_folder() {
-    u32 n = 0;
+    u32 n = 0, kept = marks_save(entry, s.count, kept_marks);
     void* dir = B85_DIR_OPEN(FOLDER);
     if (dir) {
         for (;;) {
@@ -470,15 +590,17 @@ static void list_folder() {
             for (; name[k] && k < (u32)FILE_ROOM - 1u; ++k) t->file[k] = name[k];
             t->file[k] = 0;
             t->version = 0xffffffffu; t->bytes = 0; t->done = t->head = t->notes = t->manual = t->running = t->chapters = 0;
+            t->marked = t->why = t->off = 0;
             ++n;
         }
         B85_DIR_CLOSE(dir);
     }
+    marks_restore(entry, n, kept_marks, kept);
     sort_entries(entry, n, order);
     s.count = n;
     s.listed = 1;
     s.next = 0;
-    s.with_notes = s.running = 0;
+    s.with_notes = s.running = s.not_taken = s.with_off = 0;
     s.facts_id = 0;
     s.listing = n ? L_READING : L_DONE;
     if (s.chosen_id >= n || !s.chosen_name_set) s.chosen_id = n ? order[0] : 0u;   // the last visit's pack is found again once read
@@ -499,14 +621,19 @@ static void read_one(u32 id) {
         t->version = version;
         t->head = 1;
     }
+    t->why = (u8)header_why(head, got, t->bytes);
     Notes n;
     t->notes = (u8)read_notes(t->name, &n);
     t->manual = (u8)(t->notes && n.manual);
     t->chapters = (u8)(t->notes ? n.chapters : 0u);
-    t->running = (u8)(t->head && running(t->name));
+    u32 off = 0;
+    t->running = (u8)(t->head && running(t->name, &off));
+    t->off = (u8)(t->why ? 0u : off);
     t->done = 1;
     if (t->notes) ++s.with_notes;
     if (t->running) ++s.running;
+    if (t->why) ++s.not_taken;
+    if (t->off) ++s.with_off;
 }
 
 // ---------------------------------------------------------------- the keys (the key thread: counts only)
@@ -535,6 +662,31 @@ static void open_page() {
     op1f_log(3, LOG_FILE, 2, "packs: the page opens%s", s.from_settings ? " from the settings" : "");
 }
 
+static inline u32 cycles() {
+    u32 c;
+    asm volatile("%0 = CYCLES;" : "=d"(c) : : "memory");
+    return c;
+}
+
+// T4: the marked files handed to the door, which asks on its own page (the contract of piece 83, section 8). Taken: the
+// door's page replaces this one and the frame work waits for its answer; refused: the reason shown about three seconds.
+// Nothing of this unit deletes a file.
+enum { TOLD_MS = 3000, AFTER_DECLINE_MS = 3600 };
+extern "C" void packs_remove_marked() {
+    static const char* names[MOST];
+    u32 k = 0, n = s.count;
+    for (u32 i = 0; i < n; ++i) if (entry[order[i]].marked) names[k++] = entry[order[i]].file;
+    if (!k) return;
+    u32 started = cycles();
+    int answer = op1f_door_ask_remove(names, k);
+    u32 spent = cycles() - started;
+    op1f_log(answer == OP1F_DOOR_ASK_TAKEN ? 3 : 2, LOG_FILE, 5, "packs: T4, %u marked pack(s) handed to the door, the first %s: its answer %d%s (%u cycles)",
+             k, names[0], answer, answer == OP1F_DOOR_ASK_TAKEN ? ", its page asks" : "", spent);
+    if (answer == OP1F_DOOR_ASK_TAKEN) { s.asked = 1; s.told = 0; return; }
+    s.told = ask_words(answer);
+    s.told_until = op1f_ms() + (u32)TOLD_MS;
+}
+
 static void scroll(u32 lines, u32 chosen) {
     if (chosen < s.first) s.first = chosen;
     if (chosen >= s.first + (u32)ROWS) s.first = chosen + 1u - (u32)ROWS;
@@ -545,12 +697,22 @@ static void scroll(u32 lines, u32 chosen) {
 
 // The bottom line as PERFS draws its own; its four words being longer than PERFS's places, the first dot where PERFS's
 // is, the last word ending 6 px from the edge and the room left shared evenly (the sheet's centres 6, 118, 207, 343).
-static void legend(u16* fb, u32 manual) {
+// With marks the red item gives way to a red pill over T4, "T4: REMOVE n", its words ending where the item's did.
+static void legend(u16* fb, u32 manual, u32 marks) {
     fill(fb, 0, LEGEND_Y, WIDE, 1, GREY_D);
     dot(fb, 4, 214, manual ? BLUE : GREY_D); text(fb, 12, 213, "PRESS: MANUAL", manual ? BLUE_L : GREY_D);
     dot(fb, 116, 214, OCHRE); text(fb, 124, 213, "TURN: A-Z", OCHRE_L);
     dot(fb, 205, 214, manual ? GREY : GREY_D); text(fb, 213, 213, "PRESS: PIN MANUAL", manual ? GREY_L : GREY_D);
-    dot(fb, 341, 214, RED); text(fb, 349, 213, "PRESS: MARK TO REMOVE", RED);
+    if (!marks) { dot(fb, 341, 214, RED); text(fb, 349, 213, "PRESS: MARK TO REMOVE", RED); return; }
+    char t[24];
+    put_u(put_s(t, "T4: REMOVE "), marks);
+    int n = 0;
+    while (t[n]) ++n;
+    int right = 476, left = right - n * 6 - 13;
+    fill(fb, left + 2, 211, right - left - 4, 12, RED);  // the pill: rounded ends by two narrower columns each side
+    fill(fb, left + 1, 212, 1, 10, RED); fill(fb, left, 213, 1, 8, RED);
+    fill(fb, right - 2, 212, 1, 10, RED); fill(fb, right - 1, 213, 1, 8, RED);
+    text(fb, left + 7, 213, t, WHITE);
 }
 
 static void paint(u16* fb) {
@@ -559,7 +721,8 @@ static void paint(u16* fb) {
     scroll(n, chosen);
     const Entry* c = n ? &entry[s.chosen_id] : 0;
     u32 notes = c && c->done && c->notes && s.facts_id == s.chosen_id + 1u && s.facts_ok;
-    u32 banner = c && c->done && !c->running;
+    u32 banner = c && c->done && (c->why || c->off);     // only what the base knows against it, never a missing card alone
+    u32 marks = marks_count(entry, n);
     // the texts, for the next frame's picture
     say(P_T, "packs");
     for (u32 r = 0; r < (u32)ROWS; ++r) {
@@ -577,6 +740,9 @@ static void paint(u16* fb) {
     recolour(fb, 0, 0, 160, 28, GREY_L, BLACK);
     put_s(put_u(t, n), " ON THE UNIT");
     text_right(fb, 471, 6, t, GREY_L);
+    if (s.told && (int)(op1f_ms() - s.told_until) >= 0) s.told = 0;
+    if (s.told) text_right(fb, 471, 16, s.told, RED);
+    else if (marks) { put_s(put_u(t, marks), " MARKED TO REMOVE"); text_right(fb, 471, 16, t, RED); }
     fill(fb, 0, 30, WIDE, 1, GREY_D);
     // the list
     for (u32 r = 0; r < (u32)ROWS && s.first + r < n; ++r) {
@@ -584,7 +750,7 @@ static void paint(u16* fb) {
         const Entry* e = &entry[id];
         int top = ROW0 + (int)r * ROW_STEP;
         u16 ground = is ? BAND : BLACK;
-        u16 colour = is ? GREY_L : e->done && !e->running ? GREY_D : BLUE_L;
+        u16 colour = e->marked ? RED : is ? GREY_L : e->done && (e->why || e->off) ? GREY_D : BLUE_L;
         recolour(fb, 0, top, 156, ROW_STEP, colour, ground);
         if (is) fill(fb, 156, top, PANE_R - 156, ROW_STEP, BAND);
         if (e->manual) fill(fb, PANE_R - 11, top + 6, 5, 5, GREY);
@@ -595,14 +761,15 @@ static void paint(u16* fb) {
     // the chosen pack
     if (!c) {
         text(fb, INFO_X, 40, s.listing == L_DONE ? "NO PACKS ON THE UNIT" : "READING THE PACKS...", GREY);
-        legend(fb, 0);
+        legend(fb, 0, 0);
         return;
     }
     recolour(fb, INFO_X - 4, 33, INFO_R - INFO_X + 8, 22, GREY_L, BLACK);
     int y = 59;
     if (banner) {
         fill(fb, INFO_X - 2, y - 2, INFO_R - INFO_X + 2, 11, RED);
-        text(fb, INFO_X + 2, y, "NOT RUNNING", WHITE);
+        if (c->why) why_text(t, c->why); else off_words(t, c->off);
+        text(fb, INFO_X + 2, y, t, WHITE);
         y += 14;
     }
     char* a = t;
@@ -616,6 +783,7 @@ static void paint(u16* fb) {
     y += 14;
     if (notes) {
         if (count) { recolour(fb, INFO_X - 4, y - 2, INFO_R - INFO_X + 8, (int)count * 16 + 2, GREY_L, BLACK); y += (int)count * 16 + 4; }
+        if (c->marked) { text(fb, INFO_X, y, "MARKED TO REMOVE - RED PRESS KEEPS IT", RED); y += 11; }
         const char* note = c->manual ? op1f_reader_note(c->name) : 0;   // the reader's line: being read, or not shown
         if (c->manual) { a = put_s(t, "MANUAL: "); a = put_u(a, c->chapters); put_s(a, c->chapters == 1u ? " CHAPTER" : " CHAPTERS"); }
         else put_s(t, "NO MANUAL");
@@ -626,9 +794,10 @@ static void paint(u16* fb) {
         text(fb, INFO_X, y, "NO DESCRIPTION OR MANUAL YET.", GREY);
         text(fb, INFO_X, y + 10, "CONNECT TO THE INSTALL PAGE TO GET THEM.", GREY);
         y += 20;
+        if (c->marked) { text(fb, INFO_X, y, "MARKED TO REMOVE - RED PRESS KEEPS IT", RED); y += 11; }
     }
     if (c->done) { size_text(t, c->bytes); text(fb, INFO_X, y, t, GREY); }
-    legend(fb, c->manual);
+    legend(fb, c->manual, marks);
 }
 
 // Once a frame from op1f_on_frame (module/build_r2_measure.cpp), after PERFS's.
@@ -638,6 +807,23 @@ extern "C" void op1f_packs_frame(u16* fb) {
     // the reading: the folder in one frame, then a pack a frame; never in the disk mode
     if (s.list_asked && s.listing == L_NONE) s.listing = L_ASKED;
     s.list_asked = 0;
+    if (s.asked && !s.open) {                           // the door's page asks: declined, PACKS back with its marks
+        int where = op1f_door_remove_asked();
+        if (where == OP1F_DOOR_REMOVE_DECLINED) {
+            // The door's page says `nothing changed` for its STOPPED_SHOWN_MS (3 s) and then takes the top page off,
+            // whoever's it is: PACKS opens again only after that.
+            u32 now = op1f_ms();
+            if (s.asked == 1u) { s.asked = 2u; s.declined_at = now; }
+            else if (now - s.declined_at >= (u32)AFTER_DECLINE_MS) {
+                s.asked = 0;
+                op1f_log(3, LOG_FILE, 6, "packs: the door's page declined the removal: the page opens again with its %u mark(s)", marks_count(entry, s.count));
+                op1f_packs_back();
+            }
+        } else if (where != OP1F_DOOR_REMOVE_ASKING && where != OP1F_DOOR_REMOVE_APPLYING) {
+            s.asked = 0;                                // applied (the unit restarts), not finished (the door's page says), or none
+            op1f_log(3, LOG_FILE, 6, "packs: the door's answer to the removal: %d", where);
+        }
+    }
     if (s.open_asked && !s.open) { s.open_asked = 0; open_page(); }
     s.open_asked = 0;
     if (B85_DISK_OPEN == 0) {
@@ -652,7 +838,8 @@ extern "C" void op1f_packs_frame(u16* fb) {
                     for (u32 i = 0; i < n; ++i) if (same_name(entry[i].name, s.chosen_name)) { s.chosen_id = i; break; }
                     s.chosen_name_set = 0;
                 }
-                op1f_log(3, LOG_FILE, 3, "packs: %u pack file(s) in user/pk, %u with notes, %u running", n, s.with_notes, s.running);
+                op1f_log(3, LOG_FILE, 3, "packs: %u pack file(s) in user/pk, %u with notes, %u with a card in use, %u the loader would not take, %u with a part off, %u marked",
+                         n, s.with_notes, s.running, s.not_taken, s.with_off, marks_count(entry, n));
             }
         }
     }

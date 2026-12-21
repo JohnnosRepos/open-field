@@ -125,13 +125,92 @@ int main() {
     same("line 3", lines[2], "with its presets kept as");
     same("line 4", lines[3], "files.");
     k = wrap("abcdefghijklmnopqrstuvwxyzabcdefgh ij", lines, 7);
-    equal("a long word cut", k, 2); same("its first part", lines[0], "abcdefghijklmnopqrstuvwxyzab"); same("its rest", lines[1], "cdefgh ij");
+    equal("a long word cut", k, 2); same("its first part", lines[0], "abcdefghijklmnopqrstuvw"); same("its rest", lines[1], "xyzabcdefgh ij");
     k = wrap("exactly twenty eight letters on the next", lines, 7);
-    same("a word ending on the edge", lines[0], "exactly twenty eight letters");
+    same("a word past the edge goes on the next line", lines[0], "exactly twenty eight"); same("the next line", lines[1], "letters on the next");
+    // maestro's: the word melody lost its last letter when lines were cut by characters
+    k = wrap("Chords from one key, with the next chords or a melody on the right half of the keyboard.", lines, 7);
+    equal("maestro's lines", k, 4);
+    same("maestro 1", lines[0], "chords from one key, with");
+    same("maestro 2", lines[1], "the next chords or a");
+    same("maestro 3", lines[2], "melody on the right half");
+    same("maestro 4", lines[3], "of the keyboard.");
+    {   // every line of a long text fits the place, and breaks only between words
+        const char* text = "MMMM WWWW mmmm wwww iiii llll Wide words: MAXIMUM WOMBAT MEMORY; narrow ones: il il il il il il il il il il il il il.";
+        k = wrap(text, lines, 7);
+        unsigned bad = 0, at = 0;
+        for (unsigned i = 0; i < k; ++i) {
+            unsigned w = 0, len = (unsigned)strlen(lines[i]);
+            for (unsigned j = 0; j < len; ++j) w += advance_of(lines[i][j]);
+            if (!fits(w) || len > LINE_MOST) ++bad;
+            while (text[at] == ' ') ++at;
+            if (i > 0 && text[at - 1] != ' ') ++bad;               // a line starts after a space
+            at += len;
+            if (text[at] && text[at] != ' ') ++bad;                // and ends before one or at the end
+        }
+        equal("wide and narrow lines fit and break between words", bad, 0);
+    }
+    {   // a description of 140 characters, the wide letters of 8 tracks' and maestro's words, takes at most 6 lines
+        const char* text = "Eight tape tracks instead of four, on the tape and in the mixer, with chords from one key and a melody on the right half of the keyboard, s.";
+        equal("140 characters", (unsigned)strlen(text), 140);
+        k = wrap(text, lines, 7);
+        equal("140 characters in at most 6 lines", k <= 6, 1);
+    }
+    equal("a wide line measured past the place", fits(29 * 13), 0);
+    equal("a line at the edge fits", fits(208), 1);
     k = wrap("one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty", lines, 3);
     equal("held to the lines asked", k, 3);
     k = wrap("", lines, 7); equal("nothing", k, 0);
     k = wrap("a \x86 b \x8a" "c\x8b", lines, 7); same("the codes folded", lines[0], "a - b \"c\"");
+    // the marks: a red press puts one on and takes it off; a new listing keeps those whose files are still there
+    for (unsigned i = 0; i < 8; ++i) { snprintf(entry[i].file, sizeof entry[i].file, "%s.pack", NAMES[i]); entry[i].marked = 0; }
+    s.count = 8;
+    packs_mark(4);                                                   // fx train, the fifth by name
+    equal("a red press marks", entry[order[4]].marked, 1); equal("one marked", marks_count(entry, 8), 1);
+    packs_mark(4);
+    equal("a second takes it off", entry[order[4]].marked, 0); equal("none marked", marks_count(entry, 8), 0);
+    packs_mark(4); packs_mark(7); packs_mark(0);                     // fx train, maestro, 8 tracks
+    equal("three marked", marks_count(entry, 8), 3);
+    packs_mark(99);
+    equal("a press past the list does nothing", marks_count(entry, 8), 3);
+    unsigned kept = marks_save(entry, 8, kept_marks);
+    equal("three kept", kept, 3);
+    static const char* const AGAIN[6] = { "maestro.pack", "lanes.pack", "fx train.pack", "new.pack", "lfo.pack", "Felt.pack" };
+    for (unsigned i = 0; i < 6; ++i) { memset(&entry[i], 0, sizeof entry[i]); strcpy(entry[i].file, AGAIN[i]); entry[i].marked = 1; }
+    marks_restore(entry, 6, kept_marks, kept);
+    t[0] = 0;
+    for (unsigned i = 0; i < 6; ++i) if (entry[i].marked) { strcat(t, entry[i].file); strcat(t, ";"); }
+    same("the marks kept over a new listing by name", t, "maestro.pack;fx train.pack;");
+    equal("two marked now", marks_count(entry, 6), 2);
+    memset(entry, 0, sizeof entry); s.count = 0;
+    // the door's answers in words
+    equal("taken: no words", ask_words(0) == 0, 1);
+    same("busy", ask_words(1), "BUSY WITH THE INSTALL PAGE: TRY AGAIN");
+    same("the disk mode", ask_words(2), "NOT WHILE THE DISK MODE IS OPEN");
+    same("the tape", ask_words(7), "STOP THE TAPE FIRST");
+    equal("switching off: no words", ask_words(8) == 0, 1);
+    same("switch off and on", ask_words(9), "SWITCH THE UNIT OFF AND ON FIRST");
+    static const int REST[7] = { 3, 4, 5, 6, 10, 11, 12 };
+    for (unsigned i = 0; i < 7; ++i) { snprintf(t, sizeof t, "answer %d", REST[i]); same(t, ask_words(REST[i]), "CANNOT REMOVE NOW"); }
+    // not running: what the header alone tells
+    memset(h, 0, sizeof h);
+    put32(h, 0x4631504fu); put32(h + 4, 0x4b434150u); put32(h + 8, 3); put32(h + 12, 96); put32(h + 16, 0x1aeb34d1u);
+    put32(h + 24, 1000); put32(h + 64, 200); put32(h + 68, 4); memcpy(h + 40, "fx train", 8);
+    equal("a header the loader takes", header_why(h, 96, 1300), 0);
+    equal("its size not its header's", header_why(h, 96, 1301), 3);
+    equal("a file shorter than a header", header_why(h, 40, 40), 1);
+    equal("a header not read", header_why(h, -1, 1300), (unsigned)WHY_UNREAD);
+    put32(h + 16, 0x12345678u);
+    equal("another firmware's", header_why(h, 96, 1300), 2);
+    put32(h + 16, 0x1aeb34d1u); put32(h + 8, 2);
+    equal("format 2", header_why(h, 96, 1300), 1);
+    put32(h + 8, 3); memset(h + 40, 0, 16); memcpy(h + 40, "BASE", 4);
+    equal("the name base on another file", header_why(h, 96, 1300), 5);
+    why_text(t, 2); same("its banner", t, "NOT RUNNING: ANOTHER FIRMWARE'S FILE");
+    why_text(t, 5); same("the base's name", t, "NOT RUNNING: THE PACK NAME BASE ON ANOTHER FILE");
+    why_text(t, WHY_UNREAD); same("no words for it", t, "NOT RUNNING");
+    off_words(t, 2); same("a pack left out, PERFS's words", t, "OFF: TOO MANY SOUND PACKS");
+    off_words(t, 5); same("a part switched off", t, "OFF: ONE CALL TOOK TOO LONG");
     // the size
     size_text(t, 491289); same("491 KB", t, "491 KB");
     size_text(t, 12000); same("12 KB", t, "12 KB");

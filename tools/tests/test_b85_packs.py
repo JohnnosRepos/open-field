@@ -64,6 +64,20 @@ class Packs(unittest.TestCase):
         self.assertIn('STOCK_LINE_NAME(screen, i, "all packs");', options)
         self.assertIn("op1f_packs_ask_open(1u);", options)
 
+    def test_the_firmware_id_is_the_loaders_and_the_doors(self):
+        page = re.search(r"PACKS_OS_ID = (0x[0-9a-f]+)u;", load("module", "build_b85_packs.cpp")).group(1)
+        loader = re.search(r"OS_ID = (0x[0-9a-f]+)u;", load("module", "build_m4_loader.cpp")).group(1)
+        door = re.search(r"DOOR_OS_ID = (0x[0-9a-f]+)u,", load("module", "build_r4c_door.cpp")).group(1)
+        self.assertEqual(page, loader)
+        self.assertEqual(page, door)
+
+    def test_the_removal_goes_through_the_door_alone(self):
+        source = load("module", "build_b85_packs.cpp")
+        self.assertIn("op1f_door_ask_remove(names, k)", source)
+        self.assertIn("op1f_door_remove_asked()", source)
+        for call in ("remove(", "unlink(", "B85_FILE_DELETE", "FILE_REMOVE"):   # nothing of the page deletes a file
+            self.assertNotIn(call, source.replace("ask_remove(", "").replace("_remove_", ""), call)
+
     def test_every_place_the_page_names_is_in_its_picture(self):
         source = load("module", "build_b85_packs.cpp")
         picture = load("pictures", "base", "packs.svg.make")
