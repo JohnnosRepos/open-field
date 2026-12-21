@@ -418,7 +418,7 @@ export function initialChoices(rows) {
   const ticked = new Set();
   for (const r of rows.listed) if (r.unit) ticked.add(r.key);
   for (const r of rows.others) if (r.state === STATE.notListed) ticked.add(r.key);
-  return { ticked, updates: new Set(), lines: new Set() };
+  return { ticked, updates: new Set(), lines: new Set(), notes: new Set() };
 }
 
 // Rule 16: a listed entry's beta line, as catalog.mjs took it when the page opened, or null.
@@ -439,6 +439,7 @@ export function untick(choices, key) {
   choices.ticked.delete(key);
   choices.updates.delete(key);
   if (choices.lines) choices.lines.delete(key);
+  if (choices.notes) choices.notes.delete(key);
 }
 
 // Whether a row's update button is offered: an update out, or a file that is not the listing's (the listing's file in its place).
@@ -527,6 +528,9 @@ function resolveWith(rows, choices, listing, base, picked, forceBase) {
   // (the stable one for a pack not on the unit), the other where the owner pressed it; the entry of that line's file;
   // and whether the press moves a file on the unit to the other line
   const pressed = choices.lines instanceof Set ? choices.lines : new Set();
+  // rule 23: a notes update the record of a change's rest asked for (nextChoices' notes): its notes go without waiting
+  // for the quiet check, while its own file is the listing's
+  const notesAsked = (r) => choices.notes instanceof Set && choices.notes.has(r.key) && r.kind === "listed" && r.state === STATE.on && !!r.notesPath;
   const away = (r) => r.state === STATE.betaOff;          // rule 21
   const lineAfter = (r) => {
     if (away(r)) return pressed.has(r.key) ? "stable" : "beta";
@@ -569,13 +573,13 @@ function resolveWith(rows, choices, listing, base, picked, forceBase) {
     if (forced.has(r.key)) { locked = true; why = r.state === STATE.on && !move ? "already the one that goes with the new base" : "comes with the new base"; }
     else if (needers.length && ticked) { locked = true; why = needers.join(", ") + " needs it"; }
     let action;
-    if (r.unit) action = !ticked ? ACTION.remove : (forced.has(r.key) && r.state !== STATE.on) || move || (choices.updates.has(r.key) && updateOffered(r)) ? ACTION.update : ACTION.keep;
+    if (r.unit) action = !ticked ? ACTION.remove : (forced.has(r.key) && r.state !== STATE.on) || move || (choices.updates.has(r.key) && (updateOffered(r) || notesAsked(r))) ? ACTION.update : ACTION.keep;
     else action = ticked ? ACTION.add : ACTION.none;
     // line: the line on the unit after the change (null when none or when it isn't on the unit then); moving: rule 17's
     // move; forced: rule 3's (its update button can't be undone while the base comes), absent otherwise
     const stays = [ACTION.keep, ACTION.add, ACTION.update].includes(action);
     // rule 23: an update of the notes file alone (the pack file is the listing's and stays)
-    const alone = action === ACTION.update && !move && notesUpdate(r) && !(forced.has(r.key) && r.state !== STATE.on);
+    const alone = action === ACTION.update && !move && (notesUpdate(r) || notesAsked(r)) && !(forced.has(r.key) && r.state !== STATE.on);
     view.set(r.key, { ticked, locked, why, action, line: stays ? lineAfter(r) : null, moving: move && action === ACTION.update, ...(forced.has(r.key) ? { forced: true } : {}),
       ...(alone ? { notesOnly: true } : {}) });
   }
@@ -882,6 +886,8 @@ export function nextChoices(rows, next) {
     if (id === "base") { c.updates.add(BASE); continue; }
     const r = rowOf(id);
     if (r) { c.ticked.add(r.key); c.updates.add(r.key); }
+    // rule 23: the update of a pack whose own file is current is its notes file's: it goes as it was asked
+    if (r && r.state === STATE.on && r.notesPath) c.notes.add(r.key);
   }
   for (const n of Array.isArray(next.remove) ? next.remove : []) c.ticked.delete(key(n));
   const lines = next.lines && typeof next.lines === "object" && !Array.isArray(next.lines) ? next.lines : {};
@@ -1301,8 +1307,15 @@ export async function scanUnit(client, { listing = null, base = null, reuse = []
 // ---- rule 23: the quiet check of a pack's notes file on the unit ------------------------------------------------------
 
 // How long the browser's record of what is on the unit holds: past it, the unit is asked again (a file lost there is
-// found again within a week).
-export const NOTES_FRESH = 7 * 24 * 3600 * 1000;
+// found again within a day). The record holds too only while the unit's list of pack files is the one it was made with
+// (unitListMark): a unit whose packs changed, or another unit, is asked again.
+export const NOTES_FRESH = 24 * 3600 * 1000;
+
+// The mark of the unit's list of pack files as the scan gave it (their names and versions, any order): a record of
+// notes files holds only for the list it was made with. files: unitFiles'.
+export function unitListMark(files) {
+  return (files || []).filter((f) => f && f.isPack).map((f) => key(f.name) + "@" + (f.headerVersion ?? f.sha256 ?? f.size ?? "?")).sort().join("|");
+}
 
 // The mark of a notes file's inputs: a SHA-256 (digest(bytes) -> hex) over the entry's facts that go into the file (the
 // pack's name on the unit, its version, author, first category, description), the unit manual's bytes (null when the
@@ -1320,61 +1333,146 @@ export async function notesMark(entry, { name, manual = null, letters = 0, layou
   return String(await digest(all)).toLowerCase();
 }
 
-// Whether a pack's notes file on the unit is the one the page would send. item: notesOnUnit's; record: the browser's
-// record for its name ({ mark, sha256, size, onUnit, at }: the mark and the file the page built for it, the SHA-256 the
-// page last placed or found on this unit and when) or null; now: ms; manual(): the unit manual's bytes, null when the
-// entry names none (it throws when they can't be had); letters, layout: their versions; make(item) -> the file's bytes;
-// digest(bytes) -> hex; door: { size(path): hash 02's first answer, whole(path): its whole SHA-256 } (each may throw).
-// With the record's mark the mark of now and its unit's hash younger than NOTES_FRESH, the door is not asked and nothing
-// is built. Else the unit is asked (one message, more only for a file of the record's or the built file's size that
-// doesn't fit one slice); the file is built only when the record's mark isn't now's, or the unit holds another.
-// { verdict: "same" | "differ" | null (not known: no update offered), record (to keep, or null to keep the old one),
-//   asked (door calls), built (true when the file was built), why }.
-export async function notesCheck(item, { record = null, now = 0, manual, letters = 0, layout = 0, make, digest, door, time = NOTES_TIME }) {
-  const out = (verdict, rec, why = "") => ({ verdict, record: rec, asked, built, why });
-  let asked = 0, built = false;
-  const rec = record && typeof record === "object" ? record : null;
-  const fresh = !!rec && typeof rec.onUnit === "string" && Number.isFinite(rec.at) && now >= rec.at && now - rec.at < NOTES_FRESH;
-  // the unit's file: from the record while it holds, else from the door (first, so that a file the unit lacks needs
-  // nothing downloaded to be known)
-  let unit = fresh ? { sha256: rec.onUnit, size: null, known: true } : null;
-  let first = null;
-  if (!unit) {
-    try { asked++; first = await door.size(item.path); } catch (e) { return out(null, null, "your OP-1 couldn't say: " + ((e && e.message) || e)); }
-    if (!first || first.error) return out(null, null, "your OP-1 couldn't say");
-    if (first.missing) return out("differ", rec ? Object.assign({}, rec, { onUnit: null, at: now }) : null);
-  }
-  let bytes;
-  try { bytes = await manual(); } catch (e) { return out(null, null, "its manual could not be read: " + ((e && e.message) || e)); }
-  const mark = await notesMark(item.entry, { name: item.name, manual: bytes || null, letters, layout, digest });
-  const marked = !!rec && rec.mark === mark && typeof rec.sha256 === "string" && Number.isInteger(rec.size);
-  if (marked && fresh) return out(rec.onUnit === rec.sha256 ? "same" : "differ", null);
-  let wholeSha;          // the unit's whole hash, asked once
-  const whole = async () => {
-    if (wholeSha === undefined) { asked++; const h = await door.whole(item.path); wholeSha = h && h.sha256 ? String(h.sha256).toLowerCase() : null; }
-    return wholeSha;
+// The quiet check of the listed packs' notes files on the unit: whether each is the one the page would send.
+// items: notesOnUnit's; records: the browser's record by the pack's name on the unit ({ mark, sha256, size, onUnit, at,
+// list }: the mark and the file the page built for it, the SHA-256 the door last said or the page last placed on the unit,
+// when, and the unit's list then: unitListMark's); now: ms; list: unitListMark of the unit read now; manual(item): the
+// unit manual's bytes, null when the entry names none (it throws when they can't be had); letters, layout: versions;
+// make(item) -> the file's bytes; digest(bytes) -> hex; door: { sizes(paths): hash 02's first answers, whole(paths): their
+// whole SHA-256s } (one link to the unit for each run, the answers in the paths' order; an answer may be { error }; the
+// call throws when the run couldn't be made); onVerdict(item, result) as each is known.
+// A record that holds (its list, younger than NOTES_FRESH) settles a pack only as the same: the record's mark, the
+// file built for it on the unit. Every other pack is held to the door: first answers for all in one run (a file missing
+// there is an update, with nothing downloaded), then the files built (or the record's, of the same mark), then the
+// whole SHA-256 in a second run for those of the same size whose first answer doesn't carry it; a record's file of the
+// same mark that the unit doesn't hold is built afresh before it is called an update. Each answer of the door is written
+// in the record. result: { verdict: "same" | "differ" | null (not known: no update offered), record (to keep, or null),
+// built, why }. Returns { results: Map item -> result, asked: the door's first and whole answers asked }.
+export async function notesCheckAll(items, { records = {}, now = 0, list = "", manual, letters = 0, layout = 0, make, digest, door, time = NOTES_TIME, onVerdict = () => {} }) {
+  const results = new Map();
+  let asked = 0;
+  const settle = (item, verdict, record, why = "", built = false) => {
+    const r = { verdict, record, built, why };
+    results.set(item, r);
+    onVerdict(item, r);
   };
-  const shaFor = async (size) => {
-    if (unit) return unit.sha256;
-    if (first.missing || first.size !== size) return null;
-    return first.sha256 ? String(first.sha256).toLowerCase() : await whole();
-  };
-  try {
-    // the record's file, when its mark is now's: the unit holds it, and nothing is built
-    if (marked) {
-      const s = await shaFor(rec.size);
-      if (s && s === rec.sha256) return out("same", Object.assign({}, rec, { onUnit: s, at: now }));
+  const recOf = (item) => { const r = records && records[item.name]; return r && typeof r === "object" ? r : null; };
+  const fresh = (rec) => !!rec && typeof rec.onUnit === "string" && rec.list === list && Number.isFinite(rec.at) && now >= rec.at && now - rec.at < NOTES_FRESH;
+  const marks = new Map();
+  const markOf = async (item) => {
+    if (!marks.has(item)) {
+      const bytes = await manual(item);
+      marks.set(item, await notesMark(item.entry, { name: item.name, manual: bytes || null, letters, layout, digest }));
     }
-  } catch (e) { return out(null, null, "your OP-1 couldn't say: " + ((e && e.message) || e)); }
-  const got = await buildNotes([item], { make, digest, time });
-  built = true;
-  if (!got.files.length) return out(null, null, got.leftOut.length ? got.leftOut[0].why : "no file");
-  const f = got.files[0];
-  const kept = { mark, sha256: f.sha256, size: f.data.length };
-  if (unit) return out(unit.sha256 === f.sha256 ? "same" : "differ", Object.assign(kept, { onUnit: rec.onUnit, at: rec.at }));
-  let s;
-  try { s = await shaFor(f.data.length); } catch (e) { return out(null, kept, "your OP-1 couldn't say: " + ((e && e.message) || e)); }
-  return out(s === f.sha256 ? "same" : "differ", Object.assign(kept, s ? { onUnit: s, at: now } : { onUnit: null, at: now }));
+    return marks.get(item);
+  };
+  const marked = (rec, mark) => !!rec && rec.mark === mark && typeof rec.sha256 === "string" && Number.isInteger(rec.size);
+  const held = (rec, extra) => Object.assign({}, rec || {}, extra, { at: now, list });
+  const buildOne = async (item) => {
+    const got = await buildNotes([item], { make, digest, time });
+    return got.files.length ? { sha256: got.files[0].sha256, size: got.files[0].data.length } : { why: got.leftOut.length ? got.leftOut[0].why : "no file" };
+  };
+  // 1. a record that holds: the same, with nothing asked of the door
+  const toDoor = [];
+  for (const item of items || []) {
+    const rec = recOf(item);
+    if (!fresh(rec)) { toDoor.push(item); continue; }
+    let mark;
+    try { mark = await markOf(item); } catch (e) { settle(item, null, null, "its manual could not be read: " + ((e && e.message) || e)); continue; }
+    if (marked(rec, mark) && rec.onUnit === rec.sha256) settle(item, "same", null);
+    else toDoor.push(item);
+  }
+  if (!toDoor.length) return { results, asked };
+  // 2. the door's first answers, in one run
+  let firsts;
+  try { asked += toDoor.length; firsts = await door.sizes(toDoor.map((i) => i.path)); }
+  catch (e) { for (const item of toDoor) settle(item, null, null, "your OP-1 couldn't say: " + ((e && e.message) || e)); return { results, asked }; }
+  const present = [];
+  toDoor.forEach((item, n) => {
+    const a = firsts[n];
+    if (!a || a.error) { settle(item, null, null, "your OP-1 couldn't say" + (a && a.error ? ": " + a.error : "")); return; }
+    if (a.missing) { settle(item, "differ", held(recOf(item), { onUnit: null })); return; }
+    present.push({ item, first: a });
+  });
+  // 3. the file the page would send: the record's of the same mark, else built
+  const toWhole = [];
+  for (const p of present) {
+    const rec = recOf(p.item);
+    let mark;
+    try { mark = await markOf(p.item); } catch (e) { settle(p.item, null, null, "its manual could not be read: " + ((e && e.message) || e)); continue; }
+    p.mark = mark;
+    if (marked(rec, mark)) p.target = { sha256: rec.sha256, size: rec.size, fromRecord: true };
+    else {
+      const b = await buildOne(p.item);
+      if (b.why) { settle(p.item, null, null, b.why, true); continue; }
+      p.target = b;
+      p.built = true;
+    }
+    if (p.first.size !== p.target.size) p.unit = null;                        // another file: its hash isn't needed
+    else if (p.first.sha256) p.unit = String(p.first.sha256).toLowerCase();
+    else { toWhole.push(p); continue; }
+    p.known = true;
+  }
+  // 4. the whole SHA-256 of those of the same size, in one run
+  if (toWhole.length) {
+    let wholes;
+    try { asked += toWhole.length; wholes = await door.whole(toWhole.map((p) => p.item.path)); }
+    catch (e) { for (const p of toWhole) settle(p.item, null, null, "your OP-1 couldn't say: " + ((e && e.message) || e), !!p.built); wholes = null; }
+    if (wholes) toWhole.forEach((p, n) => {
+      const a = wholes[n];
+      if (!a || a.error || a.missing || !a.sha256) { if (a && a.missing) { p.unit = null; p.known = true; } else settle(p.item, null, null, "your OP-1 couldn't say", !!p.built); return; }
+      p.unit = String(a.sha256).toLowerCase();
+      p.known = true;
+    });
+  }
+  // 5. the verdicts; a record's file the unit doesn't hold is built afresh first (the record may be stale)
+  for (const p of present) {
+    if (!p.known) continue;
+    if (p.unit !== p.target.sha256 && p.target.fromRecord) {
+      const b = await buildOne(p.item);
+      if (b.why) { settle(p.item, null, null, b.why, true); continue; }
+      p.target = b;
+      p.built = true;
+    }
+    const same = p.unit !== null && p.unit === p.target.sha256;
+    settle(p.item, same ? "same" : "differ", held(recOf(p.item), { mark: p.mark, sha256: p.target.sha256, size: p.target.size, onUnit: p.unit }), "", !!p.built);
+  }
+  return { results, asked };
+}
+
+// One pack's check (notesCheckAll for one item), with door: { size(path), whole(path) } of one answer each: { verdict,
+// record, asked, built, why }.
+export async function notesCheck(item, { record = null, door, ...rest }) {
+  const one = (fn) => async (paths) => { const out = []; for (const p of paths) out.push(await fn(p)); return out; };
+  const got = await notesCheckAll([item], { ...rest, records: record ? { [item.name]: record } : {}, manual: () => rest.manual(item),
+    door: { sizes: one((p) => door.size(p)), whole: one((p) => door.whole(p)) } });
+  return Object.assign({ asked: got.asked }, got.results.get(item));
+}
+
+// The quiet check's talks with the unit, one at a time (door.mjs's client answers one waiter): begin() starts a check
+// and ends the one before; talk(id, { busy, alive, link, unlink }, fn) waits for any talk still open and for busy() to be
+// false (a talk of the owner's), then links, runs fn and unlinks; it refuses ({ ended: true }, nothing run) once its check
+// isn't the latest or alive() is false (the unit it was for isn't the page's any more). open: the open talk's end, for
+// the owner's talk to wait for. sleep(ms): the wait between looks.
+export function quietTalks({ sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  let run = 0, open = null;
+  return {
+    begin() { return ++run; },
+    alive(id) { return id === run; },
+    get open() { return open; },
+    async talk(id, { busy = () => false, alive = () => true, link = async () => {}, unlink = () => {} } = {}, fn) {
+      for (;;) {
+        if (id !== run || !alive()) return { ended: true };
+        if (open) { await open; continue; }
+        if (busy()) { await sleep(300); continue; }
+        break;
+      }
+      let done = () => {};
+      open = new Promise((r) => { done = r; });
+      try { await link(); return { value: await fn() }; }
+      finally { try { unlink(); } finally { open = null; done(); } }
+    },
+  };
 }
 
 // Rule 23 when the page sends: the notes files of the plan that couldn't be had (notesAtSending's and buildNotes'
@@ -1390,14 +1488,46 @@ export function notesFailed(said, plan, leftOut, { sent = [], place = [] } = {})
   return { failed, empty };
 }
 
-// The browser's records after a change the page applied: each notes file it placed, held to the unit after the restart
-// (door.mjs's holdToRecord: placed [{ path, sha256, verdict }]), is the one on the unit now. records: name -> record.
-export function notesPlacedRecords(records, placed, now) {
-  const out = Object.assign({}, records || {});
+// The log's line for a pack whose notes file the quiet check couldn't hold to the unit (nothing was being sent).
+export function notesNotCheckedWords(id, why) { return "the manual of " + id + " was not checked: " + why; }
+
+// The words while the page reads a file back after the restart: a notes file is said as its pack's manual, never as a
+// file of a folder.
+export function readingWords(name) {
+  const m = /^manuals\/(.+)\.ofn$/i.exec(String(name));
+  return m ? "Reading " + m[1] + "'s manual on your OP-1…" : "Reading " + name + " on your OP-1…";
+}
+
+// The report after a change, for the files of packs' folders (door.mjs's holdToRecord placed, each with the pack's id):
+// a notes file is never named as a file. One that went with its pack's file (sentIds: the ids of the pack files sent)
+// has no line of its own unless it failed; one that went alone is its pack's line, "<pack>: its manual" (or "its description" for a
+// pack whose entry names no manual: hasManual(id)), ✓ on your OP-1 or its failure, once. The other files keep theirs.
+// [{ name, ok, words, notes }] in the placed order; name null for a file of a folder (the page names it by its path).
+export function placedReport(placed, sentIds = [], hasManual = () => true) {
+  const sent = new Set(sentIds || []), out = [], said = new Set();
+  for (const f of placed || []) {
+    const m = /^manuals\/(.+)\.ofn$/i.exec(String(f.path || ""));
+    const ok = f.verdict === "installed";
+    if (!m) { out.push({ name: null, path: f.path, ok, words: f.words }); continue; }
+    const id = f.id || m[1];
+    if ((sent.has(id) && ok) || said.has(id)) continue;
+    said.add(id);
+    out.push({ name: id + ": " + (hasManual(id) ? "its manual" : "its description"), ok, words: ok ? "on your OP-1" : f.words, notes: true });
+  }
+  return out;
+}
+
+// The browser's records after a change the page applied, once the unit is read after the restart: each notes file it
+// placed and found on the unit then (door.mjs's holdToRecord: placed [{ path, sha256, verdict }]) is the one on the unit
+// now; and a record made with the unit's list before the change (before: unitListMark's) holds on with the list after it
+// (after), the page having changed that list itself. records: name -> record.
+export function notesPlacedRecords(records, placed, now, { before = null, after = null } = {}) {
+  const out = {};
+  for (const [name, r] of Object.entries(records || {})) out[name] = r && before !== null && after !== null && r.list === before ? Object.assign({}, r, { list: after }) : r;
   for (const f of placed || []) {
     const m = /^manuals\/(.+)\.ofn$/.exec(String(f.path || ""));
     if (!m || f.verdict !== "installed" || typeof f.sha256 !== "string") continue;
-    out[m[1]] = Object.assign({}, out[m[1]] || {}, { onUnit: f.sha256.toLowerCase(), at: now });
+    out[m[1]] = Object.assign({}, out[m[1]] || {}, { onUnit: f.sha256.toLowerCase(), at: now, list: after });
   }
   return out;
 }

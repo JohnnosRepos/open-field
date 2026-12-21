@@ -1452,8 +1452,14 @@ const row = (rows, key) => [rows.base, ...rows.listed, ...rows.others].find((r) 
     const rr = P.resolve(off1.rows, cr, off1.listing, page85);
     check("rule 23 with rule 14: a notes update in a later go, kept in the record as the pack's update", rr.plan.notes.length === 0 && paths(rr.plan.next.notes) === "manuals/8 tracks.ofn" &&
       P.nextWaits(rr.plan.next) && rr.view.get("8 tracks.pack").next === true && P.nextRecord(rr).update.includes("8 tracks") &&
-      P.nextChoices(off1.rows, P.nextRecord(rr)).updates.has("8 tracks.pack") && P.changeLines(off1.rows, rr).some((l) => l.text === "8 tracks manual, right after the restart"),
-      JSON.stringify(P.nextRecord(rr)));
+      P.changeLines(off1.rows, rr).some((l) => l.text === "8 tracks manual, right after the restart"), JSON.stringify(P.nextRecord(rr)));
+    // after the restart: the unit read again (lfo and dub off), the quiet check not run yet: the next go sends the notes
+    const after = rowsFor(data, unitOf(page85, []).filter((f) => !["lfo.pack", "dub.pack"].includes(f.name)), Object.assign(hello(85), { maxRemovals: 1 }), page85,
+      [[N1.lfo.sha256, { id: "lfo", version: 8 }]], { notesSaid: new Map() });
+    const nextGo = P.resolve(after.rows, P.nextChoices(after.rows, P.nextRecord(rr)), after.listing, page85);
+    check("rule 23 with rule 14: after the restart, with no check results yet, the next go builds and sends the recorded notes update",
+      !P.notesUpdate(row(after.rows, "8 tracks.pack")) && paths(nextGo.plan.notes) === "manuals/8 tracks.ofn" && nextGo.plan.notes[0].alone === true && nextGo.plan.send.length === 0 && P.planWaits(nextGo),
+      paths(nextGo.plan.notes));
     // sending, a notes file that can't be built (a made-up failure): left out, nothing left to send, no update again this visit
     {
       const digest = (b) => createHash("sha256").update(b).digest("hex");
@@ -1624,56 +1630,67 @@ const row = (rows, key) => [rows.base, ...rows.listed, ...rows.others].find((r) 
       size: async (path) => { log.push("size"); return bytes ? { path, size: bytes.length, sha256: null } : { path, missing: true }; },
       whole: async (path) => { log.push("whole"); return { path, size: bytes.length, sha256: digest(bytes) }; },
     });
-    const run = async ({ record = null, e = entry, manual = manualA, onUnit, at = now, fail = false }) => {
+    const L = "base.pack@85|made up.pack@3", L2 = "base.pack@85|made up.pack@3|other.pack@1";
+    const run = async ({ record = null, e = entry, manual = manualA, onUnit, at = now, fail = false, list = L }) => {
       const log = [];
       let made = 0;
-      const got = await P.notesCheck(Object.assign({}, item, { entry: e }), { record, now: at, manual: async () => manual, letters: 1, layout: 1, digest, door: doorOf(onUnit, log),
+      const got = await P.notesCheck(Object.assign({}, item, { entry: e }), { record, now: at, list, manual: async () => manual, letters: 1, layout: 1, digest, door: doorOf(onUnit, log),
         make: async () => { made++; if (fail) throw new Error("made-up failure"); return fileOf(e, manual); } });
       return Object.assign(got, { log: log.join(), made });
     };
     const fileA = fileOf(entry, manualA);
     // a first visit: no record. The unit asked (first answer, then the whole hash of a file of the same size), the file built
     const first = await run({ onUnit: fileA });
-    check("notesCheck: a first visit: built, held to the unit's hash: the same", first.verdict === "same" && first.built && first.made === 1 && first.log === "size,whole" &&
-      first.record.sha256 === digest(fileA) && first.record.onUnit === digest(fileA) && first.record.at === now, JSON.stringify(first));
-    // the record kept: nothing changed, no download of the file, no message to the door
-    const again = await run({ record: first.record, onUnit: fileA, at: now + DAY });
-    check("notesCheck: the record's mark and a fresh record of the unit's file: up to date, no build, not one message to the door", again.verdict === "same" && !again.built && again.made === 0 &&
+    check("notesCheck: a first visit: built, held to the unit's hash: the same, the record written from the door's answer", first.verdict === "same" && first.built && first.made === 1 &&
+      first.log === "size,whole" && first.record.sha256 === digest(fileA) && first.record.onUnit === digest(fileA) && first.record.at === now && first.record.list === L, JSON.stringify(first));
+    // the record kept, the same day, the same list of packs: nothing built, not one message to the door
+    const again = await run({ record: first.record, onUnit: fileA, at: now + DAY / 2 });
+    check("notesCheck: the record's mark and a record that holds: up to date, no build, not one message to the door", again.verdict === "same" && !again.built && again.made === 0 &&
       again.asked === 0 && again.log === "" && again.record === null, JSON.stringify(again));
-    // the manual's bytes changed: built again
-    const newManual = await run({ record: first.record, manual: manualB, onUnit: fileA, at: now + DAY });
-    check("notesCheck: the manual's bytes changed: built again, and another file than the unit's: an update", newManual.verdict === "differ" && newManual.built && newManual.asked === 0 &&
-      newManual.record.sha256 === digest(fileOf(entry, manualB)) && newManual.record.onUnit === digest(fileA));
+    // the manual's bytes changed: built again, and the door asked before an update is offered
+    const newManual = await run({ record: first.record, manual: manualB, onUnit: fileA, at: now + DAY / 2 });
+    check("notesCheck: the manual's bytes changed: built again; the update offered only once the door has said so", newManual.verdict === "differ" && newManual.built && newManual.asked >= 1 &&
+      newManual.log.startsWith("size") && newManual.record.sha256 === digest(fileOf(entry, manualB)) && newManual.record.onUnit === digest(fileA), JSON.stringify(newManual));
     // the description changed: built again
     const e2 = Object.assign({}, entry, { description: "another made-up description" });
-    const newWords = await run({ record: first.record, e: e2, onUnit: fileA, at: now + DAY });
+    const newWords = await run({ record: first.record, e: e2, onUnit: fileA, at: now + DAY / 2 });
     check("notesCheck: the entry's description changed: built again, an update", newWords.verdict === "differ" && newWords.built && newWords.made === 1);
-    // the unit's file changed (another file of the same size), seen once the record is past its week: the door asked again
+    // a record that says another file is on the unit (another browser placed the page's): the door asked, and its answer kept
+    const stale = await run({ record: Object.assign({}, first.record, { onUnit: sha("ee") }), onUnit: fileA, at: now + DAY / 2 });
+    check("notesCheck: a record that says another file is there: the door asked first; it holds the page's: up to date, the record written from its answer",
+      stale.verdict === "same" && stale.asked >= 1 && stale.record && stale.record.onUnit === digest(fileA), JSON.stringify(stale));
+    // the unit's list of packs isn't the record's (another unit, or packs changed): the door asked again
+    const otherList = await run({ record: first.record, onUnit: fileA, at: now + DAY / 2, list: L2 });
+    check("notesCheck: another list of packs on the unit: held to the door again", otherList.verdict === "same" && otherList.log === "size,whole" && otherList.record.list === L2, JSON.stringify(otherList));
+    // the unit's file changed (another file of the same size), seen once the record is past its day: the door asked again
     const other = fileA.slice();
     other[5] = 0x58;
-    const late = await run({ record: first.record, onUnit: other, at: now + 8 * DAY });
-    check("notesCheck: past seven days the unit is asked again; its file changed: built again, an update", P.NOTES_FRESH === 7 * DAY && late.verdict === "differ" && late.built &&
+    const late = await run({ record: first.record, onUnit: other, at: now + 2 * DAY });
+    check("notesCheck: past a day the unit is asked again; its file changed: built again, an update", P.NOTES_FRESH === DAY && late.verdict === "differ" && late.built &&
       late.log === "size,whole" && late.record.onUnit === digest(other), JSON.stringify(late));
-    const lateSame = await run({ record: first.record, onUnit: fileA, at: now + 8 * DAY });
-    check("notesCheck: past seven days, the same file: asked, not built", lateSame.verdict === "same" && !lateSame.built && lateSame.log === "size,whole" && lateSame.record.at === now + 8 * DAY);
-    const gone = await run({ record: first.record, onUnit: null, at: now + 8 * DAY });
+    const lateSame = await run({ record: first.record, onUnit: fileA, at: now + 2 * DAY });
+    check("notesCheck: past a day, the same file: asked, not built", lateSame.verdict === "same" && !lateSame.built && lateSame.log === "size,whole" && lateSame.record.at === now + 2 * DAY);
+    const gone = await run({ record: first.record, onUnit: null, at: now + 2 * DAY });
     check("notesCheck: a file lost on the unit: an update", gone.verdict === "differ" && gone.log === "size");
     // a failed build: no verdict, so no notes update (the pack's own update is left as it was: readRows above)
     const failed = await run({ onUnit: fileA, fail: true });
     check("notesCheck: a build that fails gives no verdict and keeps nothing", failed.verdict === null && failed.record === null && /made-up failure/.test(failed.why), JSON.stringify(failed));
-    const noManual = await P.notesCheck(item, { now, manual: async () => { throw new Error("made-up 404"); }, digest, door: doorOf(fileA, []), make: async () => fileA });
+    const noManual = await P.notesCheck(item, { now, list: L, manual: async () => { throw new Error("made-up 404"); }, digest, door: doorOf(fileA, []), make: async () => fileA });
     check("notesCheck: a manual that can't be had gives no verdict", noManual.verdict === null && noManual.asked === 1);
     // a first visit to a unit without the file: one message, nothing downloaded, nothing built: an update
     let fetched = 0;
-    const lacking = await P.notesCheck(item, { now, manual: async () => { fetched++; return manualA; }, digest, door: doorOf(null, []), make: async () => fileA });
+    const lacking = await P.notesCheck(item, { now, list: L, manual: async () => { fetched++; return manualA; }, digest, door: doorOf(null, []), make: async () => fileA });
     check("notesCheck: no file on the unit: an update after one message, nothing downloaded or built", lacking.verdict === "differ" && lacking.asked === 1 && !lacking.built && fetched === 0);
-    // the record after a change the page applied: the placed notes file is the unit's, held to it after the restart
-    const placed = P.notesPlacedRecords({ "made up": first.record }, [{ path: "manuals/made up.ofn", sha256: digest(other).toUpperCase(), verdict: "installed" }, { path: "lfo/bank.bin", sha256: sha("aa"), verdict: "installed" },
-      { path: "manuals/x.ofn", sha256: sha("bb"), verdict: "not installed" }], now + 2 * DAY);
-    check("notesPlacedRecords: each notes file placed and found on the unit, by its name", placed["made up"].onUnit === digest(other) && placed["made up"].at === now + 2 * DAY &&
-      placed["made up"].mark === first.record.mark && Object.keys(placed).join() === "made up", JSON.stringify(placed));
-    const afterPlaced = await run({ record: Object.assign({}, first.record, { onUnit: first.record.sha256, at: now + 2 * DAY }), onUnit: fileA, at: now + 3 * DAY });
+    // the record after a change the page applied: the placed notes file is the unit's, the others carried to the list after it
+    const recs = { "made up": first.record, kept: Object.assign({}, first.record, { list: L }), elsewhere: Object.assign({}, first.record, { list: "x" }) };
+    const placed = P.notesPlacedRecords(recs, [{ path: "manuals/made up.ofn", sha256: digest(other).toUpperCase(), verdict: "installed" }, { path: "lfo/bank.bin", sha256: sha("aa"), verdict: "installed" },
+      { path: "manuals/x.ofn", sha256: sha("bb"), verdict: "not installed" }], now + 2 * DAY, { before: L, after: L2 });
+    check("notesPlacedRecords: each notes file placed and found on the unit, by its name; the page's own change carries the other records to the new list",
+      placed["made up"].onUnit === digest(other) && placed["made up"].at === now + 2 * DAY && placed["made up"].list === L2 && placed["made up"].mark === first.record.mark &&
+      placed.kept.list === L2 && placed.elsewhere.list === "x" && !("x" in placed), JSON.stringify(placed));
+    const afterPlaced = await run({ record: Object.assign({}, first.record, { onUnit: first.record.sha256, at: now + 2 * DAY, list: L2 }), onUnit: fileA, at: now + 2 * DAY + 1000, list: L2 });
     check("notesCheck: a file the page placed itself: up to date with no message to the door", afterPlaced.verdict === "same" && afterPlaced.asked === 0 && !afterPlaced.built);
+    check("unitListMark: names and versions, any order", P.unitListMark([{ name: "B.pack", isPack: true, headerVersion: 2 }, { name: "a.pack", isPack: true, headerVersion: 1 }, { name: "x.txt", isPack: false }]) === "a.pack@1|b.pack@2");
     // a failed check in the rows: lfo keeps its own update, 8 tracks has none
     const { rows } = rowsFor(data, unitOf(page85, []), hello(85), page85, [], { notesSaid: new Map() });
     check("rule 23: with no verdict, the pack's own update is as it was", P.updateOffered(row(rows, "lfo.pack")) && !P.notesUpdate(row(rows, "lfo.pack")) && !P.updateOffered(row(rows, "8 tracks.pack")));
@@ -1700,6 +1717,80 @@ const row = (rows, key) => [rows.base, ...rows.listed, ...rows.others].find((r) 
     check("scanUnit: a connect with 20 listed packs on a base 85 unit sends exactly as many messages as on base 84, before notes existed, none about notes files",
       at85.asked.length === at84.asked.length && at85.asked.length === 1 && !at85.asked.some((a) => a.includes("manuals/")) && at85.got.files.length === 21,
       at85.asked.join(" | ") + " vs " + at84.asked.join(" | "));
+  }
+
+  // the quiet check's talks with the unit: one at a time, none for a check a newer reading ended, none for a unit gone
+  {
+    const q = P.quietTalks({ sleep: () => new Promise((r) => setTimeout(r, 1)) });
+    let busy = true, inTalk = 0, most = 0;
+    const said = [];
+    const talkOf = (id, name, alive = () => true) => q.talk(id, { busy: () => busy, alive }, async () => {
+      inTalk++; most = Math.max(most, inTalk);
+      await new Promise((r) => setTimeout(r, 5));
+      said.push(name);
+      inTalk--;
+      return name;
+    });
+    const first = q.begin();
+    const a = talkOf(first, "a");                      // waits while the owner's change runs
+    const second = q.begin();                          // the reading after the restart: a new check
+    const b1 = talkOf(second, "b1"), b2 = talkOf(second, "b2");
+    const gone = talkOf(second, "gone", () => false);  // a talk for a unit the page no longer holds
+    busy = false;
+    const got = await Promise.all([a, b1, b2, gone]);
+    check("quietTalks: the ended check's talk never runs, nor one for a unit gone; the others one at a time", got[0].ended === true && got[3].ended === true &&
+      got[1].value === "b1" && got[2].value === "b2" && most === 1 && said.join() === "b1,b2" && q.open === null && !q.alive(first) && q.alive(second), JSON.stringify({ got, most, said }));
+  }
+
+  // the quiet check of 59 made-up packs: the door's messages on a first visit, a repeat visit the same day, and after a
+  // pack was put on from another browser (the unit's list of packs changed); one run of first answers for all
+  {
+    const digest = (b) => createHash("sha256").update(b).digest("hex");
+    const DAY = 24 * 3600 * 1000, now = 50 * DAY;
+    const items = [];
+    for (let i = 1; i <= 59; i++) items.push({ key: "p" + i + ".pack", id: "p" + i, name: "p" + i, path: "manuals/p" + i + ".ofn",
+      entry: { id: "p" + i, version: 1, author: "someone", categories: ["tools"], description: "made up " + i, status: "listed" } });
+    const fileOf = (it) => new TextEncoder().encode("OFN1 made up " + it.id + " ".repeat(40000));
+    const opts = (onUnit, runs) => ({ now, manual: async () => null, letters: 1, layout: 1, digest, make: async (it) => fileOf(it),
+      door: {
+        sizes: async (paths) => { runs.push("sizes " + paths.length); return paths.map((p) => { const it = items.find((x) => x.path === p); return onUnit(it) ? { path: p, size: onUnit(it).length, sha256: null } : { path: p, missing: true }; }); },
+        whole: async (paths) => { runs.push("whole " + paths.length); return paths.map((p) => { const it = items.find((x) => x.path === p); return { path: p, size: onUnit(it).length, sha256: digest(onUnit(it)) }; }); },
+      } });
+    const keep = (out) => { const r = {}; for (const [it, x] of out.results) if (x.record) r[it.name] = x.record; return r; };
+    // a first visit, none of their notes on the unit
+    const runs1 = [];
+    const none = await P.notesCheckAll(items, Object.assign(opts(() => null, runs1), { records: {}, list: "L" }));
+    check("notesCheckAll: 59 packs, none of their notes on the unit, first visit: 59 messages in one run, all updates", none.asked === 59 && runs1.join() === "sizes 59" &&
+      [...none.results.values()].every((x) => x.verdict === "differ"), runs1.join());
+    // the same unit once they are on it (the page placed them: its records), a repeat visit the same day
+    const placed = P.notesPlacedRecords({}, items.map((it) => ({ path: it.path, sha256: digest(fileOf(it)), verdict: "installed" })), now - DAY / 4, { before: "L", after: "L" });
+    const first = await P.notesCheckAll(items, Object.assign(opts((it) => fileOf(it), []), { records: placed, list: "L" }));
+    const records = Object.assign({}, placed, keep(first));
+    const runs2 = [];
+    const repeat = await P.notesCheckAll(items, Object.assign(opts((it) => fileOf(it), runs2), { records, list: "L" }));
+    check("notesCheckAll: a repeat visit the same day, the same packs: not one message", repeat.asked === 0 && runs2.length === 0 && [...repeat.results.values()].every((x) => x.verdict === "same"), runs2.join());
+    // a pack put on from another browser: the list isn't the records' any more: every pack held to the door again
+    const runs3 = [];
+    const changed = await P.notesCheckAll(items, Object.assign(opts((it) => fileOf(it), runs3), { records, list: "L+1" }));
+    check("notesCheckAll: the unit's list changed: 59 first answers in one run, 59 whole hashes in one run, all the same", changed.asked === 118 && runs3.join() === "sizes 59,whole 59" &&
+      [...changed.results.values()].every((x) => x.verdict === "same"), runs3.join());
+    console.log("the quiet check, 59 packs: first visit with none on the unit " + none.asked + " messages; a repeat visit the same day " + repeat.asked + "; after another browser's change " +
+      changed.asked + " (59 first answers, 59 whole hashes, each a round trip a 16 KB slice)");
+  }
+
+  // the words: a notes file is its pack's manual, never a file; the log of a check that failed
+  {
+    const placed = [{ path: "manuals/8 tracks.ofn", id: "8 tracks", verdict: "installed", words: "on your OP-1, byte for byte" },
+      { path: "manuals/lfo.ofn", id: "lfo", verdict: "installed", words: "on your OP-1, byte for byte" },
+      { path: "manuals/dub.ofn", id: "dub", verdict: "not installed", words: "not on your OP-1" },
+      { path: "lfo/bank.bin", id: "lfo", verdict: "installed", words: "on your OP-1, byte for byte" }];
+    const lines = P.placedReport(placed, ["lfo"], (id) => id !== "dub");
+    check("placedReport: a notes update alone is its pack's line; one with its pack's file none; a failure once; a folder's file as it was",
+      JSON.stringify(lines.map((l) => [l.name, l.ok, l.words])) === JSON.stringify([["8 tracks: its manual", true, "on your OP-1"], ["dub: its description", false, "not on your OP-1"], [null, true, "on your OP-1, byte for byte"]]),
+      JSON.stringify(lines));
+    check("readingWords: a notes file read back is its pack's manual", P.readingWords("manuals/fx train.ofn") === "Reading fx train's manual on your OP-1…" && P.readingWords("lfo.pack") === "Reading lfo.pack on your OP-1…");
+    check("the log: a check that failed is not a manual left out of a send", P.notesNotCheckedWords("lfo", "your OP-1 couldn't say") === "the manual of lfo was not checked: your OP-1 couldn't say" &&
+      P.notesLeftOutWords("lfo") === "no manual sent for lfo: it could not be read");
   }
 
   // building: a file that can't be built is left out, the others go on
