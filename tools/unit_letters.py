@@ -27,8 +27,9 @@ Each glyph is drawn four times as large, its pen at a whole pixel and its baseli
 byte, the left one in the high half, each row padded to a whole byte. The advance is the font's own advance at the
 face's size, rounded to a whole pixel. No kerning.
 
-`check` needs no font: it holds the header and the JSON file to each other and the header's glyphs to the SHA-256
-that `make` wrote into the header's first comment.
+`make` needs Pillow, to draw the glyphs from the font files, and imports it only when it runs. `check`, and everything
+else here that the tests reach, needs plain Python alone and no font: `check` holds the header and the JSON file to
+each other and the header's glyphs to the SHA-256 that `make` wrote into the header's first comment.
 """
 
 import argparse

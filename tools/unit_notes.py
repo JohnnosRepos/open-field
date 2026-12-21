@@ -313,8 +313,39 @@ class Window:
         self.px[y * W + x] = out
 
     def image(self):
-        from PIL import Image
-        return Image.frombytes("RGB", (W, H), b"".join(bytes(rgb888(c)) for c in self.px))
+        return Pixels(W, H, b"".join(bytes(rgb888(c)) for c in self.px))
+
+
+class Pixels:
+    """A picture as plain RGB bytes, row by row (no library needed): `size`, `getpixel((x, y))` gives (r, g, b),
+    `tobytes()` the bytes, `save(path)` writes a PNG."""
+
+    def __init__(self, width, height, rgb):
+        self.width, self.height, self.rgb = width, height, bytes(rgb)
+        self.size = (width, height)
+
+    def getpixel(self, xy):
+        x, y = xy
+        if not (0 <= x < self.width and 0 <= y < self.height):
+            raise IndexError("pixel %d, %d is outside the picture" % (x, y))
+        i = 3 * (y * self.width + x)
+        return tuple(self.rgb[i:i + 3])
+
+    def tobytes(self):
+        return self.rgb
+
+    def png(self):
+        """The picture as a PNG file's bytes: 8-bit RGB, each row unfiltered, one zlib stream."""
+        def chunk(tag, body):
+            return struct.pack(">I", len(body)) + tag + body + struct.pack(">I", zlib.crc32(tag + body))
+        stride = 3 * self.width
+        raw = b"".join(b"\0" + self.rgb[y * stride:(y + 1) * stride] for y in range(self.height))
+        return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", self.width, self.height, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+    def save(self, path):
+        with open(path, "wb") as f:
+            f.write(self.png())
 
 
 def _text(win, x, y, face, colour, codes):
@@ -353,7 +384,7 @@ def _frame(win, x0, y0, x1, y1, r, colour):
 
 
 def draw(notes, top):
-    """The window of the layout whose top is `top` px down, 480 x 224, as a PIL image on black."""
+    """The window of the layout whose top is `top` px down, 480 x 224, as Pixels on black."""
     win = Window(top)
     for op in notes["ops"]:
         name = op[0]
@@ -430,9 +461,8 @@ def picture_data(w, h, pixels):
 def _picture_values(pic):
     if isinstance(pic, tuple):
         return pic
-    img = pic.convert("RGB")
-    raw = img.tobytes()
-    return img.width, img.height, [rgb565(*raw[i:i + 3]) for i in range(0, len(raw), 3)]
+    raw = pic.tobytes()                                     # Pixels, or anything with width, height and RGB bytes
+    return pic.width, pic.height, [rgb565(*raw[i:i + 3]) for i in range(0, len(raw), 3)]
 
 
 def write(path=None, *, author="", kind="", description="", pack_version=0, chapters=(), ops=(), pictures=(),
@@ -441,7 +471,7 @@ def write(path=None, *, author="", kind="", description="", pack_version=0, chap
 
     chapters: (top, title); ops: ("text", x, y, face, colour, text) (text a str or its codes), ("rule", x0, x1, y,
     colour), ("bar", x, y0, y1, w, colour), ("frame", x0, y0, x1, y1, radius, colour), ("dot", x, y, radius, colour),
-    ("picture", x, y, index); pictures: PIL images or (w, h, [RGB 5-6-5 pixels])."""
+    ("picture", x, y, index); pictures: Pixels or (w, h, [RGB 5-6-5 pixels])."""
     if letters_version is None:
         letters_version = letters.VERSION if ops else 0
     out = bytearray(HEAD)
@@ -498,17 +528,25 @@ def _key(ops, x, base, name):
 
 
 def _sample_picture():
-    from PIL import Image, ImageDraw
-    img = Image.new("RGB", (240, 112), (24, 28, 26))
-    d = ImageDraw.Draw(img)
-    for x in range(240):                                    # a band of shades: pieces of pixels as they are
-        d.line([(x, 88), (x, 111)], fill=(40 + x // 2, 60 + x // 3, 90))
-    d.line([(0, 87), (239, 87)], fill=(165, 166, 165))      # the ground line
-    d.ellipse([30, 30, 70, 70], fill=(57, 97, 132))
-    d.ellipse([90, 30, 130, 70], fill=(140, 101, 57))
-    d.ellipse([150, 30, 190, 70], fill=(165, 166, 165))
-    d.rectangle([200, 20, 225, 80], outline=(206, 211, 198))
-    return img
+    """The sample's picture, 240 x 112, as (w, h, [RGB 5-6-5 pixels]): three discs, an outline, a ground line and a
+    band of shades (pieces of pixels as they are)."""
+    w, h = 240, 112
+    px = [rgb565(24, 28, 26)] * (w * h)
+    for y in range(88, h):
+        for x in range(w):
+            px[y * w + x] = rgb565(40 + x // 2, 60 + x // 3, 90)
+    for x in range(w):
+        px[87 * w + x] = rgb565(165, 166, 165)
+    for cx, colour in ((50, (57, 97, 132)), (110, (140, 101, 57)), (170, (165, 166, 165))):
+        for y in range(30, 71):
+            for x in range(cx - 20, cx + 21):
+                if (x - cx) ** 2 + (y - 50) ** 2 <= 400:
+                    px[y * w + x] = rgb565(*colour)
+    for y in range(20, 81):
+        for x in range(200, 226):
+            if x in (200, 225) or y in (20, 80):
+                px[y * w + x] = rgb565(206, 211, 198)
+    return w, h, px
 
 
 def sample():
