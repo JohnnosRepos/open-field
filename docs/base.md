@@ -663,20 +663,20 @@ Up to base 84 a part the base switched off (for the sound budget, the guard of b
 
 - **From PERFS** (shift + COM, T1, PERFS). When the chosen line belongs to a pack with a part switched off, the red hint at the bottom reads `PRESS: BACK ON` instead of `PRESS: NEW PEAKS`, and a red press brings back every part of that pack the base switched off, then starts the peaks anew. The line's pack is: on WHAT HAPPENED, the event's pack; on YOUR SOUND, the chosen row's pack; on the pack lists, the chosen pack's row; on one pack's page, that pack. On other lines red still starts new peaks. On WHAT HAPPENED an event whose pack has nothing off any more shows a grey `BACK ON` beside its time.
 - **An effect at a sound's place or the master's** (a level 8 effect or a layer). When the base switches it off it also puts that place's effect switch off, as the owner's own key does, so the effect shows off on its screen. Switching the effect on again with its key (T3 on its page) brings it back with its measures begun anew. A pick in the effect list at that place still brings it back too. For pack makers: a layer's underlying stock effect is switched off in that case (see [layers](layers.md)); a level 8 effect's sound saved while it is off keeps it off, as after the owner's own key.
-- **A host's rack** (level 8). Two calls, mark `op1f_rack_back_1`: `int op1f_rack_off(const Op1fCard* card, unsigned which)` answers 1 while the effect made ready at the host's place `which` is switched off by the base, 0 otherwise; it is an answer only and does not count as an ask. `int op1f_rack_again(const Op1fCard* card, unsigned which)`, from the frame function, gives that effect another go at once: 0 when done or when nothing was off, `OP1F_NOT_HERE` when nothing is made ready there. A host shows a switched-off effect as off in its own way (fx train uncouples the wagon, and coupling it again calls `op1f_rack_again`); when `op1f_rack_off` turns to 0 by itself, PERFS brought it back.
+- **A host's rack** (level 8). Two calls, mark `op1f_rack_back_1`: `int op1f_rack_off(const Op1fCard* card, unsigned which)` answers 1 while the effect made ready at the host's place `which` is switched off by the base, 0 while it runs or when nothing is made ready there, and `OP1F_BAD_NAME` for a card or place the base does not know; it is an answer only and does not count as an ask. `int op1f_rack_again(const Op1fCard* card, unsigned which)`, from the frame function, gives that effect another go at once: 0 when done or when nothing was off, `OP1F_NOT_HERE` when nothing is made ready there, `OP1F_NOT_NOW` outside the frame function, `OP1F_BAD_NAME` for a card or place the base does not know. A host shows a switched-off effect as off in its own way (fx train uncouples the wagon, and coupling it again calls `op1f_rack_again`); when `op1f_rack_off` turns to 0 by itself, PERFS brought it back.
 - **Counting.** A pack's effect that a host runs from its sound stage (`op1f_rack_run` inside a stage's `process`) is counted once, to the effect's own pack, and taken off the stage's own cycles, so the guard switches off the effect that grew rather than the whole stage. Before, it was counted to both.
 - **The red box.** `TOO SLOW, UNTIL RESTART` is now `TOO SLOW` for every part.
 - **The log.** The off lines now say what brings the part back (the table in [level 6](level-6.md#the-lines-the-base-writes)), and each part that comes back writes one line, for example `effect: '<name>' at <place> is back: ...`, `stage: '<name>' of '<pack>' is back: ...`, `engine: '<name>' is back: ...`, `drum voices: '<name>' is back: ...`, `lfo: the wave of '<name>' is back: ...`.
 
-A host declares the calls weak with their mark, so that it still runs on an older base:
+`module/build_r6e_card.h` declares them; a host that must also run on an older base declares them weak once more, with their mark:
 
 ```c
-extern "C" const char op1f_rack_back_1 OP1F_NAMED("op1f_rack_back_1") __attribute__((weak));
+extern "C" const unsigned op1f_rack_back_1 OP1F_NAMED("op1f_rack_back_1") __attribute__((weak));
 extern "C" int op1f_rack_off(const Op1fCard* card, unsigned which) OP1F_NAMED("op1f_rack_off") __attribute__((weak));
 extern "C" int op1f_rack_again(const Op1fCard* card, unsigned which) OP1F_NAMED("op1f_rack_again") __attribute__((weak));
 // in the frame function, for the effect made ready at place `which`
 if (&op1f_rack_back_1 != 0) {
-    if (op1f_rack_off(&my_card, which)) show_wagon_off(which);          // the base switched it off
+    if (op1f_rack_off(&my_card, which) == 1) show_wagon_off(which);     // the base switched it off
     else if (my_wagon_coupled_again(which)) op1f_rack_again(&my_card, which);   // 0 done or nothing was off
 }
 ```
