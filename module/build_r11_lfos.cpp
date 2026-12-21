@@ -14,6 +14,9 @@
 // the box counts the parts). Wherever the text below says a wave is timed and held to its cost, it is timed for the guard and held to
 // these two rules.
 //
+// Base 85: a wave switched off is also given another go from PERFS (op1f_lfos_back, module/build_b85_back.h), re-armed
+// as a pick of its row re-arms it: "until its row is picked again" means until then or until that go.
+//
 // Base 65: more values (module/build_r6e_card.h, "Base 65: more values"; the more unit, module/build_b64_more.h). A wave
 // is handed an Op1fWaveBlockMore (216 bytes, OP1F_WAVE_MORE_BYTES), whatever its pack was built for: base 47's block as
 // before, then the more values of the place's effect and of its engine, as the more unit hands them for the block's
@@ -85,6 +88,7 @@
 #include "build_b70_lost.h"                            // Base 76: a pack's wave switched off, named in the red box
 #include "build_b76_guard.h"                           // Base 76: the guard of the unit's whole sound, a part in each Budget
 #include "build_b82_label.h"                           // Base 82: a label in the unit's lists
+#include "build_b85_back.h"                            // Base 85: op1f_lfos_back, PERFS's call
 #ifdef __GNUC__
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"     // the gate's half for the power popup, which this unit does not use
@@ -1016,9 +1020,9 @@ static void say_off(Layer* l) {
     b->off_said = 1;
     u32 guard = b->off_guard;
     if (!guard)
-        op1f_log(1, LOG_FILE, 6, "lfo: the wave of '%s' is switched off until its row is picked again: %u cycles in one call, %u declared", l->name, b->off_cycles, l->cycles);
+        op1f_log(1, LOG_FILE, 6, "lfo: the wave of '%s' is switched off until its row is picked or PERFS brings it back: %u cycles in one call, %u declared", l->name, b->off_cycles, l->cycles);
     else
-        op1f_log(1, LOG_FILE, 7, "lfo: the wave of '%s' is switched off until its row is picked again: the sound ran out of time and it grew or took the most, %u cycles a block in blocks over, %u before",
+        op1f_log(1, LOG_FILE, 7, "lfo: the wave of '%s' is switched off until its row is picked or PERFS brings it back: the sound ran out of time and it grew or took the most, %u cycles a block in blocks over, %u before",
                  l->name, b->off_cycles, b->off_from);
     u32 why = guard ? (u32)OP1F_LOST_BUDGET : (u32)OP1F_LOST_SLOW_PICK;
     b->lost = why;
@@ -1077,6 +1081,31 @@ static void waves_frame() {
         op1f_log(3, LOG_FILE, 8, "lfo: the wave of '%s' this period: %u call(s), %u cycles at most, %u on average, %u over", layers[k].name, calls[k], most[k],
                  divided(sum[k], calls[k]), over[k]);
     }
+}
+
+// Base 85: each wave of a layer of the pack in card slot `slot` that is switched off, or that the guard marked and was
+// not called since, is given another go, from PERFS (module/build_b85_back.h), on the display thread: re-armed as a
+// pick of its row re-arms it, masked, `off` last (budget_rearm), so that it is called again at its place's next block
+// if a place rides it. The red box is told at the next frame (lost_backs), once for each wave whose off line named its
+// pack. A line for each. How many came back.
+extern "C" unsigned op1f_lfos_back(unsigned slot) {
+    u32 back = 0, n = layer_count;
+    for (u32 k = 0; k < n && k < (u32)LAYERS; ++k) {
+        Layer* l = &layers[k];
+        if (l->slot != slot || l->wave == 0) continue;
+        Budget* b = &l->budget;
+        u32 mask;
+        MASK_OFF(mask);
+        u32 off = b->off || b->guard.tripped != 0 ? 1u : 0u;
+        u32 guard = b->off ? b->off_guard : 1u;                                     // not off yet: the guard's mark
+        if (off) budget_rearm(b);
+        MASK_ON(mask);
+        if (!off) continue;
+        op1f_log(3, LOG_FILE, 9, "lfo: the wave of '%s' is back: given another go after it was switched off %s", l->name,
+                 guard ? "when the sound ran out of time" : "for one call over the limit");
+        ++back;
+    }
+    return back;
 }
 
 extern "C" void op1f_lfos_frame() {

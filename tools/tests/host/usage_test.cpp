@@ -421,7 +421,7 @@ int main() {
         op1f_usage_frame();
         CHECK(all.periods == 1);
         CHECK(op1f_usage_of(3)->off == OP1F_LOST_SLOW);
-        CHECK(line_count == 1 && strcmp(lines[0], "usage: 'zz lost a' is off: too slow, until the next start (5)") == 0);
+        CHECK(line_count == 1 && strcmp(lines[0], "usage: 'zz lost a' is off: too slow (5)") == 0);
         next_period(1600000000u);
         for (int k = 0; k < line_count; ++k) CHECK(strstr(lines[k], "is off") == 0);
     }
@@ -450,7 +450,7 @@ int main() {
         line_count = 0;
         op1f_usage_frame();
         CHECK(op1f_usage_of(3)->off == OP1F_LOST_SLOW);
-        CHECK(line_count == 1 && strcmp(lines[0], "usage: 'zz lost a' is off: too slow, until the next start (5)") == 0);
+        CHECK(line_count == 1 && strcmp(lines[0], "usage: 'zz lost a' is off: too slow (5)") == 0);
         lost_first[3] = 0;                              // and back once more, seen at a period's end: the same one line
         next_period(1600000000u);
         int on = 0;
@@ -458,7 +458,7 @@ int main() {
         CHECK(on == 1 && op1f_usage_of(3)->off == 0);
     }
     {
-        CASE("base 76: an effect or a wave off for one call is too slow until a pick, not until the next start");
+        CASE("base 76: an effect or a wave off for one call is too slow (base 85: every part, its reason's number tells which)");
         fresh_start();
         next_period(1600000000u);
         lost_first[3] = OP1F_LOST_SLOW_PICK;

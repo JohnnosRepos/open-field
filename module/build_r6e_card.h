@@ -757,7 +757,9 @@ struct Op1fBlock { unsigned bytes, point, host, frames; int* left; int* right; u
 //   cycles   what one call takes at most, in the processor's cycles: 1 to OP1F_STAGE_CYCLES_MOST. The base times every
 //            call, interrupts served during it included, and from base 76 switches the stage off for no declared
 //            cost: only when the unit's sound runs out of time and this stage grew or took the most (the guard,
-//            module/build_b76_guard.h), or when one call takes more than OP1F_STAGE_CYCLES_OFF; until the next start.
+//            module/build_b76_guard.h), or when one call takes more than OP1F_STAGE_CYCLES_OFF; until the next start,
+//            or from base 85 until the owner brings it back from PERFS: its `block` then counts from 0 again, as at
+//            its first call.
 //            Packs and tools may still read it. Bases 75 and before held it as a rule (OP1F_STAGE_CYCLES_ALL,
 //            OP1F_STAGE_OVER_CALLS)
 //   memory   the number of the card's ask of kind OP1F_ASK_MEMORY that this stage needs, from 0, plus 1; 0 for none.
@@ -1604,6 +1606,29 @@ extern "C" int op1f_rack_ready(const Op1fCard* card, unsigned which, unsigned id
 // or it was switched off), OP1F_BAD_NAME (no such effect, or a run that is not in order). It writes no line and waits
 // for nothing.
 extern "C" int op1f_rack_run(const Op1fCard* card, unsigned which, const Op1fRackRun* run) OP1F_NAMED("op1f_rack_run");
+
+// Base 85: a run switched off, brought back by its host. An effect run at a pack's own place (above) that the base
+// switched off (one call over the limit, or, from base 76, the guard of the unit's whole sound) stays off until it is
+// picked there again after another, or after a pause in the place's asks. From base 85 a host may show it and bring it
+// back at the owner's word, as the base's PERFS page does for every part of a pack (and the unit's own key does for an
+// effect at a sound's place or the master's: the base switches the place's effect off there as the owner would).
+//   op1f_rack_off   answers 1 while the effect prepared at the host's place `which` (its last op1f_rack_ready there)
+//                   is switched off by the base, or marked by the guard to be at its next run; 0 while it runs, or
+//                   when nothing is prepared there; OP1F_BAD_NAME (no such card or `which`). It changes nothing and
+//                   counts as no ask: the pause rule of op1f_rack_ready does not see it. From the frame function and
+//                   the input function.
+//   op1f_rack_again gives that effect another go at once: switched off first if the guard marked it, then its `reset`
+//                   told at its place and its next run `fresh`, as after a pause in the place's asks; the red box
+//                   hears it is back at the next frame, and a line says so. Answers 0 when done or nothing was off;
+//                   OP1F_NOT_HERE (nothing prepared at `which`), OP1F_BAD_NAME (no such card or `which`), OP1F_NOT_NOW
+//                   (not from the host's frame function). From the frame function only.
+// A host that also runs on an older base takes the three names as optional (weak) ones on its own declarations and
+// offers nothing of the kind while the mark's address is 0.
+extern "C" int op1f_rack_off(const Op1fCard* card, unsigned which) OP1F_NAMED("op1f_rack_off");
+extern "C" int op1f_rack_again(const Op1fCard* card, unsigned which) OP1F_NAMED("op1f_rack_again");
+
+// The mark of a base that carries out op1f_rack_off and op1f_rack_again (a constant 1).
+extern "C" const unsigned op1f_rack_back_1 OP1F_NAMED("op1f_rack_back_1");
 
 // Level 8. The places that ride this pack's effect (its ask `ask`) now: bit n for place n (bit 16 the master). From
 // the frame function and the input function.

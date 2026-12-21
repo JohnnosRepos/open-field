@@ -82,6 +82,24 @@ class Perfs(unittest.TestCase):
         add = options.index("STOCK_ADD(owner, &row_controller);")
         self.assertLess(add, options.index("void* perfs = &op1f_perfs_row != 0 ? op1f_perfs_row() : 0;"))
 
+    def test_the_red_press_on_the_display_thread(self):
+        """Base 85: the key thread only counts the red click; the frame's work presses on the line the page last showed,
+        new peaks only through the red press, the red hint's words only from the pack of the line chosen."""
+        source = load("module", "build_b75_perfs.cpp")
+        self.assertIn('#include "build_b85_back.h"', source)
+        keys = source[source.index("static void count_key("):source.index("// Where a key goes while the page is up.")]
+        self.assertNotIn("red_press", keys)
+        frame = source[source.index('extern "C" void op1f_perfs_frame(u16* fb) {'):]
+        frame = frame[:frame.index("\n}\n")]
+        self.assertEqual(frame.count("red_press(slot)"), 1)
+        self.assertIn("u32 slot = chosen_now(n, kept)", frame)
+        self.assertEqual(source.count("op1f_usage_new_peaks();"), 1)           # inside red_press, after the five
+        self.assertEqual(source.count('"PRESS: NEW PEAKS"'), 1)
+        self.assertIn("text(fb, 368, 213, red_words(slot), RED);", source)
+        self.assertNotIn("UNTIL RESTART", source)
+        happened = source[source.index("static void paint_happened("):source.index("// ---------------------------------------------------------------- one pack's page")]
+        self.assertEqual(happened.count('"BACK ON", GREY);'), 2)                # the newest event and an older one
+
     def test_every_place_the_page_names_is_in_its_picture(self):
         source = load("module", "build_b75_perfs.cpp")
         picture = load("pictures", "base", "perfs.svg.make")

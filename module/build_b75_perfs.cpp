@@ -12,7 +12,9 @@
 //   WHAT HAPPENED (only while an event exists): the newest switch-off (or ask refused at the start) in red, how long
 //     ago, the part and where, why in plain words; for a sound reason the moment's block as one bar with the guard's
 //     line and its rows (the switched part red, with what it was before); for memory what it asked, what was free and
-//     who held the most; below, the older events, a line each.
+//     who held the most; below, the older events, a line each. Base 85: an event of a part switched off whose pack
+//     has nothing off any more that could come back says BACK ON in grey beside its time (the newest, right of its time,
+//     which is when it went off: "58 SEC AGO  BACK ON"; an older one, at its line's right end), so that the history does not look current.
 //   YOUR SOUND: the stack of the sound in play, the whole block as one bar of the rows' segments (the unit's parts
 //     grey, the packs' blue, a part that is off red), the guard's line and FREE; then a row a part, largest first.
 //   PACKS BY SOUND, BY SCREEN, BY MEMORY: two totals (SOUND: the unit's own share and the packs', a tick at the peak;
@@ -23,9 +25,13 @@
 // It opens on WHAT HAPPENED when there are more events than it last showed, else on YOUR SOUND; always on PEAK.
 // The knobs: blue turn a row (one pack's page: the next pack), blue click opens a pack's page from a pack's row (the
 // fold: unfolds); ochre turn the view, ochre click back from one pack's page; grey turn the figures NOW or PEAK for
-// that visit; red click new peaks (op1f_usage_new_peaks). T1: one pack's page back to its view, a view back to the
-// settings. A screen key (tempo, synth, drum, tape, mixer, the sequencer, COM, with or without shift) closes the page
-// and opens that screen.
+// that visit; red click new peaks (op1f_usage_new_peaks). Base 85: when the line chosen belongs to a pack with a part
+// the base switched off (for the sound budget or for one call over a limit: op1f_lost_can_back), the red hint reads
+// BACK ON instead of NEW PEAKS, and the red click gives every such part of that pack another go (the five units' calls
+// of module/build_b85_back.h), then new peaks. The line chosen: WHAT HAPPENED, the line's pack; YOUR SOUND, the chosen
+// row's pack (not the unit's own); a pack list, the chosen pack's row (not the fold's); one pack's page, that pack.
+// T1: one pack's page back to its view, a view back to the settings. A screen key (tempo, synth, drum, tape, mixer, the
+// sequencer, COM, with or without shift) closes the page and opens that screen.
 //
 // The measuring unit's stack and events (op1f_usage_stack, op1f_usage_events, op1f_usage_event) are taken weakly: a
 // base without them shows NOTHING MEASURED YET in YOUR SOUND and no WHAT HAPPENED.
@@ -36,6 +42,7 @@
 #include "build_r6e_card.h"
 #include "build_b70_lost.h"
 #include "build_b75_usage.h"
+#include "build_b85_back.h"                              // Base 85: the parts back, PERFS's red press
 
 typedef unsigned int u32;
 typedef unsigned short u16;
@@ -353,6 +360,40 @@ static u32 first_running(const Op1fUsage* const* rec, const u8* order, u32 m) {
     return 0;
 }
 
+// Base 85: the red knob. The pack of the line chosen, NO_PACK for none: YOUR SOUND's chosen row of a pack (none for one
+// of the unit's own rows; `n` the rows, `sorder` their order); a pack list's chosen row of a pack (none for the fold's
+// row; `shown` the rows of a pack). WHAT HAPPENED's is happened_pack; one pack's page's, that pack.
+static u32 sound_pack(const Op1fStack* st, const u8* sorder, u32 n, u32 chosen) {
+    if (!st || chosen >= n) return (u32)NO_PACK;
+    const Op1fStackRow* r = &st->row[sorder[chosen]];
+    return r->unit ? (u32)NO_PACK : (u32)r->pack;
+}
+static u32 list_pack(const u8* order, u32 shown, u32 chosen) { return chosen < shown ? (u32)order[chosen] : (u32)NO_PACK; }
+// Whether the red knob brings that pack's parts back: it has a part the base switched off that can come back (for the
+// sound budget or one call over a limit; module/build_b70_lost.cpp). The red hint's words for it.
+static u32 red_back(u32 slot) { return slot < (u32)NO_PACK && op1f_lost_can_back(slot) ? 1u : 0u; }
+static const char* red_words(u32 slot) { return red_back(slot) ? "PRESS: BACK ON" : "PRESS: NEW PEAKS"; }
+// The red press, on the display thread: every part of that pack the base switched off given another go by its unit (the
+// five calls of module/build_b85_back.h, each telling the red box for each part back), then the peaks begun anew. How
+// many parts came back: 0 when none was off any more (only new peaks), or on a line of no such pack.
+static u32 red_press(u32 slot) {
+    u32 back = 0;
+    if (red_back(slot)) {
+        back += op1f_stages_back(slot);
+        back += op1f_effects_back(slot);
+        back += op1f_engines_back(slot);
+        back += op1f_drums_back(slot);
+        back += op1f_lfos_back(slot);
+    }
+    op1f_usage_new_peaks();
+    return back;
+}
+// WHAT HAPPENED: an event of a part switched off whose pack has nothing off any more that could come back, BACK ON. An
+// ask left out at the start never comes back without a start: none.
+static u32 event_back(const Op1fUsageEvent* e) {
+    return !left_out(e->reason) && e->pack < (u32)NO_PACK && !op1f_lost_can_back(e->pack) ? 1u : 0u;
+}
+
 #ifndef OP1F_HOST
 // ---------------------------------------------------------------- the unit
 
@@ -385,7 +426,7 @@ typedef void (*LineFn)(void* screen, u32 line, const char* text);
 #define RD32(a) (*(volatile u32*)(a))
 #define WR32(a, v) (*(volatile u32*)(a) = (u32)(v))
 #define BARRIER() asm volatile("" : : : "memory")
-static const char LOG_FILE[] = "perfs";
+static const char LOG_FILE[] = "../src/main/op1f_perfs.cpp";         // a source path: the logger prints a name of another form empty
 enum { SCREEN_LINE = 0x08, SCREEN_COUNT = 0x0c, SCREEN_BYTES = 0x2c, NAME_WIDE = 104, TITLE_WIDE = 300, LINE_WIDE = 460, WIDE = 480,
        TALL = 224, LAST_X = WIDE - 1, ROW_TOP = 57, ROW_STEP = 19, SAID = SAID_MOST + 1 };
 
@@ -477,14 +518,15 @@ static void bar(u16* fb, int x, int y, int wide, int h, u32 now, u32 peak, u32 f
     fill(fb, x, y, (int)n, h, colour);
     if (p) fill(fb, x + (int)p - 1, y - 1, 2, h + 2, light);
 }
-static void legend(u16* fb, const char* blue, const char* ochre, const char* ochre2) {
+// Base 85: `slot` the pack of the line chosen (NO_PACK for none), for the red hint.
+static void legend(u16* fb, const char* blue, const char* ochre, const char* ochre2, u32 slot) {
     fill(fb, 0, 209, WIDE, 1, GREY_D);
     dot(fb, 4, 214, BLUE); text(fb, 12, 213, blue, BLUE_L);
     dot(fb, 124, 214, OCHRE); int w = op1f_paint_text_base(fb, 132, 213, ochre, OCHRE_L, 1); text(fb, 132 + w + 1, 213, ochre2, OCHRE_L);
     dot(fb, 248, 214, GREY); text(fb, 256, 213, s.peak ? "SHOW: PEAK" : "SHOW: NOW", GREY_L);
-    dot(fb, 360, 214, RED); text(fb, 368, 213, "PRESS: NEW PEAKS", RED);
+    dot(fb, 360, 214, RED); text(fb, 368, 213, red_words(slot), RED);
 }
-static void view_legend(u16* fb, const char* blue) { legend(fb, blue, "VIEW: ", VIEW_NAME[s.view < (u32)VIEWS ? s.view : 0u]); }
+static void view_legend(u16* fb, const char* blue, u32 slot) { legend(fb, blue, "VIEW: ", VIEW_NAME[s.view < (u32)VIEWS ? s.view : 0u], slot); }
 
 // One block as a bar: a frame, the parts' segments in order (each `segment` per mille of a whole block, clamped at the
 // bar's end, a black gap behind each that is wide enough), the guard's line marked white. `colour` gives a segment's.
@@ -731,7 +773,7 @@ static void paint_main(u16* fb, u32 n, const Op1fUsageAll* all) {
         bar(fb, 118, y + 1, 56, 8, u->sound_now, u->sound_peak, full_sound, BLUE_D, BLUE, BLUE_L);
         bar(fb, 270, y + 1, 24, 8, u->screen_now, u->screen_peak, full_screen, OCHRE_D, OCHRE, OCHRE_L);
     }
-    view_legend(fb, "PRESS: OPEN");
+    view_legend(fb, "PRESS: OPEN", list_pack(order, l.shown, s.chosen));
 }
 
 // ---------------------------------------------------------------- YOUR SOUND
@@ -765,7 +807,7 @@ static void paint_sound(u16* fb) {
     recolour(fb, 0, 0, 312, 26, WHITE, BLACK);
     if (!st || !n) {
         text_right(fb, 472, 6, "NOTHING MEASURED YET", GREY);
-        view_legend(fb, "");
+        view_legend(fb, "", NO_PACK);
         return;
     }
     if (s.peak) { char* a = put_s(t, "AT ITS HEAVIEST, "); ago_text(a, st->peak_age); }
@@ -802,7 +844,7 @@ static void paint_sound(u16* fb) {
         fill(fb, PART_BAR_X, y + 1, (int)w, 8, row->unit ? (chosen ? GREY_L : GREY_D) : (chosen ? BLUE_L : BLUE));
     }
     const Op1fStackRow* c = s.chosen < n ? &st->row[sorder[s.chosen]] : 0;
-    view_legend(fb, c && !c->unit ? "PRESS: OPEN PACK" : "TURN: A PART");
+    view_legend(fb, c && !c->unit ? "PRESS: OPEN PACK" : "TURN: A PART", sound_pack(st, sorder, n, s.chosen));
 }
 
 // ---------------------------------------------------------------- WHAT HAPPENED
@@ -826,7 +868,9 @@ static void paint_happened(u16* fb, u32 kept) {
     if (s.chosen == 0) fill(fb, 0, 3, 3, 18, WHITE);
     u32 now = seconds_now();
     ago_text(t, now > e->seconds ? now - e->seconds : 0u);
-    text_right(fb, 472, 6, t, GREY_L);
+    int back = event_back(e) ? 7 * 6 + 12 : 0;          // base 85: BACK ON right of its time, two spaces between
+    text_right(fb, 472 - back, 6, t, GREY_L);
+    if (back) text_right(fb, 472, 6, "BACK ON", GREY);
     fill(fb, 0, 58, WIDE, 1, GREY_D);
     int y = HAPPENED_INFO;
     u32 sw = sound ? switched_row(e) : rows, most = 1;
@@ -872,9 +916,11 @@ static void paint_happened(u16* fb, u32 kept) {
         if (chosen) { fill(fb, 0, yo - 2, WIDE, HAPPENED_STEP, BAND); fill(fb, 0, yo - 2, 3, HAPPENED_STEP, WHITE); }
         older_text(t, pack_name(ev[k]->pack), ev[k]->reason, now > ev[k]->seconds ? now - ev[k]->seconds : 0u);
         text(fb, 8, yo, t, chosen ? WHITE : GREY);
+        if (event_back(ev[k])) text_right(fb, 472, yo, "BACK ON", GREY);     // base 85: its line's longest ends left of it
         yo += HAPPENED_STEP;
     }
-    view_legend(fb, happened_pack(ev, kept, s.chosen) != (u32)NO_PACK ? "PRESS: OPEN PACK" : "TURN: A ROW");
+    u32 slot = happened_pack(ev, kept, s.chosen);
+    view_legend(fb, slot != (u32)NO_PACK ? "PRESS: OPEN PACK" : "TURN: A ROW", slot);
 }
 
 // ---------------------------------------------------------------- one pack's page
@@ -959,7 +1005,19 @@ static void paint_pack(u16* fb, u32 n) {
     u32 wi = share(u->itself, u->itself + u->working, 256u);
     fill(fb, 216, 152, (int)wi, 16, GREY_D);
     if (wi < 255u) fill(fb, 216 + (int)wi + 1, 152, 255 - (int)wi, 16, GREY);
-    legend(fb, "OTHER PACK", "PRESS: BACK", "");
+    legend(fb, "OTHER PACK", "PRESS: BACK", "", s.pack_slot);
+}
+
+// Base 85: the pack of the line chosen, as the page last showed it (each view's order made again here), for the red press.
+static u32 chosen_now(u32 n, u32 kept) {
+    if (s.pack_open) return s.pack_slot;
+    if (s.view == (u32)V_HAPPENED) return happened_pack(ev, kept, s.chosen);
+    if (s.view == (u32)V_SOUND) {
+        const Op1fStack* st = stack_now();
+        return sound_pack(st, sorder, sort_stack(st, s.peak, sorder), s.chosen);
+    }
+    Lines l = lines_of(n);
+    return list_pack(order, l.shown, s.chosen);
 }
 
 // Once a frame from op1f_on_frame (module/build_r2_measure.cpp), after the cards' frame work, before the heap's notice.
@@ -989,7 +1047,11 @@ extern "C" void op1f_perfs_frame(u16* fb) {
     u32 kept = events_kept();
     if (s.view == (u32)V_HAPPENED && !kept) { s.view = V_SOUND; enter_view(n); }
     if (s.k.ochre_click != s.ochre_click_t) { s.ochre_click_t = s.k.ochre_click; s.pack_open = 0; }
-    if (s.k.red_click != s.red_click_t) { s.red_click_t = s.k.red_click; op1f_usage_new_peaks(); }
+    if (s.k.red_click != s.red_click_t) {                // base 85: BACK ON on a line of a pack with a part off, then new peaks
+        s.red_click_t = s.k.red_click;
+        u32 slot = chosen_now(n, kept), asked = red_back(slot), back = red_press(slot);
+        if (asked) op1f_log(3, LOG_FILE, 4, "perfs: the red knob on '%s': %u part(s) given another go, and new peaks", pack_name(slot), back);
+    }
     s.sort = sort_of(s.view);
     int b = steps(&s.blue_raw, s.k.blue, &s.blue_t);
     if (b && s.pack_open) { u32 m = sort_rows(rec, n, s.pack_sort, s.peak, order); s.pack_slot = next_slot(order, m, s.pack_slot, b); }
