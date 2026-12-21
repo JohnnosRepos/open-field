@@ -29,6 +29,7 @@ import { RAW, NOTICE, readListing, listingNote, LISTING_READING, LISTING_MISSING
   CHANGES_MOST, CHANGE_ITEMS_MOST, CHANGE_ITEM_LONGEST, CHANGES_LARGEST, readChanges, changesOf, changesPath, changesLink, downloadChanges, changesSince, changeDate,
   readManual, MANUAL_LARGEST, MANUAL_CARDS_MOST, MANUAL_BLOCKS_MOST, MANUAL_PICTURES_MOST, MANUAL_PICTURE_LARGEST, MANUAL_PICTURE_SIDE_MOST,
   MANUAL_TABLE_COLUMNS_MOST, MANUAL_TABLE_ROWS_MOST, manualPath, manualLink, downloadManual, manualPictureLink, downloadManualPicture,
+  unitManualPath, unitManualLink, downloadUnitManual,
   listedDate, listedWords, searchWords, matchesSearch, readSeen, seenNow, marksSince,
   LIKES, LIKES_NOTE, likesAddress, readCounts, likeWords, readLiked, readLikeAnswer, likeAfter, likeCounts, sendLike, likeKey,
   downloadFile, isStage, isBeta, entryForSha, BETA_QUIET_DAYS, betaDay, betaTab, buildDayWords, betaFrom, betaCountWords, betaMatches, betaMatchWords, betaHash, betaFromHash,
@@ -771,6 +772,27 @@ async function selfChecks() {
     ["a manual's picture of no pixels is refused", answer(pngOf(0, 10)), /0 by 10 pixels/],
     ["a manual's picture the host does not give is refused", answer(pngOf(10, 10), 404), /answered 404/],
   ]) await downloadManualPicture(manualed, "fx train/manual/train.png", get).then(() => check(what, false), (err) => check(what, words.test(err.message) && err.message.startsWith("veff: "), err.message));
+
+  // the manual laid out for the unit: `unit` beside `path` when in form, else `path`'s, read at the same place
+  const unitManualed = followed({ follow: "dev-1.x", manual: { path: "fx train/manual.md", unit: "fx train/unit/short.md" } });
+  check("the unit's manual is the `unit` file when in form", unitManualPath(unitManualed) === "fx train/unit/short.md" && manualPath(unitManualed) === "fx train/manual.md" &&
+    unitManualLink(unitManualed) === RAW + "someone/veff/refs/heads/dev-1.x/fx%20train/unit/short.md" && manualLink(unitManualed) === RAW + "someone/veff/refs/heads/dev-1.x/fx%20train/manual.md");
+  check("with no `unit`, or one out of form, the unit's manual is the manual's", unitManualPath(manualed) === "fx train/manual.md" &&
+    ["../u.md", "u.txt", "a//u.md", 5, null].every((u) => unitManualPath(followed({ manual: { path: "m.md", unit: u } })) === "m.md"));
+  check("no manual, no unit's manual; the base's and a reserved entry's have none", unitManualPath(followed()) === null &&
+    unitManualPath({ ...baseNoted, manual: { path: "m.md", unit: "u.md" } }) === null && unitManualPath({ ...entry("one", { manual: { path: "m.md", unit: "u.md" } }), status: "reserved" }) === null);
+  throws("a unit's manual's link needs one in form", () => unitManualLink(followed()), /^veff: no manual in form$/);
+  const unitText = "# Short\n\n![a](pics/a.png)\n";
+  const gotUnit = await downloadUnitManual(unitManualed, answer(json(unitText)));
+  check("the unit's manual is downloaded from its branch, read against its own folder, its bytes and path given",
+    gotUnit.path === "fx train/unit/short.md" && J(gotUnit.tree.pictures) === J(["fx train/unit/pics/a.png"]) && new TextDecoder().decode(gotUnit.bytes) === unitText &&
+    answer.asked?.url === unitManualLink(unitManualed) && answer.asked?.options?.redirect === "error" && answer.asked?.options?.credentials === "omit", J(gotUnit));
+  check("with no `unit` the unit's manual is the manual's file", (await downloadUnitManual(manualed, answer(json("# M")))).path === "fx train/manual.md" && answer.asked?.url === manualLink(manualed));
+  for (const [what, get, words] of [
+    ["a unit's manual larger than the page takes is refused", answer(new Uint8Array(64 * 1024 + 1)), /more than the 65,536 the page takes for its manual/],
+    ["a unit's manual that is not UTF-8 is refused", answer(Uint8Array.from([0x23, 0xff, 0x0a])), /the manual is not UTF-8 text/],
+    ["a unit's manual the host does not give is refused", answer(json("# x"), 404), /the manual the download answered 404/],
+  ]) await downloadUnitManual(unitManualed, get).then(() => check(what, false), (err) => check(what, words.test(err.message) && err.message.startsWith("veff: "), err.message));
 
   // the page shows a pack's picture: its image is loaded at once (Chromium never loads a lazy image outside the page),
   // and a pack with none shows the one parcel, no drawing per category

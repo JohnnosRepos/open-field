@@ -243,11 +243,14 @@ class AManualOnTheUnit(unittest.TestCase):
 
     def test_a_table_is_one_row_a_line_its_heading_greyer(self):
         head = self.text_op("Key - What it does")
-        self.assertEqual(head[4], GREYER)
-        row = self.text_op("turn - Changes the value.")
-        self.assertEqual(row[1], 12)
-        self.assertNotEqual(row[4], GREYER)
-        self.assertEqual(unit_notes.letters.decode(self.exact("hold")[5]), "hold")
+        self.assertEqual((head[3], head[4]), (0, GREYER))                    # the heading row: greyer, not bold
+        name = self.exact("turn")                                            # a row's first cell in face 1
+        self.assertEqual((name[1], name[3]), (12, 1))
+        self.assertNotEqual(name[4], GREYER)
+        rest = [op for op in self.on_line(name[2], "text") if op[1] > name[1]]
+        self.assertEqual([unit_notes.letters.decode(op[5]) for op in rest], ["- Changes the value."])
+        self.assertEqual((rest[0][3], rest[0][4]), (0, name[4]))
+        self.assertEqual(self.exact("hold")[3], 1)
 
     def test_a_picture_is_framed_and_one_not_given_shows_its_words(self):
         pictures = [op for op in self.notes["ops"] if op[0] == "picture"]

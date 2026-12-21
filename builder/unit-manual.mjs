@@ -310,17 +310,19 @@ class Layout {
         }
         break;
       case "table": {
+        // the heading row greyer; a row's first cell in face 1, as the row's name (its key caps and knobs as they are)
+        const bold = (cell) => cell.map((run) => (run.t === "key" || run.t === "knob" ? run : { ...run, t: "b" }));
         const rows = [];
-        if (block.head.some((cell) => cell.length)) rows.push([block.head, GREYER]);
-        for (const row of block.rows) rows.push([row, WHITE]);
-        rows.forEach(([cells, colour], n) => {
+        if (block.head.some((cell) => cell.length)) rows.push([block.head, GREYER, false]);
+        for (const row of block.rows) rows.push([row, WHITE, true]);
+        rows.forEach(([cells, colour, named], n) => {
           if (n) this.y += ITEM_GAP;
           const runs = [];
-          for (const cell of cells) {
-            if (!cell.length) continue;
+          cells.forEach((cell, k) => {
+            if (!cell.length) return;
             if (runs.length) runs.push({ t: "text", text: " - " });
-            runs.push(...cell);
-          }
+            runs.push(...(named && k === 0 ? bold(cell) : cell));
+          });
           if (runs.length) this.runs(runs, { x0: LEFT + 16, first: LEFT, colour });
           else this.y += PITCH;
         });

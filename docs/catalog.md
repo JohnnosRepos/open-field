@@ -211,7 +211,7 @@ Pictures are PNG files in the same repository, beside the manual: the path is re
 
 The limits:
 
-- `manual` is optional, and only a `listed` entry has one: a repo-relative `.md` path (any case) under the same rules as a picture's path. `reserved`, `bundled` and `retired` entries have none.
+- `manual` is optional, and only a `listed` entry has one: a repo-relative `.md` path (any case) under the same rules as a picture's path, and optionally a second one, `unit`, for the unit's screen (see "On the unit" below). `reserved`, `bundled` and `retired` entries have none.
 - The file is UTF-8 text of at most 64 KB (65,536 bytes), with no NUL character.
 - At most 12 pictures, each a PNG of at most 300 KB (307,200 bytes) and 1600 pixels each side.
 - At most 24 cards and 400 blocks in all; the rest is left out. A table shows at most 4 columns and 40 rows.
@@ -220,6 +220,27 @@ The limits:
 Write it for someone holding the unit. Name the keys and knobs as they are printed or coloured on it (`shift`, `T3`, `blue`), say what to press in the order they press it, and say what the screen shows when they have. One card for each thing the pack does tells them more than one long page. For a file in use, see [fx train's](https://github.com/LaP0573/open-field-packs/blob/main/fx%20train/manual.md), named by its entry, `catalog/packs/fx train.json`.
 
 `catalog_check.py` holds the path, and `--fetch` downloads the file from where the page reads it and holds it to its size, to UTF-8 text with no NUL character, and to 12 pictures at most (it counts them and downloads none). The install page holds the rest itself as it draws the manual.
+
+### On the unit
+
+Owners can read your manual on the unit too, from its list of packs, without the install page open. You have nothing to do for that: when the page puts your pack on a unit, it lays the same manual out for the unit's screen and sends it along, with your entry's author, first category and description.
+
+What carries over and what changes on the way:
+
+- The lead becomes a first chapter called `about`, and each card a numbered chapter after it. Key caps, knob dots, steps, lists, notes and fenced blocks look much as they do on the page, in letters made for the unit's screen.
+- Pictures are shrunk to fit 240 by 112 pixels, half the screen each way, and never blown up. A screenshot of the whole screen comes out at half size, so crop to the part that matters. One that can't be downloaded or read shows its alt text in a frame.
+- A table is one row a line: the first cell in bold, then the others after a dash. Keep tables to two or three short columns.
+- A link shows its text alone; the unit can't open it.
+- Letters outside Western European ones and a few marks (arrows, dashes, curly quotes, the bullet) are swapped for their plain form, or `?`. Emoji come out as `?`.
+- Your pack's picture opens the manual, drawn for the unit's black screen: the clear ground turns black, black and grey lines turn light, coloured parts keep their colour.
+
+A manual written for the page can be long for a screen this size. If you'd rather the unit showed a shorter one, or other words, write a second file in the same format and name it with `unit`:
+
+```json
+"manual": {"path": "manual.md", "unit": "manual-unit.md"}
+```
+
+The unit then shows that file, and the page's panel still shows `path`'s. `unit` follows every rule `path` does (the path, where it's read, the limits, its pictures beside it), `--fetch` holds it the same way, and an entry can't name `unit` without `path`.
 
 ## A picture
 
