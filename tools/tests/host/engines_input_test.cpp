@@ -1,4 +1,4 @@
-// Host test of base 83's input engines (module/build_r6d_engines.cpp, "Base 83: input engines"): an engine whose head
+// Host test of base 85's input engines (module/build_r6d_engines.cpp, "Base 85: input engines"): an engine whose head
 // says OP1F_ENGINE_INPUT passes the base's check, rides amp (its pick is amp's, its page amp's screen, its sounds amp
 // sounds), and is played on the amp path: when the factory has built amp for a slot that rides it, the unit's voice
 // object 0 calls the base's render, which hands the pack's render the input block in place (64 frames, two channels,

@@ -1036,7 +1036,7 @@ enum { OP1F_CARD_LEVEL_9_BYTES = 64 };
 //   OP1F_ENGINE_STEREO  the engine renders two channels: `out` then holds 2 x `frames` words, left and right in turn
 //                       for each frame (left first); without it, `frames` words, one channel, which the unit pans
 enum { OP1F_ENGINE_STEREO = 1 };
-// Base 83: an input engine (module/build_r6d_engines.cpp, "Base 83: input engines"). With OP1F_ENGINE_INPUT the engine
+// Base 85: an input engine (module/build_r6d_engines.cpp, "Base 85: input engines"). With OP1F_ENGINE_INPUT the engine
 // rides the unit's amp engine (its catalog row "amp") in place of dsynth, and plays the live input: the unit's amp path
 // calls `render` once a block, not once a voice, whatever the keys do, with no envelope, and plays what it leaves through
 // the sound's effect and its LFO. What `render` is handed then:
@@ -1051,7 +1051,7 @@ enum { OP1F_ENGINE_STEREO = 1 };
 // `cycles` is the cost of that one render a block. The sounds of an input engine are "type": "amp" sounds. The unit's amp
 // page, on which the engine's page stands in, turns knob words 1 to 4 only (shift turns them in finer steps): values 5
 // to 8 move only by the LFOs and by the pack's own page (op1f_param_set). A card with an input engine names the mark
-// op1f_input_engines_1 (the pack tool adds it), so that a base before 83, which would play it as a keyed engine on
+// op1f_input_engines_1 (the pack tool adds it), so that a base before 85, which would play it as a keyed engine on
 // dsynth, leaves the pack out. A sound that names an input engine whose pack is not on the unit plays as the unit's amp.
 enum { OP1F_ENGINE_INPUT = 2 };
 enum { OP1F_INPUT_FRAMES = 64, OP1F_INPUT_RATE = 44100 };

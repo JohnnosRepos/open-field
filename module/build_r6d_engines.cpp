@@ -1,5 +1,5 @@
 // Made for OS 1.7.3 from this source's OS 1.7.0 form; every address the code uses is 1.7.3's; an address in a comment that the code does not use may still be 1.7.0's.
-// Base 83: input engines. An engine whose head's flags hold OP1F_ENGINE_INPUT rides the unit's amp engine (catalog row
+// Base 85: input engines. An engine whose head's flags hold OP1F_ENGINE_INPUT rides the unit's amp engine (catalog row
 // "amp", type word 14) in place of dsynth: its row copies amp's defaults, a pick of it is the firmware's pick of amp,
 // its sounds are "type": "amp" sounds, and the slot's ride holds while the type word reads 14. On a sound of type 14 the
 // synth's stage leaves the voices out and hands the block to the amp path, which calls voice object 0's render once a
@@ -187,12 +187,12 @@ extern "C" u8 op1f_engine_pick_room[] OP1F_NAMED("op1f_engine_pick_room");
 enum { OP1F_MORE_MOST = 64, OP1F_ENGINE_MORE_BYTES = 292, OP1F_VOICE_MORE_BYTES = 60 };
 struct Op1fVoiceBlockMore { Op1fVoiceBlock block; const int* more; unsigned more_count; };
 #endif
-// Base 83: an input engine's flag and its block, as module/build_r6e_card.h has them ("Base 83: input engines").
+// Base 85: an input engine's flag and its block, as module/build_r6e_card.h has them ("Base 85: input engines").
 #ifndef OP1F_BUILD_R6E_CARD_H
 enum { OP1F_ENGINE_INPUT = 2 };
 enum { OP1F_INPUT_FRAMES = 64, OP1F_INPUT_RATE = 44100 };
 #endif
-static_assert((unsigned)OP1F_ENGINE_INPUT == 2u && (unsigned)OP1F_INPUT_FRAMES == 64u && (unsigned)OP1F_INPUT_RATE == 44100u, "base 83's input engines, as the header has them");
+static_assert((unsigned)OP1F_ENGINE_INPUT == 2u && (unsigned)OP1F_INPUT_FRAMES == 64u && (unsigned)OP1F_INPUT_RATE == 44100u, "base 85's input engines, as the header has them");
 #ifndef OP1F_BUILD_B64_MORE_H
 enum { OP1F_MORE_PICKED = 1, OP1F_MORE_LOADED = 2 };
 enum { OP1F_MORE_ENGINE = 0 };
@@ -279,7 +279,7 @@ enum : u32 {
     PLAYING = 0x11902da4u,              // the instrument whose block runs: 0 the synth
     CURRENT_MODE = 0x8400f978u,         // the mode: 0 synth, 1 drum, 2 tape, 3 mixer
     DSYNTH_TABLE = 0x848cc9acu,         // dsynth's voice objects' table
-    AMP_TABLE = 0x848cbaf8u,            // base 83: amp's voice objects' table (the input engine's); its +0x8, the render, the amp path calls
+    AMP_TABLE = 0x848cbaf8u,            // base 85: amp's voice objects' table (the input engine's); its +0x8, the render, the amp path calls
     KNOB_ROWS = 0x840afa60u,            // the engines' knob rows: 64 bytes a type, 8 a knob
     SYNTH_RECORDS = 0x080235dcu,        // a synth slot's record, 52 bytes a slot
     PERIOD = 0x84d20e80u,               // samples a 96th of a beat at 44,100 a second, times 2^18
@@ -329,7 +329,7 @@ static const char KEY_ID[] = "id";
 static const char KEY_NAME[] = "name";
 static const char KEY_DEFAULTS[] = "default_params";
 static const char DSYNTH_NAME[] = "dsynth";
-static const char AMP_NAME[] = "amp";                  // base 83: the host of an input engine
+static const char AMP_NAME[] = "amp";                  // base 85: the host of an input engine
 static const char SOUNDS_ROOT[] = "user/synth_presets/";
 static const char STORE_PATH[] = "user/pf/.engines";
 static const char TEMPORARY_FOLDER[] = "tmp/";
@@ -462,7 +462,7 @@ static volatile u32 known;                             // R36: 1 once that first
 enum { LIST_UNREAD = 1, LIST_NOT_OBJECT = 2, LIST_NOT_ARRAY = 3 };
 static u32 list_state;                                 // 0 when the engines were registered, else why not
 static u32 dsynth_id;                                  // dsynth's catalog id, as the catalog holds it
-static u32 amp_id;                                     // base 83: amp's, for the input engines
+static u32 amp_id;                                     // base 85: amp's, for the input engines
 static volatile u32 rows_added;                        // the rows added at the catalog's reads
 
 // ---------------------------------------------------------------- the rides and the voice objects
@@ -523,9 +523,9 @@ static volatile u32 swaps;                             // the swaps made
 static volatile u32 unknown_builds;                    // builds into another place than the six words: no swap
 
 static u32 engine_screen;                              // the screen T1 asks for dsynth, read at the first frame
-static u32 amp_screen;                                 // base 83: the screen T1 asks for amp, the input engines' page's
+static u32 amp_screen;                                 // base 85: the screen T1 asks for amp, the input engines' page's
 static int dsynth_low[VALUES], dsynth_high[VALUES];   // dsynth's eight knob rows, read at the first frame an engine is registered
-static int amp_low[VALUES], amp_high[VALUES];         // base 83: amp's, for the input engines
+static int amp_low[VALUES], amp_high[VALUES];         // base 85: amp's, for the input engines
 static u32 resting;                                    // 1: level 9 at rest, the frame returns at once
 
 static struct {
@@ -595,7 +595,7 @@ static const Engine* engine_of_ride(u32 r) {
     return &engines[r - 1u];
 }
 
-// Base 83: input engines. The mark a card with one names (its address is not 0 on a base that has them), an engine's
+// Base 85: input engines. The mark a card with one names (its address is not 0 on a base that has them), an engine's
 // host (the unit's engine it rides: amp for an input engine, else dsynth), and whether a slot's type word holds ride
 // `r`'s host. A ride of an engine whose pack is away holds on either host: its sound keeps its member.
 extern "C" const unsigned op1f_input_engines_1 OP1F_NAMED("op1f_input_engines_1");
@@ -716,7 +716,7 @@ extern "C" u32 op1f_engines_usage(u32 slot, u32* bytes) {
         const Engine* e = &engines[k];
         if (e->slot != slot) continue;
         ++parts;
-        if (e->memory == (u32)READY) *bytes += voices_of(e) * e->stride;          // base 83: an input engine's one voice
+        if (e->memory == (u32)READY) *bytes += voices_of(e) * e->stride;          // base 85: an input engine's one voice
         for (u32 w = 0; w < (u32)OP1F_EXTRAS; ++w)
             if (e->memory_x[w] == (u32)READY) *bytes += (u32)VOICES * e->stride;
     }
@@ -753,7 +753,7 @@ static Op1fVoiceBlockMore render_block;
 
 // A render's values from the block's knob words, and the values as heard (R6d, level 10's) written beside them; with
 // waves registered, the last block's move added (base 47; base 59: never for an extra, whose LFO is off). The audio
-// thread. Base 83: the voices' render and the input engines' share it.
+// thread. Base 85: the voices' render and the input engines' share it.
 static void render_values(const Engine* e, u32 slot, u32 ride, const u32* words, int* values, int moved) {
     Heard* h = &heard[slot];
     u32 seq = h->seq + 1u;
@@ -775,7 +775,7 @@ static void render_values(const Engine* e, u32 slot, u32 ride, const u32* words,
 }
 
 // The pack's render called and timed: its cycles to its pack's usage (base 75; an extra's render too) and to the
-// engine's part of the guard (base 76). Base 83: the voices' render and the input engines' share it.
+// engine's part of the guard (base 76). Base 85: the voices' render and the input engines' share it.
 static u32 timed_render(Engine* e, const Op1fVoiceBlock* block) {
     u32 began = cycles_now();
     e->table->render(block);
@@ -985,7 +985,7 @@ static int six_are_ours() {
 static void swap_in_x(u32 type, u32 out, u32 which) {
     if (which >= (u32)OP1F_EXTRAS || type != (u32)DSYNTH || out != SIX_WORDS) return;
     u32 g = RD32(GUI_SLOT);
-    if (g >= (u32)SLOTS || rides[g] == 0 || slot_type(g) != (u32)DSYNTH || is_input(engine_of_ride(rides[g]))) return;   // base 83: never an input engine's voices
+    if (g >= (u32)SLOTS || rides[g] == 0 || slot_type(g) != (u32)DSYNTH || is_input(engine_of_ride(rides[g]))) return;   // base 85: never an input engine's voices
     if (!table_ready || !six_are_dsynth()) return;
     const Engine* e = engine_of_ride(rides[g]);
     u32 due = e != 0 && e->table->reset != 0 ? 1u : 0u;
@@ -1021,7 +1021,7 @@ extern "C" unsigned op1f_engines_extra_may(unsigned slot, unsigned which) OP1F_N
 extern "C" unsigned op1f_engines_extra_may(unsigned slot, unsigned which) {
     if (slot >= (u32)SLOTS || which >= (u32)OP1F_EXTRAS) return 2u;
     Engine* e = (Engine*)engine_of_ride(rides[slot]);
-    if (e == 0 || e->budget.off || is_input(e)) return 2u;                          // base 83: no extra plays an input engine
+    if (e == 0 || e->budget.off || is_input(e)) return 2u;                          // base 85: no extra plays an input engine
     u32 m = e->memory_x[which];
     if (m == (u32)READY) return 0u;
     if (m == (u32)REFUSED) return 2u;
@@ -1029,7 +1029,7 @@ extern "C" unsigned op1f_engines_extra_may(unsigned slot, unsigned which) {
     return 1u;
 }
 
-// ---------------------------------------------------------------- Base 83: the input engines, on the amp path
+// ---------------------------------------------------------------- Base 85: the input engines, on the amp path
 
 typedef u32 (*AmpRenderFn)(u32 object, int* out, const u32* words);
 static const void* input_table[TABLE_WORDS];           // made at the first frame: amp's eleven words, its render the base's
@@ -1134,7 +1134,7 @@ extern "C" void op1f_engine_built(unsigned type, unsigned out) {
         return;
     }
     builds = builds + 1u;
-    if (type == (u32)AMP) {                                                         // base 83: an input engine's slot
+    if (type == (u32)AMP) {                                                         // base 85: an input engine's slot
         u32 a = RD32(GUI_SLOT);
         if (a >= (u32)SLOTS || !is_input(engine_of_ride(rides[a])) || slot_type(a) != (u32)AMP) return;
         if (out != SIX_WORDS) {
@@ -1146,7 +1146,7 @@ extern "C" void op1f_engine_built(unsigned type, unsigned out) {
     }
     if (type != (u32)DSYNTH) return;
     u32 g = RD32(GUI_SLOT);
-    if (g >= (u32)SLOTS || rides[g] == 0 || slot_type(g) != (u32)DSYNTH || is_input(engine_of_ride(rides[g]))) return;   // base 83: never an input engine's voices
+    if (g >= (u32)SLOTS || rides[g] == 0 || slot_type(g) != (u32)DSYNTH || is_input(engine_of_ride(rides[g]))) return;   // base 85: never an input engine's voices
     if (out != SIX_WORDS) {
         unknown_builds = unknown_builds + 1u;
         return;
@@ -1172,7 +1172,7 @@ extern "C" void op1f_engine_pick_do(unsigned id, unsigned slot) {
     }
     u32 bit = 1u << slot;
     if (n != 0 && id >= (u32)ID_FIRST && id < (u32)ID_FIRST + n) {
-        u32 on_amp = is_input(&engines[id - (u32)ID_FIRST]) ? 1u : 0u;              // base 83: an input engine rides amp
+        u32 on_amp = is_input(&engines[id - (u32)ID_FIRST]) ? 1u : 0u;              // base 85: an input engine rides amp
         MASK_OFF(mask);
         rides[slot] = id - (u32)ID_FIRST + 1u;                                      // the mark first: the job's build finds it
         picked |= bit;
@@ -1323,7 +1323,7 @@ static u32 check(const Op1fAsk* ask, const Op1fCardSlot* slot, u32* a, u32* b) {
     if (!inside((u32)t, slot, (u32)TABLE_BYTES) || ((u32)t & 3u) != 0) { *a = (u32)t - slot->first; *b = span; return WHY_ORDER; }
     if (!plain_name(t->head.name, NAME)) return WHY_NAME;
     if (t->head.bytes != ask->bytes) { *a = t->head.bytes; *b = ask->bytes; return WHY_ORDER; }
-    u32 known_flags = (u32)OP1F_ENGINE_STEREO | (u32)OP1F_ENGINE_INPUT;          // base 83: an input engine's flag
+    u32 known_flags = (u32)OP1F_ENGINE_STEREO | (u32)OP1F_ENGINE_INPUT;          // base 85: an input engine's flag
     if ((t->head.flags & ~known_flags) != 0) { *a = t->head.flags; *b = known_flags; return WHY_ORDER; }
     u32 f = (u32)t->head.shown;
     if (f != 0 && !function_in(f, slot)) { *a = f - slot->first; *b = span; return WHY_ORDER; }
@@ -1462,7 +1462,7 @@ static void enrol(const void* list) {
         return;
     }
     dsynth_id = (u32)STOCK_JSON_INT(id);
-    const void* amp = row_named(list, AMP_NAME);                                    // base 83: amp's id, for the input engines
+    const void* amp = row_named(list, AMP_NAME);                                    // base 85: amp's id, for the input engines
     const void* amp_row_id = amp ? STOCK_JSON_MEMBER(amp, KEY_ID) : 0;
     u32 amp_known = amp_row_id != 0 && (kind(amp_row_id) == (u32)KIND_INT || kind(amp_row_id) == (u32)KIND_UINT);
     if (amp_known) amp_id = (u32)STOCK_JSON_INT(amp_row_id);
@@ -1513,7 +1513,7 @@ static void enrol(const void* list) {
     if (n) op1f_engines_awake = 1;
 }
 
-static void add_row(void* list, u32 n, const void* dsynth) {             // base 83: amp's row for an input engine
+static void add_row(void* list, u32 n, const void* dsynth) {             // base 85: amp's row for an input engine
     u32 row[3], value[3];
     STOCK_JSON_MAKE(row, KIND_OBJECT);
     STOCK_JSON_TEXT(value, labels[n] ? labels[n] : engines[n].name);             // base 82: its label where one shows
@@ -1550,7 +1550,7 @@ extern "C" void op1f_engines_catalog_read(void* document) {
     if (kind(list) != (u32)KIND_ARRAY) return;
     const void* dsynth = row_named(list, DSYNTH_NAME);
     if (dsynth == 0) return;
-    const void* amp = row_named(list, AMP_NAME);                                    // base 83: the input engines' defaults
+    const void* amp = row_named(list, AMP_NAME);                                    // base 85: the input engines' defaults
     for (u32 i = 0; i < n; ++i) {
         if (row_there(list, (u32)ID_FIRST + i)) continue;                           // base 82: by its number, not its text
         const void* host = is_input(&engines[i]) ? amp : dsynth;
@@ -1657,7 +1657,7 @@ static void say_away(u32 slot) {
     if (unit.away_said & (1u << slot)) return;
     unit.away_said |= 1u << slot;
     op1f_log(3, LOG_FILE, 6, "engine: synth %u names '%s', which is not on this unit: %s", slot + 1u, away_name[slot],
-             slot_type(slot) == (u32)AMP ? "it plays as the unit's amp" : "it is silent");   // R6d (F-2); base 83: an input engine's sound
+             slot_type(slot) == (u32)AMP ? "it plays as the unit's amp" : "it is silent");   // R6d (F-2); base 85: an input engine's sound
 }
 
 // The member of a slot read after a start, a load or a drop: the slot rides its engine when it is registered and the
@@ -1705,7 +1705,7 @@ static void map_all() {
         u32 row = KNOB_ROWS + (u32)ROW_BYTES * (u32)DSYNTH + (u32)KNOB_BYTES * i;
         lo[i] = (int)(short)RD16(row);
         hi[i] = (int)RD16(row + 2u);
-        u32 a = KNOB_ROWS + (u32)ROW_BYTES * (u32)AMP + (u32)KNOB_BYTES * i;      // base 83: amp's, read only with an input engine
+        u32 a = KNOB_ROWS + (u32)ROW_BYTES * (u32)AMP + (u32)KNOB_BYTES * i;      // base 85: amp's, read only with an input engine
         amp_low[i] = inputs ? (int)(short)RD16(a) : lo[i];
         amp_high[i] = inputs ? (int)RD16(a + 2u) : hi[i];
     }
@@ -1721,7 +1721,7 @@ static void map_all() {
              lo[3], hi[3], lo[4], hi[4], lo[5], hi[5], lo[6], hi[6], lo[7], hi[7]);
     for (u32 k = 0; k < n; ++k) {
         Engine* e = &engines[k];
-        const int* rl = is_input(e) ? amp_low : lo;                                 // base 83: the host's rows
+        const int* rl = is_input(e) ? amp_low : lo;                                 // base 85: the host's rows
         const int* rh = is_input(e) ? amp_high : hi;
         for (u32 i = 0; i < e->count; ++i) {
             e->row_low[i] = rl[i];
@@ -1760,7 +1760,7 @@ static void make_table() {
     voice_table[3] = (const void*)&voice_start;
     voice_table[5] = (const void*)&voice_release;
     voice_table[7] = (const void*)&voice_stereo;
-    for (u32 w = 0; w < (u32)TABLE_WORDS; ++w) input_table[w] = (const void*)RD32(AMP_TABLE + 4u * w);   // base 83: amp's own,
+    for (u32 w = 0; w < (u32)TABLE_WORDS; ++w) input_table[w] = (const void*)RD32(AMP_TABLE + 4u * w);   // base 85: amp's own,
     input_table[2] = (const void*)&input_render;                                    // its render the base's
     BARRIER();
     table_ready = 1;
@@ -1773,7 +1773,7 @@ static void swap_if_due() {
     if (RD32(PLAYING) != 0) return;
     u32 g = RD32(GUI_SLOT);
     if (g >= (u32)SLOTS || RD32(BUILT_SLOT) != g || rides[g] == 0) return;
-    if (slot_type(g) == (u32)AMP) {                                                 // base 83: an input engine, once a slot
+    if (slot_type(g) == (u32)AMP) {                                                 // base 85: an input engine, once a slot
         if ((settling & (1u << g)) || !is_input(engine_of_ride(rides[g]))) return;
         if (!input_is_ours() || in_amp.slot != g) swap_in_input(g);
         return;
@@ -1791,7 +1791,7 @@ static void give_memory(Engine* e) {
         return;
     }
     char whose[48];
-    u32 at = put(whose, 0, 48, is_input(e) ? "the input of '" : "the six voices of '");   // base 83: an input engine's one
+    u32 at = put(whose, 0, 48, is_input(e) ? "the input of '" : "the six voices of '");   // base 85: an input engine's one
     at = put(whose, at, 48, e->name);
     put(whose, at, 48, "'");
     e->handle = op1f_memory_more(voices_of(e) * e->stride, e->voice_align, whose);
@@ -1918,7 +1918,7 @@ static void first_frame() {
     char text[MEMBER_ROOM];
     char name[NAME];
     engine_screen = STOCK_ENGINE_SCREEN((u32)DSYNTH);                               // ready before any ride, at rest too: a load may wake level 9
-    amp_screen = STOCK_ENGINE_SCREEN((u32)AMP);                                     // base 83: the input engines' page
+    amp_screen = STOCK_ENGINE_SCREEN((u32)AMP);                                     // base 85: the input engines' page
     make_table();
     for (u32 s = 0; s < (u32)SLOTS; ++s) {
         int got = op1f_keeps_engine_get(s, text, (u32)MEMBER_ROOM);
@@ -1935,7 +1935,7 @@ static void first_frame() {
     // crowd the start's first lines out of the log's file.
     for (u32 k = 0; k < n && k < (u32)SAID_ONE_BY_ONE; ++k) {
         Engine* e = &engines[k];
-        if (is_input(e))                                                            // base 83
+        if (is_input(e))                                                            // base 85
             op1f_log(3, LOG_FILE, 11, "engine: '%s' of '%s' rides amp, an input engine, entry %u of the engine list, %u cycles a block declared, %u bytes%s%s%s", e->name,
                      op1f_cards_2.slots[e->slot].card->name, (u32)ID_FIRST + k, e->cycles, e->voice_bytes, labels[k] ? ", shown as '" : "",
                      labels[k] ? labels[k] : "", labels[k] ? "'" : "");
@@ -1994,7 +1994,7 @@ static void resets() {
     }
 }
 
-// Base 83: the input engine's reset, its one voice's, before its next render.
+// Base 85: the input engine's reset, its one voice's, before its next render.
 static void reset_input() {
     if (!in_amp.due) return;
     u32 slot = in_amp.slot & 7u;
@@ -2149,7 +2149,7 @@ static ENGINES_APART void frame_work() {
             picked &= ~bit;
             job_seen &= ~bit;
             MASK_ON(mask);
-            if (e && slot_type(s) == host_of(e)) {                                  // base 83: amp for an input engine
+            if (e && slot_type(s) == host_of(e)) {                                  // base 85: amp for an input engine
                 u32 eight[8] = {0, 0, 0, 0, 0, 0, 0, 0};
                 for (u32 i = 0; i < e->count; ++i) eight[i] = word_of(e, i, e->start[i]);
                 set_words(s, eight, (1u << e->count) - 1u);
@@ -2190,7 +2190,7 @@ static ENGINES_APART void frame_work() {
     heard_expire();
     swap_if_due();
     resets();
-    reset_input();                                                                  // base 83
+    reset_input();                                                                  // base 85
     resets_x();
     sounds_frame();
     period();
@@ -2214,7 +2214,7 @@ static int stand(Op1fStanding* out, unsigned* mode, unsigned* screen, const char
     if (op1f_engines_awake == 0 || RD32(CURRENT_MODE) != 0) return 0;
     u32 g = RD32(GUI_SLOT);
     if (g >= (u32)SLOTS) return 0;
-    u32 page = slot_type(g) == (u32)AMP ? amp_screen : engine_screen;               // base 83: amp's page for an input engine
+    u32 page = slot_type(g) == (u32)AMP ? amp_screen : engine_screen;               // base 85: amp's page for an input engine
     if (page == 0 || (asked && op1f_screen_asked != page)) return 0;
     u32 r = rides[g];
     if (r == 0) return 0;
@@ -2603,7 +2603,7 @@ static u32 sound_check(const Engine* e, const Op1fSound* sound, u32* has_member)
         int ints = 0, lows = 0, highs = 0, whole = 0, value = 0;
         char text[24];
         if (which == (u32)M_KNOBS) {
-            const int* rl = is_input(e) ? amp_low : dsynth_low;                     // base 83: the host's rows
+            const int* rl = is_input(e) ? amp_low : dsynth_low;                     // base 85: the host's rows
             const int* rh = is_input(e) ? amp_high : dsynth_high;
             int low = rl[0], high = rh[0];
             for (u32 i = 1; i < 8u; ++i) {                                          // the narrowest of dsynth's eight rows holds every knob
@@ -2616,7 +2616,7 @@ static u32 sound_check(const Engine* e, const Op1fSound* sound, u32* has_member)
             if (!scan_array(&s, &ints, &lows, &highs, -32768, 32767, 8u) || ints != 8 || lows || highs) return SOUND_VALUE;
         } else if (which == (u32)M_TYPE) {
             if (!scan_text(&s, text, 24)) return SOUND_TYPE;
-            if (!same_text(text, is_input(e) ? AMP_NAME : DSYNTH_NAME, 24)) return SOUND_TYPE;   // base 83: amp for an input engine
+            if (!same_text(text, is_input(e) ? AMP_NAME : DSYNTH_NAME, 24)) return SOUND_TYPE;   // base 85: amp for an input engine
             typed = 1;
         } else if (which == (u32)M_ENGINE) {
             if (!scan_text(&s, text, 24) || !same_text(text, e->name, NAME)) return SOUND_OTHER_ENGINE;
