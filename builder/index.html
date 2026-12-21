@@ -1838,6 +1838,9 @@
   let pickedWaiting = false;      // a file was picked during a talk, and its place on the unit is read once the talk ends (readPickedPlaces)
   let ble = null, bleFollow = false;     // the Bluetooth io in use (null: the page talks over USB); a restart over Bluetooth followed
   let files = null, listing = null, known = new Map(), base = null;
+  // filesHere: settled once the install's script has handed its files over (takeFiles), the followed packs resolved
+  let filesCame = null;
+  const filesHere = new Promise((r) => { filesCame = r; });
   let unit = null, rowsNow = null, choices = null, resolved = null, filter = "all", onlyMine = false;
   let lastCounts = null;
   // the packs section's browsing: the bundles tab (a key no category can have), the order of a stable tab's tiles
@@ -2426,6 +2429,7 @@
     // the page's own records name the versions of the files it sent: an older one is then an update
     const rec = D.loadRecord(store(), FW);
     for (const s of (rec && rec.sent) || []) if (s.id && Number.isInteger(s.version) && !known.has(s.sha256)) known.set(s.sha256, { id: s.id, version: s.version });
+    filesCame();          // a reading under way waits for them (readUnit); it goes on once this turn has drawn the page
     render();
     showBetaFromHash();
     showBundleFromHash();
@@ -2743,8 +2747,18 @@
     // own header says it is the page's base or a listed pack is not read on the unit (a round trip for each 16 KB, 4 KB
     // over Bluetooth), the others are, but for those read before; rule 10: the files of the listed packs on the unit,
     // each looked for with hash 02's first answer (its whole SHA-256 only when the file is about to be sent). Nothing
-    // about notes files: the quiet check finds those after the unit is shown (checkNotes).
-    const scan = await P.scanUnit(client, { listing, base, reuse, picked, onStep: (words) => { $(sayTo).textContent = words; } });
+    // about notes files: the quiet check finds those after the unit is shown (checkNotes). A connect pressed before the
+    // page's own files came (the followed packs still downloading) waits for them once the list is read, and asks then
+    // what a later connect asks: without them no pack file is known, and each would be read on the unit.
+    const scan = await P.scanUnit(client, { listing, base, reuse, picked, onStep: (words) => { $(sayTo).textContent = words; },
+      ready: async () => {
+        if (files === null) {
+          $(sayTo).textContent = "Getting the list of packs…";
+          await filesHere;
+          if (stopFlag) throw new D.DoorError("stopped", "stopped");     // disconnect pressed while it waited
+        }
+        return { listing, base };
+      } });
     unit = { hello: client.hello, files: scan.files, placed: scan.placed, notesSaid: new Map([...notesFailedNow].map((p) => [p, "failed"])), listMark: P.unitListMark(scan.files) };
     // packs-live.mjs rule 23: the notes files the last change placed, found on the unit by the check after the restart,
     // are the unit's now; the records of the list before that change go on with the list read now

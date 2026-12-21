@@ -1821,6 +1821,56 @@ const row = (rows, key) => [rows.base, ...rows.listed, ...rows.others].find((r) 
       firstConnect.messages === 1 && afterChange.messages === 1 && reload.messages === 1 && notesBefore === 10, JSON.stringify([firstConnect.messages, afterChange.messages, reload.messages, notesBefore]));
     console.log("the reading of a unit with 10 listed packs on base 85, in messages: first connect " + firstConnect.messages + ", after a change " + afterChange.messages + ", after a reload " +
       reload.messages + " (release 0.56 asked " + notesBefore + " more each time, a hash 02 for each pack's notes file)");
+
+    // a connect pressed before the page's own files came (its followed packs still downloading): scanUnit waits for them
+    // once the list is read (ready), and asks then what a connect after them asks; without the wait every file was read
+    const early = async (unitList, { wait = true } = {}) => {
+      const asked = [];
+      let messages = 0;
+      const client = { hello: Object.assign(hello(85), { osId: 7 }), canHeader: () => true, canPlace: () => true,
+        listPacks: async () => { messages++; asked.push("list"); return unitList; },
+        hashPack: async (name) => { const e = unitList.entries.find((x) => x.name === name); messages += Math.max(1, Math.ceil(e.size / 16384)); asked.push("hash " + name); return { name, size: e.size, sha256: sha("ee") }; },
+        sizePlaced: async (path) => { messages++; asked.push("hash 02 " + path); return { path, missing: true }; } };
+      let came = false;
+      const ready = async () => { await new Promise((r) => setTimeout(r, 20)); came = true; return { listing, base: page85 }; };
+      const got = await P.scanUnit(client, wait ? { listing: null, base: null, ready } : { listing: null, base: null });
+      return { messages, asked, files: got.files, came };
+    };
+    const late = async (unitList, reuse = []) => {
+      const asked = [];
+      let messages = 0;
+      const client = { hello: Object.assign(hello(85), { osId: 7 }), canHeader: () => true, canPlace: () => true,
+        listPacks: async () => { messages++; asked.push("list"); return unitList; },
+        hashPack: async (name) => { const e = unitList.entries.find((x) => x.name === name); messages += Math.max(1, Math.ceil(e.size / 16384)); asked.push("hash " + name); return { name, size: e.size, sha256: sha("ee") }; },
+        sizePlaced: async (path) => { messages++; asked.push("hash 02 " + path); return { path, missing: true }; } };
+      const got = await P.scanUnit(client, { listing, base: page85, reuse });
+      return { messages, asked, files: got.files };
+    };
+    const rowsOf = (files) => P.readRows({ listing, base: page85, unit: { hello: Object.assign(hello(85), { osId: 7 }), files, placed: [] } });
+    const shape = (rows) => JSON.stringify([rows.base.state, ...rows.listed.map((r) => [r.key, r.state, r.unitVersion, r.offerVersion, P.updateOffered(r)]), ...rows.others.map((r) => [r.key, r.state, r.unitVersion])]);
+    const e1 = await early(list), l1 = await late(list);
+    const before = await early(list, { wait: false });
+    check("scanUnit: a connect before the page's files came sends what one after them sends (10 listed packs on base 85: the list alone), the rows the same",
+      e1.came && e1.messages === l1.messages && e1.messages === 1 && e1.asked.join() === l1.asked.join() && shape(rowsOf(e1.files)) === shape(rowsOf(l1.files)),
+      JSON.stringify([e1.messages, l1.messages, e1.asked, l1.asked]));
+    check("scanUnit: the cause, planned with no listing: every listed pack file read on the unit, 3 round trips each", before.messages === 1 + 10 * 3, String(before.messages));
+    // one behind the listing (ten1 at version 1, another size), one the listed file (ten2), one the listing doesn't know
+    const mixed = { entries: [...list.entries.map((e) => (e.name === "ten1.pack" ? Object.assign({}, e, { version: 1, size: 39000 }) : e)),
+      { name: "stranger.pack", size: 20000, isPack: true, headerRead: true, version: 4, packName: "stranger", osId: 7 }] };
+    const e2 = await early(mixed), l2 = await late(mixed);
+    const er = rowsOf(e2.files), lr = rowsOf(l2.files);
+    check("scanUnit, an early connect: a listed pack behind is offered its update, the listed file is not, a pack the listing doesn't know is read as before",
+      e2.asked.join() === "list,hash stranger.pack" && e2.messages === 1 + 2 && e2.asked.join() === l2.asked.join() && shape(er) === shape(lr) &&
+      P.updateOffered(row(er, "ten1.pack")) && row(er, "ten1.pack").state === P.STATE.update && row(er, "ten1.pack").unitVersion === 1 &&
+      !P.updateOffered(row(er, "ten2.pack")) && row(er, "ten2.pack").state === P.STATE.on && er.others.some((r) => r.key === "stranger.pack" && r.state === P.STATE.notListed),
+      e2.asked.join() + " " + shape(er));
+    // the reading after a restart, and after a change turned down: the fingerprints read before taken again, as before
+    const readBefore = l2.files.filter((f) => f.sha256 && !f.shaAssumed).map((f) => ({ name: f.name, size: f.size, sha256: f.sha256 }));
+    const afterTurnedDown = await late(mixed, readBefore);
+    const afterRestart = await late(mixed, extra.slice(0, 2).map((e) => ({ name: e.path, size: e.bytes, sha256: e.sha256 })));
+    check("scanUnit: after a change turned down nothing is read again (the list alone); after a restart the unknown pack alone, as before",
+      afterTurnedDown.messages === 1 && afterRestart.messages === 3 && afterRestart.asked.join() === "list,hash stranger.pack", JSON.stringify([afterTurnedDown.asked, afterRestart.asked]));
+    console.log("an early connect, 10 listed packs on base 85: " + e1.messages + " message (it was " + before.messages + " with every file read); with one unknown pack " + e2.messages);
   }
 
   // a change that sent two notes files: found on the unit after the restart, they are settled with their marks, and the

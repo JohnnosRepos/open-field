@@ -1282,9 +1282,14 @@ export function notesOnUnit(rows) {
 // files rule 22 reads, and hash 02's first answer for each listed pack's own folder files (rule 10). Not one message
 // about notes files: those are the quiet check's (notesCheck), after the unit is shown. listing, base, reuse, picked: as
 // fingerprintPlan's; onStep(words) as it goes. { list, fp, files: unitFiles', placed }.
-export async function scanUnit(client, { listing = null, base = null, reuse = [], picked = [], onStep = () => {} } = {}) {
+// ready: when given, awaited once the list is read and before anything is planned, answering { listing, base }: the
+// page's own files, which come only when its downloads of the followed packs have (index.html). A connect pressed before
+// them waits there, so it asks the unit exactly what a connect after them asks: planned with no listing, every pack
+// file would be fingerprinted on the unit, none of them being known (rule 22).
+export async function scanUnit(client, { listing = null, base = null, reuse = [], picked = [], onStep = () => {}, ready = null } = {}) {
   const headers = client.canHeader();
   const list = await client.listPacks(0, false, headers);
+  if (ready) ({ listing = null, base = null } = (await ready()) || {});
   const fp = fingerprintPlan({ list, listing, base, hello: client.hello, headers, reuse, picked });
   const hashes = [...fp.reused];
   const refused = (err, kinds) => err instanceof DoorError && kinds.includes(err.kind);
