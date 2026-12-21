@@ -862,8 +862,8 @@ static void paint(u16* fb) {
         }
         y += 11;
     } else {
-        text(fb, INFO_X, y, "NO DESCRIPTION OR MANUAL YET.", GREY);
-        text(fb, INFO_X, y + 10, "CONNECT TO THE INSTALL PAGE TO GET THEM.", GREY);
+        text(fb, INFO_X, y, "NO DESCRIPTION OR MANUAL HERE YET.", GREY);
+        text(fb, INFO_X, y + 10, "THE INSTALL PAGE SENDS THEM FOR LISTED PACKS.", GREY);
         y += 20;
         if (c->marked) { text(fb, INFO_X, y, "MARKED TO REMOVE - RED PRESS KEEPS IT", RED); y += 11; }
     }
