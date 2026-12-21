@@ -2,7 +2,8 @@
 // Piece 83 (base 85, the door's build 10 still): a removal asked on the unit itself. The base's PACKS page hands the
 // marked pack files to op1f_door_ask_remove from its frame work, and the door asks exactly as after a page's `remove` for
 // each and `commit 01` (the same handlers, under the same claim a message takes), applies after T1 as for a page and
-// restarts at once; T2 or the page's 60 s take the removals back. op1f_door_remove_asked says where it stands
+// restarts at once; T2 or the page's 60 s take the removals back and the page goes at the next frame, no notice. The door
+// takes down only its own page (op1f_top_close_of), never another unit's. op1f_door_remove_asked says where it stands
 // (module/build_r4c_door.h). Every message is answered as before; while the unit's own asking is up a page is answered
 // as while its own is. Line 66.
 //
@@ -473,6 +474,21 @@ extern "C" void* op1f_base_picture(const char* name) OP1F_NAMED("op1f_base_pictu
 // which take any document, the door's own too.
 extern "C" void op1f_top_open(void* document, int (*keys)(const Op1fInput* e)) OP1F_NAMED("op1f_top_open");    // base 18's cards unit
 extern "C" void op1f_top_close() OP1F_NAMED("op1f_top_close");
+// Piece 83: the cards unit's close of the top page only while it is this document (base 75), so that the door never
+// takes down another unit's page (PACKS, open again after a declined removal). The door's page goes by it alone.
+extern "C" void op1f_top_close_of(void* document) OP1F_NAMED("op1f_top_close_of");
+#ifdef OP1F_HOST
+// A model of the PC without op1f_top_close_of: the door's close there is the plain close, as before piece 83.
+extern "C" void host_door_top_close_of(void* document) {
+    (void)document;
+    op1f_top_close();
+}
+#if defined(_M_IX86)
+#pragma comment(linker, "/alternatename:_op1f_top_close_of=_host_door_top_close_of")
+#else
+#pragma comment(linker, "/alternatename:op1f_top_close_of=host_door_top_close_of")
+#endif
+#endif
 
 // Build 2, mend A: the door's own copy of the keyboard controller's map, written by the stub at the map handler's store
 // (the door's stubs of base 18, op1f_door_keymap_entry): [0] keys 0 to 31, [1] keys 32 to 63, [2] the object the firmware
@@ -2558,6 +2574,8 @@ static void apply_not_begun(u32 why) {
     apply.astate = A_STOPPED;
 }
 
+static void door_top_down();                            // piece 83: the door's page taken down, only while it is the top page
+
 // Mend 3 (the review's finding 4): the limits of the asking and of the restart held against a clock that does not
 // lean on the display thread's frame call. The page asks `status` every 250 ms while the unit asks, so each limit is met
 // within one message of it; the frame call's own limits (60 s, 15 s) come first whenever frames are made.
@@ -2569,7 +2587,7 @@ static void guard() {
             outcome_unsaid = 1;
             apply_not_begun(P_TIME);
             own_decline();                              // piece 83: under this message's claim
-            op1f_top_close();                           // the keys back at once; the page's words go at the next frame
+            door_top_down();                            // the keys back at once; the page's words go at the next frame
             STOCK_LOG(1, LOG_FILE, 14, "door: the confirm page has asked for more than 75 s by the core's clock and no frame closed it: ended here, outcome 3");
         }
     } else if (s == RESTARTS && restart_asked && now - restart_slow >= (u32)GUARD_RESTART_UNITS) {
@@ -2577,7 +2595,7 @@ static void guard() {
             outcome = ENDED_NO_RESTART;
             outcome_unsaid = 0;                         // said in the status answer as status 0, outcome 7
             restart_asked = 0;
-            op1f_top_close();
+            door_top_down();
             STOCK_LOG(1, LOG_FILE, 15, "door: the restart was asked more than 20 s ago by the core's clock and did not come: the confirm page taken down here, outcome 7");
         }
     }
@@ -4214,6 +4232,12 @@ static struct {
     u32 reports_at_up;                                  // build 2: the keyboard's reports when the page went up
 } page;
 
+// Piece 83: the door's page taken down only while it is the top page: another unit's page that came up since (PACKS,
+// open again after a declined removal of the unit's own) stays. Every place the door takes its page down comes here.
+static void door_top_down() {
+    if (page.document) op1f_top_close_of(page.document);
+}
+
 // The top page's key function: everything is taken while the page is up; a T1 event with the key not held in the
 // keyboard's map is counted (a T1 posted by MIDI). The input threads: it counts and calls nothing.
 static int door_keys(const Op1fInput* e) {
@@ -4761,6 +4785,10 @@ static void close_page(u32 ms, u32 why) {
     page.closing_shown = CANCELLED_SHOWN_MS;
     page.why = why;
     if (!page.document) return;
+    if (own_now() && own_req == OWN_DECLINED) {        // piece 83: the owner declined on the unit: the page goes at the next frame, no notice
+        page.closing_shown = 0;
+        return;
+    }
     if (asking_apply) {                                 // an apply's page: nothing changed (or the restart did not come), three seconds
         page.closing_shown = STOPPED_SHOWN_MS;
         CardView v;
@@ -4992,7 +5020,7 @@ extern "C" void op1f_door_frame(u32 ms) {
     long_visit(ms);
     if (page.up && page.closing) {                     // `cancelled` (or `nothing changed`) shown: the page goes after it
         if (ms - page.closing_since < page.closing_shown) return;
-        op1f_top_close();
+        door_top_down();
         page.up = 0;
         page.closing = 0;
         said_closed(ms);
