@@ -98,22 +98,13 @@ if (args["as-base"]) { say("hello says base " + client.hello.baseVersion + "; ta
 say("door: protocol " + client.hello.protocol + ", build " + client.hello.build + ", base " + client.hello.baseVersion + ", can place " + client.canPlace());
 
 // ---- the page's readUnit ----
-const headers = client.canHeader();
-const list = await client.listPacks(0, false, headers);
 const baseBytes = new Uint8Array(readFileSync(args.base));
 const base = { sha256: sha(baseBytes), size: baseBytes.length, version: client.hello.baseVersion, release: client.hello.release };
-const fp = P.fingerprintPlan({ list, listing, base, hello: client.hello, headers });
-const hashes = [...fp.reused];
-for (const e of fp.read) { try { hashes.push(await client.hashPack(e.name)); } catch (err) { hashes.push({ name: e.name, error: err.message }); } }
-const files = P.unitFiles(list, hashes, fp.assumed);
-const placed = [];
-if (client.canPlace()) for (const to of P.pathsToRead(listing, files)) placed.push(await client.sizePlaced(to));
-const unit = { hello: client.hello, files, placed };
+const scan = await P.scanUnit(client, { listing, base });
+const files = scan.files;
+const unit = { hello: client.hello, files, placed: scan.placed, notesSaid: new Map() };
 const rows = P.readRows({ listing, base, unit, known });
-const before = [];
-if (P.notesShown(client.hello)) for (const n of P.notesOnUnit(rows)) before.push(await client.sizePlaced(n.path));
-const words = P.notesUnitWords(rows, before);
-say("unit: " + files.filter((f) => f.isPack).length + " pack files; base " + rows.base.state + (words ? "; the unit panel: " + words.line + " [" + words.button + "]" : "; no notes line"));
+say("unit: " + files.filter((f) => f.isPack).length + " pack files; base " + rows.base.state + "; notes files on " + (P.notesShown(client.hello) ? "this base" : "no base here"));
 
 // ---- the owner's tick, the plan ----
 const row = rows.listed.find((x) => x.entry.id === packId);
@@ -122,8 +113,7 @@ choices.ticked.add(row.key);
 if (row.unit) choices.updates.add(row.key);
 const res = P.resolve(rows, choices, listing, base);
 if (res.problems.length) { say("problems: " + res.problems.join(" ")); process.exit(1); }
-say("plan: send " + res.plan.send.map((s) => s.id + " " + s.kind).join(", ") + "; notes " + res.plan.notes.map((n) => n.path).join(", ") +
-  (res.counts.notes ? "; the bar's line: " + P.NOTES_WORDS.summary : ""));
+say("plan: send " + res.plan.send.map((s) => s.id + " " + s.kind).join(", ") + "; notes " + res.plan.notes.map((n) => n.path).join(", "));
 
 // ---- the page's sendChange ----
 const sent = [];
@@ -136,7 +126,7 @@ const named = P.notesAtSending(res.plan.notes, { canPlace: client.canPlace(), se
 for (const l of named.leftOut) say(P.notesLeftOutWords(l.id) + " (" + l.why + ")");
 const built = await P.buildNotes(named.items, {
   make: async (item) => (await notesForEntry(item.entry, { name: item.name, get, letters })).bytes,
-  digest: sha, onEach: (n, of) => say(P.notesReadingWords(n, of)),
+  digest: sha, onEach: (n, of) => say("building notes file " + n + " of " + of),
 });
 for (const l of built.leftOut) say(P.notesLeftOutWords(l.id) + " (" + l.why + ")");
 const placeFiles = built.files.map((f) => ({ path: f.path, data: f.data, sha256: D.hexBytes(f.sha256), id: f.id }));

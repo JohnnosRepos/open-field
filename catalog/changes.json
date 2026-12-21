@@ -8,7 +8,7 @@
         "PACKS (shift + COM, T1, PACKS, ALL PACKS): every pack on the unit in one list, with what it is, its version, its maker and its size.",
         "Press the blue knob on a pack to read its manual on the unit; tap shift twice to come back to the manual you were reading, from any screen.",
         "Mark packs with the red knob and press T4 to remove them from the unit itself, through the same question as the install page.",
-        "The install page sends each pack's description and manual to your OP-1: for the packs already on it, connect and press \"send the rest\" under your unit.",
+        "The install page sends each pack's description and manual to your OP-1: the packs already on it show up as updates, and update all sends them in one go.",
         "No more restart when the sound budget switches something off: a pack's effect on a sound comes back with T3 on its page, as if you had switched it off.",
         "On PERFS (shift + COM, T1, PERFS), press the red knob where it says PRESS: BACK ON: every part of that pack the budget switched off comes back.",
         "With fx train 34, the budget switches off only the wagon that went over, not the whole train; hold its knob or use PERFS to couple it again.",

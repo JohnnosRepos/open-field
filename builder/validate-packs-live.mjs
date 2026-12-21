@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { readListing, knownVersions } from "./catalog.mjs";
+import { readListing, knownVersions, unitManualPath as unitManualPathOf } from "./catalog.mjs";
 import * as P from "./packs-live.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -75,11 +75,11 @@ const unitFile = (name, set, id) => ({ name, size: set[id].bytes, sha256: set[id
 const n1Unit = () => [unitFile("8 tracks.pack", N1, "8 tracks"), unitFile("base.pack", N1, "base"), unitFile("fx train.pack", N1, "fx train"), unitFile("lfo.pack", N1, "lfo"),
   unitFile("list.pack", N1, "list"), unitFile("sidechain.pack", N1, "sidechain"), unitFile("wink.pack", N1, "wink"), unitFile("yoyo.pack", N1, "yoyo")];
 const pageBase = (set) => ({ sha256: set.base.sha256, size: set.base.bytes, version: set.base.version, release: set.base.release });
-function rowsFor(data, files, hello, base, extraKnown = []) {
+function rowsFor(data, files, hello, base, extraKnown = [], unitMore = {}) {
   const listing = readListing(data, OS);
   const known = knownVersions(data, OS);
   for (const [sha, v] of extraKnown) known.set(sha, v);
-  return { listing, rows: P.readRows({ listing, base, unit: { hello, files }, known }) };
+  return { listing, rows: P.readRows({ listing, base, unit: Object.assign({ hello, files }, unitMore), known }) };
 }
 const row = (rows, key) => [rows.base, ...rows.listed, ...rows.others].find((r) => r.key === key);
 
@@ -1381,26 +1381,126 @@ const row = (rows, key) => [rows.base, ...rows.listed, ...rows.others].find((r) 
     const pick = { file: "fx train.pack", name: "fx train", version: 12, size: 5000, sha256: sha("cd"), needs: ["base"], data: new Uint8Array(5000) };
     const r4 = P.resolve(rows, P.initialChoices(rows), listing, page85, [pick]);
     check("rule 23: a picked file brings no notes", r4.plan.send.length === 1 && r4.plan.notes.length === 0);
-    // the unit panel: its line and button by what hash 02 found
-    const found = [{ path: "manuals/8 tracks.ofn", size: 4000 }, { path: "manuals/lfo.ofn", missing: true }];
-    const w = P.notesUnitWords(rows, found);
-    check("rule 23: the unit panel's line counts the listed packs on the unit (not dub)", P.notesShown(hello(85)) && w.line === "descriptions and manuals on your OP-1: 1 of 2 packs" && w.button === "send the rest",
-      JSON.stringify(w));
-    const all = P.notesUnitWords(rows, [...found.slice(0, 1), { path: "manuals/LFO.ofn", size: 10 }]);
-    check("rule 23: all there: look for newer manuals", all.line === "descriptions and manuals on your OP-1: 2 of 2 packs" && all.button === "look for newer manuals");
-    const gate = P.notesPass();
-    const first = gate.start(), again = gate.start(), busy = gate.busy;
-    gate.end();
-    check("rule 23: the button's pass runs one at a time: a second start while one runs is refused, and after its end one starts again",
-      first && !again && busy && !gate.busy && gate.start() && gate.busy);
-    check("rule 23: the pass's two phases say different words: building, then checking the unit", P.notesCheckingWords(1, 7) === "checking your OP-1… 1 of 7" &&
-      P.notesReadingWords(1, 7) === "reading manuals… 1 of 7");
-    check("rule 23: the words while it works, when nothing is newer, and a file left out", P.notesReadingWords(12, 38) === "reading manuals… 12 of 38" &&
-      P.NOTES_WORDS.nothingNewer === "nothing newer: your OP-1 has them all" && P.NOTES_WORDS.summary === "with their descriptions and manuals for the unit" &&
-      P.notesLeftOutWords("lfo") === "no manual sent for lfo: it could not be read" && P.notesLineWords(31, 38) === "descriptions and manuals on your OP-1: 31 of 38 packs");
+    check("rule 23: the quiet check goes through the listed packs on the unit (not dub)", paths(P.notesOnUnit(rows)) === "manuals/8 tracks.ofn,manuals/lfo.ofn" &&
+      P.notesLeftOutWords("lfo") === "no manual sent for lfo: it could not be read", paths(P.notesOnUnit(rows)));
   }
 
-  // under base 84: none, and no line on the unit panel
+  // a notes file as a part of its pack's update: the quiet check's verdicts (made-up), held by readRows
+  {
+    const said = (pairs) => ({ notesSaid: new Map(pairs) });
+    // lfo's file on the unit known as its v8 (made up): a version update out
+    const at = (v, pairs, h = hello(v), page = v === 85 ? page85 : page84) => rowsFor(data, unitOf(page, []), h, page, [[N1.lfo.sha256, { id: "lfo", version: 8 }]], said(pairs));
+    const none = at(85, []);
+    const t8 = (rows) => row(rows, "8 tracks.pack");
+    check("rule 23: 8 tracks' file is the listing's, lfo's is behind (the made-up unit)", t8(none.rows).state === P.STATE.on && row(none.rows, "lfo.pack").state === P.STATE.update);
+    check("rule 23: no verdict yet: no notes update (missing is known only once the quiet check has said so)", !P.updateOffered(t8(none.rows)) && !P.notesUpdate(t8(none.rows)) &&
+      P.newsRows(none.rows).every((n) => n.key !== "8 tracks.pack"));
+    const differ = at(85, [["manuals/8 tracks.ofn", "differ"]]);
+    const r8 = t8(differ.rows);
+    check("rule 23: notes found missing or another: an update, on its tile as any pack's", r8.notesDue && P.updateOffered(r8) && P.notesUpdate(r8) && P.stateColour(r8, null) === "ochre" &&
+      JSON.stringify(P.updateWords(r8)) === JSON.stringify({ label: "update ↑", queued: "queued ↑" }));
+    const same = at(85, [["manuals/8 tracks.ofn", "same"]]);
+    check("rule 23: notes the same: no update", !P.updateOffered(t8(same.rows)) && !P.notesUpdate(t8(same.rows)));
+    // its row in what's new, and the head line's count
+    const news = P.newsRows(differ.rows);
+    const n8 = news.find((n) => n.key === "8 tracks.pack");
+    const entry8 = differ.listing.offered.get("8 tracks");
+    check("rule 23: what's new: \"manual\" where a version's change shows, and its one line", !!n8 && n8.notesOnly && n8.words === "manual" && n8.changes.length === 0 &&
+      n8.line === (unitManualPathOf(entry8) ? "Its description and manual, to read on your OP-1 itself." : "Its description, to read on your OP-1 itself.") &&
+      P.NOTES_NEWS_LINE.manual === "Its description and manual, to read on your OP-1 itself." && P.NOTES_NEWS_LINE.facts === "Its description, to read on your OP-1 itself.", JSON.stringify(n8));
+    check("rule 23: what's new's words count a notes update as an update", P.newsWords(news) === "2 packs have updates out" && P.newsWords([n8]) === "1 pack has an update out", P.newsWords(news));
+    // pressed: the change is its notes file alone
+    const c = P.initialChoices(differ.rows);
+    c.updates.add("8 tracks.pack");
+    const r = P.resolve(differ.rows, c, differ.listing, page85);
+    check("rule 23: a notes update's plan is that file alone: no pack file, the unit asks as for any change", r.plan.send.length === 0 && r.plan.remove.length === 0 && r.plan.place.length === 0 &&
+      paths(r.plan.notes) === "manuals/8 tracks.ofn" && r.plan.notes[0].alone === true && !r.plan.notes[0].fromFile && P.planWaits(r) && r.view.get("8 tracks.pack").notesOnly === true &&
+      JSON.stringify(P.changeLines(differ.rows, r)) === JSON.stringify([{ sign: "↑", text: "8 tracks manual" }]), JSON.stringify(r.plan.notes));
+    const sending = P.notesAtSending(r.plan.notes, { canPlace: true, sent: [] });
+    check("rule 23: sent, it needs no pack file of the change", paths(sending.items) === "manuals/8 tracks.ofn" && sending.leftOut.length === 0);
+    const r0 = P.resolve(differ.rows, P.initialChoices(differ.rows), differ.listing, page85);
+    check("rule 23: not pressed, nothing goes", !P.planWaits(r0) && r0.plan.notes.length === 0);
+    // a new version and notes: one update carrying both
+    const both = at(85, [["manuals/lfo.ofn", "differ"], ["manuals/8 tracks.ofn", "same"]]);
+    const cb = P.initialChoices(both.rows);
+    cb.updates.add("lfo.pack");
+    const rb = P.resolve(both.rows, cb, both.listing, page85);
+    check("rule 23: a pack with a new version and notes is one update carrying both", P.newsRows(both.rows).filter((n) => n.key === "lfo.pack").length === 1 && !P.notesUpdate(row(both.rows, "lfo.pack")) &&
+      rb.plan.send.map((s) => s.id).join() === "lfo" && paths(rb.plan.notes) === "manuals/lfo.ofn" && rb.plan.notes[0].fromFile === true, JSON.stringify(rb.plan.notes));
+    // update all: every row of what's new queued, the notes update with the version update
+    const all = at(85, [["manuals/lfo.ofn", "differ"], ["manuals/8 tracks.ofn", "differ"]]);
+    const ca = P.initialChoices(all.rows);
+    for (const n of P.newsRows(all.rows)) ca.updates.add(n.key);
+    const ra = P.resolve(all.rows, ca, all.listing, page85);
+    check("rule 23: update all queues them: lfo's file and notes, 8 tracks' notes alone", ra.plan.send.map((s) => s.id).join() === "lfo" &&
+      ra.plan.notes.map((n) => n.path).sort().join() === "manuals/8 tracks.ofn,manuals/lfo.ofn" && ra.view.get("8 tracks.pack").action === P.ACTION.update, paths(ra.plan.notes));
+    // a door of one file a change: the first go takes 8 tracks' notes, lfo with its notes waits for the next
+    const one = at(85, [["manuals/8 tracks.ofn", "differ"], ["manuals/lfo.ofn", "differ"]], Object.assign(hello(85), { maxWaiting: 1 }));
+    const co = P.initialChoices(one.rows);
+    co.updates.add("8 tracks.pack");
+    co.updates.add("lfo.pack");
+    const ro = P.resolve(one.rows, co, one.listing, page85);
+    check("rule 23 with rule 14: a notes update counts as one file of a go", ro.problems.length === 0 && ro.plan.send.length === 0 && paths(ro.plan.notes) === "manuals/8 tracks.ofn" &&
+      ro.plan.next.send.map((s) => s.id).join() === "lfo" && ro.goes === 2, JSON.stringify(P.nextRecord(ro)));
+    // removals past the door's (a made-up door of one removal a change): the notes update waits for a later go, the
+    // record keeps it as the pack's update, asked again after the restart
+    const off1 = at(85, [["manuals/8 tracks.ofn", "differ"]], Object.assign(hello(85), { maxRemovals: 1 }));
+    const cr = P.initialChoices(off1.rows);
+    cr.updates.add("8 tracks.pack");
+    cr.ticked.delete("lfo.pack");
+    cr.ticked.delete("dub.pack");
+    const rr = P.resolve(off1.rows, cr, off1.listing, page85);
+    check("rule 23 with rule 14: a notes update in a later go, kept in the record as the pack's update", rr.plan.notes.length === 0 && paths(rr.plan.next.notes) === "manuals/8 tracks.ofn" &&
+      P.nextWaits(rr.plan.next) && rr.view.get("8 tracks.pack").next === true && P.nextRecord(rr).update.includes("8 tracks") &&
+      P.nextChoices(off1.rows, P.nextRecord(rr)).updates.has("8 tracks.pack") && P.changeLines(off1.rows, rr).some((l) => l.text === "8 tracks manual, right after the restart"),
+      JSON.stringify(P.nextRecord(rr)));
+    // sending, a notes file that can't be built (a made-up failure): left out, nothing left to send, no update again this visit
+    {
+      const digest = (b) => createHash("sha256").update(b).digest("hex");
+      const unitNow = { hello: hello(85), files: unitOf(page85, []), notesSaid: new Map([["manuals/8 tracks.ofn", "differ"], ["manuals/lfo.ofn", "same"]]) };
+      const known = knownVersions(data, OS);
+      known.set(N1.lfo.sha256, { id: "lfo", version: 8 });
+      const rows1 = P.readRows({ listing: differ.listing, base: page85, unit: unitNow, known });
+      const c1 = P.initialChoices(rows1);
+      for (const n of P.newsRows(rows1)) if (P.notesUpdate(row(rows1, n.key))) c1.updates.add(n.key);
+      const r1 = P.resolve(rows1, c1, differ.listing, page85);
+      const named = P.notesAtSending(r1.plan.notes, { canPlace: true, sent: [] });
+      const built = await P.buildNotes(named.items, { make: async () => { throw new Error("made-up failure"); }, digest });
+      const out = P.notesFailed(unitNow.notesSaid, r1.plan, [...named.leftOut, ...built.leftOut], { sent: [], place: built.files });
+      const rows2 = P.readRows({ listing: differ.listing, base: page85, unit: unitNow, known });
+      const c2 = P.initialChoices(rows2);
+      for (const n of P.newsRows(rows2)) c2.updates.add(n.key);
+      check("rule 23 when the page sends: update all with one notes update whose build fails: nothing left to send, and no notes update offered again this visit",
+        r1.plan.send.length === 0 && paths(r1.plan.notes) === "manuals/8 tracks.ofn" && built.leftOut.length === 1 && out.empty && out.failed.join() === "manuals/8 tracks.ofn" &&
+        !P.updateOffered(row(rows2, "8 tracks.pack")) && !P.newsRows(rows2).some((n) => n.key === "8 tracks.pack") && !P.resolve(rows2, c2, differ.listing, page85).plan.notes.some((n) => n.key === "8 tracks.pack"), JSON.stringify(out));
+      // a later visit: the verdicts start afresh
+      check("rule 23: a later visit tries afresh", P.notesUpdate(row(P.readRows({ listing: differ.listing, base: page85, unit: Object.assign({}, unitNow, { notesSaid: new Map([["manuals/8 tracks.ofn", "differ"]]) }), known }), "8 tracks.pack")));
+      // several queued, one fails: the other goes, the failed one named and not offered again
+      const unit3 = { hello: hello(85), files: unitOf(page85, []), notesSaid: new Map([["manuals/8 tracks.ofn", "differ"], ["manuals/lfo.ofn", "differ"]]) };
+      const rows3 = P.readRows({ listing: differ.listing, base: page85, unit: unit3, known });
+      const c3 = P.initialChoices(rows3);
+      for (const n of P.newsRows(rows3)) c3.updates.add(n.key);
+      const r3 = P.resolve(rows3, c3, differ.listing, page85);
+      const header = (name) => { const b = new Uint8Array(96); b.set(new TextEncoder().encode("OP1FPACK"), 0); b.set(new TextEncoder().encode(name), 40); return b; };
+      const sent3 = [{ id: "lfo", name: "lfo.pack", data: header("lfo") }];
+      const named3 = P.notesAtSending(r3.plan.notes, { canPlace: true, sent: sent3 });
+      const built3 = await P.buildNotes(named3.items, { make: async (it) => { if (it.id === "8 tracks") throw new Error("made-up failure"); return new TextEncoder().encode("OFN1 made up " + it.id); }, digest });
+      const out3 = P.notesFailed(unit3.notesSaid, r3.plan, [...named3.leftOut, ...built3.leftOut], { sent: sent3, place: built3.files });
+      const rows4 = P.readRows({ listing: differ.listing, base: page85, unit: unit3, known });
+      check("rule 23 when the page sends: several queued, one fails: the others go, the failed one named and not offered again",
+        !out3.empty && out3.failed.join() === "manuals/8 tracks.ofn" && paths(built3.files) === "manuals/lfo.ofn" && built3.leftOut.map((l) => l.id).join() === "8 tracks" &&
+        !P.updateOffered(row(rows4, "8 tracks.pack")) && P.updateOffered(row(rows4, "lfo.pack")), JSON.stringify(out3));
+    }
+    // under base 84, or behind a door that can't place files: no notes update, whatever is said
+    const at84 = at(84, [["manuals/8 tracks.ofn", "differ"]]);
+    const noPlace = at(85, [["manuals/8 tracks.ofn", "differ"]], Object.assign(hello(85), { canPlace: false }));
+    check("rule 23: under base 84, or a door that can't place files, no pack has a notes update", !P.updateOffered(t8(at84.rows)) && !P.updateOffered(t8(noPlace.rows)) &&
+      !P.notesShown(hello(84)) && !P.notesShown(Object.assign(hello(85), { canPlace: false })) && !P.notesShown(null));
+    check("rule 23: a pack the listing doesn't know has none", row(differ.rows, "dub.pack").kind === "other" && !P.updateOffered(row(differ.rows, "dub.pack")) &&
+      !P.notesOnUnit(differ.rows).some((n) => n.key === "dub.pack"));
+  }
+
+  // under base 84: none
   {
     const { listing, rows } = rowsFor(data, unitOf(page84, []), hello(84), page84);
     const c = P.initialChoices(rows);
@@ -1408,7 +1508,7 @@ const row = (rows, key) => [rows.base, ...rows.listed, ...rows.others].find((r) 
     c.updates.add("lfo.pack");
     const r = P.resolve(rows, c, listing, page84);
     check("rule 23: base 84 on the unit and the page's 84: a change of packs carries no notes", r.plan.send.length === 2 && r.plan.notes.length === 0 && r.counts.notes === 0);
-    check("rule 23: no line on the unit panel under base 85", !P.notesShown(hello(84)) && !P.notesShown(Object.assign(hello(85), { canPlace: false })) && !P.notesShown(null));
+    check("rule 23: no notes under base 85, nor behind a door that can't place files", !P.notesShown(hello(84)) && !P.notesShown(Object.assign(hello(85), { canPlace: false })) && !P.notesShown(null));
   }
 
   // a base update from 84 to 85: the notes of every listed pack on the unit after the change, none for dub
@@ -1448,7 +1548,7 @@ const row = (rows, key) => [rows.base, ...rows.listed, ...rows.others].find((r) 
     check("rule 23: a pack that stays: its notes file under its header's name, an underscore and capitals kept", paths(r.plan.notes.filter((n) => n.id === "8 tracks")) === "manuals/8_Tracks.ofn",
       paths(r.plan.notes));
     const on = P.notesOnUnit(P.readRows({ listing, base: page85, unit: { hello: hello(85), files: odd(unitOf(page85, [])), placed: [] } }));
-    check("rule 23: the unit panel asks for the header's name too", on.map((n) => n.path).sort().join() === "manuals/8_Tracks.ofn,manuals/lfo.ofn", on.map((n) => n.path).join());
+    check("rule 23: the quiet check asks for the header's name too", on.map((n) => n.path).sort().join() === "manuals/8_Tracks.ofn,manuals/lfo.ofn", on.map((n) => n.path).join());
     const noHeader = P.notesOnUnit(P.readRows({ listing, base: page85, unit: { hello: hello(85), files: unitOf(page85, []).map((f) => Object.assign(f, { headerName: null })), placed: [] } }));
     check("rule 23: a file whose header wasn't read gets no notes file (its name on the unit isn't known)", noHeader.length === 0);
     // the pack sent: its header in its bytes
@@ -1485,14 +1585,14 @@ const row = (rows, key) => [rows.base, ...rows.listed, ...rows.others].find((r) 
     check("rule 23 when the page sends: the client says it can't place, every notes file is left out", placing.plan.notes.length === 3 && off.items.length === 0 && off.leftOut.length === 3);
   }
 
-  // a pack that fills the door's files of one change by itself: it goes without its notes file, which waits for the button
+  // a pack that fills the door's files of one change by itself: it goes without its notes file, an update afterwards
   {
     const one = Object.assign(hello(85), { maxWaiting: 1 });
     const { listing, rows } = rowsFor(data, unitOf(page85, []), one, page85);
     const c = P.initialChoices(rows);
     c.ticked.add("fx train.pack");
     const r = P.resolve(rows, c, listing, page85);
-    check("rule 23 with rule 14: a pack that exactly fills the door's limit goes, its notes left for the button (not sent for the door to refuse)",
+    check("rule 23 with rule 14: a pack that exactly fills the door's limit goes, its notes left out (not sent for the door to refuse)",
       r.problems.length === 0 && r.plan.send.map((s) => s.id).join() === "fx train" && r.plan.notes.length === 0 && paths(r.plan.notesLeft) === "manuals/fx train.ofn" &&
       r.plan.next.send.length === 0 && (r.plan.next.notes || []).length === 0 && r.plan.send.length + r.plan.place.length + r.plan.notes.length <= 1,
       JSON.stringify({ send: r.plan.send.map((s) => s.id), notes: paths(r.plan.notes), left: paths(r.plan.notesLeft), next: r.plan.next.send.map((s) => s.id) }));
@@ -1510,7 +1610,99 @@ const row = (rows, key) => [rows.base, ...rows.listed, ...rows.others].find((r) 
     check("rule 23: a name the door's path refuses gets no notes file; the pack still goes", !!k && r.plan.send.some((s) => s.id === "odd+pack") && r.plan.notes.length === 0);
   }
 
-  // building: a file that can't be built is left out, the others go on; the button's pass sends only what differs
+  // the quiet check of one pack (a made-up entry, manual, unit and record): the browser's record spares the downloads and
+  // the door while nothing changed, and does not when the manual's bytes, the description or the unit's file changed
+  {
+    const digest = (b) => createHash("sha256").update(b).digest("hex");
+    const DAY = 24 * 3600 * 1000, now = 100 * DAY;
+    const entry = { id: "made up", version: 3, author: "someone", categories: ["tools"], description: "a made-up pack", status: "listed" };
+    const item = { key: "made up.pack", id: "made up", name: "made up", path: "manuals/made up.ofn", entry };
+    const fileOf = (e, manual) => new TextEncoder().encode("OFN1 made up " + e.description + " " + (manual ? new TextDecoder().decode(manual) : "") + " ".repeat(40000));
+    const manualA = new TextEncoder().encode("# made up manual A"), manualB = new TextEncoder().encode("# made up manual B");
+    // a made-up unit: its file of `bytes` (null: none), its first answer without the hash (a file past one slice)
+    const doorOf = (bytes, log) => ({
+      size: async (path) => { log.push("size"); return bytes ? { path, size: bytes.length, sha256: null } : { path, missing: true }; },
+      whole: async (path) => { log.push("whole"); return { path, size: bytes.length, sha256: digest(bytes) }; },
+    });
+    const run = async ({ record = null, e = entry, manual = manualA, onUnit, at = now, fail = false }) => {
+      const log = [];
+      let made = 0;
+      const got = await P.notesCheck(Object.assign({}, item, { entry: e }), { record, now: at, manual: async () => manual, letters: 1, layout: 1, digest, door: doorOf(onUnit, log),
+        make: async () => { made++; if (fail) throw new Error("made-up failure"); return fileOf(e, manual); } });
+      return Object.assign(got, { log: log.join(), made });
+    };
+    const fileA = fileOf(entry, manualA);
+    // a first visit: no record. The unit asked (first answer, then the whole hash of a file of the same size), the file built
+    const first = await run({ onUnit: fileA });
+    check("notesCheck: a first visit: built, held to the unit's hash: the same", first.verdict === "same" && first.built && first.made === 1 && first.log === "size,whole" &&
+      first.record.sha256 === digest(fileA) && first.record.onUnit === digest(fileA) && first.record.at === now, JSON.stringify(first));
+    // the record kept: nothing changed, no download of the file, no message to the door
+    const again = await run({ record: first.record, onUnit: fileA, at: now + DAY });
+    check("notesCheck: the record's mark and a fresh record of the unit's file: up to date, no build, not one message to the door", again.verdict === "same" && !again.built && again.made === 0 &&
+      again.asked === 0 && again.log === "" && again.record === null, JSON.stringify(again));
+    // the manual's bytes changed: built again
+    const newManual = await run({ record: first.record, manual: manualB, onUnit: fileA, at: now + DAY });
+    check("notesCheck: the manual's bytes changed: built again, and another file than the unit's: an update", newManual.verdict === "differ" && newManual.built && newManual.asked === 0 &&
+      newManual.record.sha256 === digest(fileOf(entry, manualB)) && newManual.record.onUnit === digest(fileA));
+    // the description changed: built again
+    const e2 = Object.assign({}, entry, { description: "another made-up description" });
+    const newWords = await run({ record: first.record, e: e2, onUnit: fileA, at: now + DAY });
+    check("notesCheck: the entry's description changed: built again, an update", newWords.verdict === "differ" && newWords.built && newWords.made === 1);
+    // the unit's file changed (another file of the same size), seen once the record is past its week: the door asked again
+    const other = fileA.slice();
+    other[5] = 0x58;
+    const late = await run({ record: first.record, onUnit: other, at: now + 8 * DAY });
+    check("notesCheck: past seven days the unit is asked again; its file changed: built again, an update", P.NOTES_FRESH === 7 * DAY && late.verdict === "differ" && late.built &&
+      late.log === "size,whole" && late.record.onUnit === digest(other), JSON.stringify(late));
+    const lateSame = await run({ record: first.record, onUnit: fileA, at: now + 8 * DAY });
+    check("notesCheck: past seven days, the same file: asked, not built", lateSame.verdict === "same" && !lateSame.built && lateSame.log === "size,whole" && lateSame.record.at === now + 8 * DAY);
+    const gone = await run({ record: first.record, onUnit: null, at: now + 8 * DAY });
+    check("notesCheck: a file lost on the unit: an update", gone.verdict === "differ" && gone.log === "size");
+    // a failed build: no verdict, so no notes update (the pack's own update is left as it was: readRows above)
+    const failed = await run({ onUnit: fileA, fail: true });
+    check("notesCheck: a build that fails gives no verdict and keeps nothing", failed.verdict === null && failed.record === null && /made-up failure/.test(failed.why), JSON.stringify(failed));
+    const noManual = await P.notesCheck(item, { now, manual: async () => { throw new Error("made-up 404"); }, digest, door: doorOf(fileA, []), make: async () => fileA });
+    check("notesCheck: a manual that can't be had gives no verdict", noManual.verdict === null && noManual.asked === 1);
+    // a first visit to a unit without the file: one message, nothing downloaded, nothing built: an update
+    let fetched = 0;
+    const lacking = await P.notesCheck(item, { now, manual: async () => { fetched++; return manualA; }, digest, door: doorOf(null, []), make: async () => fileA });
+    check("notesCheck: no file on the unit: an update after one message, nothing downloaded or built", lacking.verdict === "differ" && lacking.asked === 1 && !lacking.built && fetched === 0);
+    // the record after a change the page applied: the placed notes file is the unit's, held to it after the restart
+    const placed = P.notesPlacedRecords({ "made up": first.record }, [{ path: "manuals/made up.ofn", sha256: digest(other).toUpperCase(), verdict: "installed" }, { path: "lfo/bank.bin", sha256: sha("aa"), verdict: "installed" },
+      { path: "manuals/x.ofn", sha256: sha("bb"), verdict: "not installed" }], now + 2 * DAY);
+    check("notesPlacedRecords: each notes file placed and found on the unit, by its name", placed["made up"].onUnit === digest(other) && placed["made up"].at === now + 2 * DAY &&
+      placed["made up"].mark === first.record.mark && Object.keys(placed).join() === "made up", JSON.stringify(placed));
+    const afterPlaced = await run({ record: Object.assign({}, first.record, { onUnit: first.record.sha256, at: now + 2 * DAY }), onUnit: fileA, at: now + 3 * DAY });
+    check("notesCheck: a file the page placed itself: up to date with no message to the door", afterPlaced.verdict === "same" && afterPlaced.asked === 0 && !afterPlaced.built);
+    // a failed check in the rows: lfo keeps its own update, 8 tracks has none
+    const { rows } = rowsFor(data, unitOf(page85, []), hello(85), page85, [], { notesSaid: new Map() });
+    check("rule 23: with no verdict, the pack's own update is as it was", P.updateOffered(row(rows, "lfo.pack")) && !P.notesUpdate(row(rows, "lfo.pack")) && !P.updateOffered(row(rows, "8 tracks.pack")));
+  }
+
+  // reading the unit asks the door nothing about notes files: a made-up unit with 20 listed packs, base 85 and base 84
+  {
+    const extra = [];
+    for (let i = 1; i <= 20; i++) extra.push({ id: "made" + i, author: "someone", status: "listed", categories: ["tools"], description: "made up", repository: "https://github.com/someone/made" + i,
+      commit: LATER, path: "made" + i + ".pack", sha256: sha(i < 10 ? "0" + i : String(i)), bytes: 2000 + i, version: 1, firmware: OS, places: 1, needs: ["base"], folders: [] });
+    const listing = readListing(listingOf(R2, LATER, extra), OS);
+    const scan = async (v) => {
+      const asked = [];
+      const list = { entries: [{ name: "base.pack", size: (v === 85 ? page85 : page84).size, isPack: true, headerRead: true, version: v, packName: "base", osId: 7 },
+        ...extra.map((e) => ({ name: e.path, size: e.bytes, isPack: true, headerRead: true, version: 1, packName: e.id, osId: 7 }))] };
+      const client = { hello: Object.assign(hello(v), { osId: 7 }), canHeader: () => true, canPlace: () => true,
+        listPacks: async () => { asked.push("list"); return list; },
+        hashPack: async (name) => { asked.push("hash " + name); return { name, size: 1, sha256: sha("ff") }; },
+        sizePlaced: async (path) => { asked.push("hash 02 " + path); return { path, missing: true }; } };
+      const got = await P.scanUnit(client, { listing, base: v === 85 ? page85 : page84 });
+      return { asked, got };
+    };
+    const at85 = await scan(85), at84 = await scan(84);
+    check("scanUnit: a connect with 20 listed packs on a base 85 unit sends exactly as many messages as on base 84, before notes existed, none about notes files",
+      at85.asked.length === at84.asked.length && at85.asked.length === 1 && !at85.asked.some((a) => a.includes("manuals/")) && at85.got.files.length === 21,
+      at85.asked.join(" | ") + " vs " + at84.asked.join(" | "));
+  }
+
+  // building: a file that can't be built is left out, the others go on
   {
     const digest = (b) => createHash("sha256").update(b).digest("hex");
     const items = [{ key: "a.pack", id: "a", path: "manuals/a.ofn" }, { key: "b.pack", id: "b", path: "manuals/b.ofn" }, { key: "c.pack", id: "c", path: "manuals/c.ofn" }, { key: "d.pack", id: "d", path: "manuals/d.ofn" }];
@@ -1519,14 +1711,6 @@ const row = (rows, key) => [rows.base, ...rows.listed, ...rows.others].find((r) 
     const built = await P.buildNotes(items, { make: async (it) => { if (it.id === "b") throw new Error("the manual could not be read"); return bytesOf(it.id); }, digest, onEach: (n, of) => seen.push(n + "/" + of) });
     check("buildNotes: a file that fails to build is left out and named, the others built", built.files.map((f) => f.id).join() === "a,c,d" && built.leftOut.length === 1 && built.leftOut[0].id === "b" &&
       seen.join() === "1/4,2/4,3/4,4/4" && built.files[0].sha256 === digest(bytesOf("a")));
-    const same = (f) => ({ path: f.path, size: f.data.length, sha256: f.sha256.toUpperCase() });
-    const [a, c, d] = built.files;
-    const s1 = P.notesToSend(built.files, [same(a), { path: c.path, missing: true }, { path: d.path, size: d.data.length, sha256: sha("ee") }]);
-    check("notesToSend: only what is missing or differs", s1.send.map((f) => f.id).join() === "c,d" && s1.same === 1 && s1.unread.length === 0 && s1.rest.length === 0);
-    const s2 = P.notesToSend(built.files, built.files.map(same));
-    check("notesToSend: nothing when all are the same", s2.send.length === 0 && s2.same === 3);
-    const s3 = P.notesToSend(built.files, [{ path: a.path, error: "refused" }, { path: c.path, missing: true }, { path: d.path, missing: true }], 1);
-    check("notesToSend: a file the unit couldn't read is left out; past the door's files, the rest waits", s3.unread.join() === "a" && s3.send.map((f) => f.id).join() === "c" && s3.rest.map((f) => f.id).join() === "d");
     // a download that never answers: that pack's notes are left out when its time is up, and the others still built
     const started = Date.now();
     const stalled = await P.buildNotes(items.slice(0, 2), { make: async (it) => (it.id === "a" ? new Promise(() => {}) : bytesOf(it.id)), digest, time: 60 });

@@ -174,7 +174,7 @@ From open-field 0.56 on, the unit lists its own packs. Hold **shift** and press 
 - Press the **blue** knob to read the pack's manual.
 - **T1** goes back to the settings. Synth, drum, tape, mixer and the other screen keys leave as they do anywhere.
 
-The descriptions and the manuals come from the install page. It sends them with every pack it installs or updates. For the packs that were on your unit before, connect to the page and press "send the rest" under your unit: the unit asks once and restarts with them. One press sends up to 128 at a time, as many as your unit takes in one go; if you have more packs than that without theirs, press the button again once the unit is back. A pack you copied over by hand gets its description and manual the same way, as long as the install page lists it. A pack the install page doesn't list shows its name, version and size only.
+The descriptions and the manuals come from the install page. It sends them with every pack it installs or updates. The packs that were on your unit before show up on the page as updates a few seconds after you connect, and **update all ↑** sends their descriptions and manuals in one go: the unit asks once and restarts with them. A pack you copied over by hand gets its description and manual the same way, as long as the install page lists it. A pack the install page doesn't list shows its name, version and size only.
 
 ### Reading a manual
 
