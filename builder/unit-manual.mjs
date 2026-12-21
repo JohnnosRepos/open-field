@@ -19,6 +19,7 @@ export const NOTES_CHAPTERS_MOST = 25;
 export const NOTES_PICTURES_MOST = 12;
 export const NOTES_OPS_MOST = 32768;              // the unit refuses a file of more ops
 export const BAR_TALLEST = 4096;                  // px: the unit refuses a taller bar (a long note's bar is several)
+export const NOTES_CODES_MOST = 131072;           // the unit refuses a file whose text ops hold more codes in all
 
 const HEAD = 256, CHAPTER = 32, FIRST = 0x20, COUNT = 224;
 const WIDTH = 480;
@@ -251,9 +252,9 @@ class Layout {
     this.ops.push({ kind: "frame", x0: x0 - 1, y0: frameTop, x1: x0 + PICTURE_W + 1, y1: frameTop + PICTURE_H + 2, radius: 0, colour: RULE });
     const given = block.path ? this.pictures[block.path] : null;
     let index = -1;
+    // each use of a picture takes a slot of its own (the unit draws a slot by one op at most): none left, its words
     if (given) {
-      index = this.used.findIndex((u) => u.path === block.path);
-      if (index < 0 && this.used.length < this.room) {
+      if (this.used.length < this.room) {
         const picture = checkPicture(given, PICTURE_W, PICTURE_H, block.path);
         this.used.push({ path: block.path, picture });
         index = this.used.length - 1;
@@ -491,8 +492,9 @@ function putText(out, at, room, text) {
 // (a string, or its bytes in UTF-8), or nothing; `manualPath` its path in its repository, against whose folder its
 // pictures resolve; `pictures` maps a picture's path to {w, h, pixels} (at most 240 x 112); `cover` is the pack's
 // picture, {w, h, pixels} at most 160 x 96, or nothing. The bytes; an error naming the pack when the file would pass
-// 1,048,576 bytes or its manual's layout would pass NOTES_OPS_MOST ops. `opsMost`: a lower cap, for a test alone.
-export function notesFile({ name = "", version = 0, author = "", kind = "", description = "", manual = null, manualPath = "", pictures = null, cover = null } = {}, letters, { opsMost = NOTES_OPS_MOST } = {}) {
+// 1,048,576 bytes or its manual's layout would pass NOTES_OPS_MOST ops or NOTES_CODES_MOST letters in its texts.
+// `opsMost`, `codesMost`: lower caps, for a test alone.
+export function notesFile({ name = "", version = 0, author = "", kind = "", description = "", manual = null, manualPath = "", pictures = null, cover = null } = {}, letters, { opsMost = NOTES_OPS_MOST, codesMost = NOTES_CODES_MOST } = {}) {
   const bytes = typeof manual === "string" ? utf8(manual) : manual instanceof Uint8Array ? manual : null;
   const text = bytes ? new TextDecoder().decode(bytes) : "";
   const coverPicture = cover ? checkPicture(cover, COVER_W, COVER_H, "cover") : null;
@@ -502,6 +504,8 @@ export function notesFile({ name = "", version = 0, author = "", kind = "", desc
     layout = layoutManual(tree, letters, pictures, { room: NOTES_PICTURES_MOST - (coverPicture ? 1 : 0), about: description });
     const most = Math.min(NOTES_OPS_MOST, opsMost);
     if (layout.ops.length > most) throw new Error(`the manual of ${name || "a pack"} would be ${layout.ops.length} ops on the unit, and the unit reads at most ${most}`);
+    const codes = layout.ops.reduce((n, op) => n + (op.kind === "text" ? op.codes.length : 0), 0), codesCap = Math.min(NOTES_CODES_MOST, codesMost);
+    if (codes > codesCap) throw new Error(`the manual of ${name || "a pack"} would be ${codes} letters on the unit, and the unit reads at most ${codesCap}`);
   }
   const pics = layout ? layout.pictures.map((p) => ({ w: p.w, h: p.h, pixels: p.pixels })) : [];
   if (coverPicture) pics.push(coverPicture);

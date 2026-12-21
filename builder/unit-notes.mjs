@@ -38,10 +38,10 @@ async function pixelsOf(load, box) {
 //             why it could not be had, or why it was left out: the file then holds the facts alone)};
 //   pictures  one for each picture the manual names, in order: {path, shown, error};
 //   cover     null when the entry names no picture, else {shown, error}.
-// Past the unit's 1,048,576 bytes or NOTES_OPS_MOST ops the manual's pictures are left out first, then the manual (never the
-// facts). `opsMost`: a lower cap of ops, for a test alone.
+// Past the unit's 1,048,576 bytes, NOTES_OPS_MOST ops or NOTES_CODES_MOST letters, the manual's pictures are left out
+// first, then the manual (never the facts). `opsMost`, `codesMost`: lower caps of ops and letters, for a test alone.
 // Throws only for a name out of form or no letters.
-export async function notesForEntry(entry, { name = entry && entry.id, get, letters, opsMost } = {}) {
+export async function notesForEntry(entry, { name = entry && entry.id, get, letters, opsMost, codesMost } = {}) {
   if (!nameOk(name)) throw new Error("a notes file needs the pack's name: 1 to 15 plain characters, not " + JSON.stringify(name));
   if (!letters) throw new Error("a notes file needs the letters' table");
   const fetchArg = get ? [get] : [];
@@ -87,7 +87,7 @@ export async function notesForEntry(entry, { name = entry && entry.id, get, lett
 
   // the file; past the unit's most, the manual's pictures go, then the manual (never the facts)
   const make = (withManual, withPictures) => notesFile({ ...facts, manual: withManual ? manualFile.bytes : null, manualPath: withManual ? manualFile.path : "",
-    pictures: withPictures ? given : null, cover: coverPicture }, letters, opsMost ? { opsMost } : {});
+    pictures: withPictures ? given : null, cover: coverPicture }, letters, { ...(opsMost ? { opsMost } : {}), ...(codesMost ? { codesMost } : {}) });
   let bytes = null;
   const tries = manualFile ? [[true, true], [true, false], [false, false]] : [[false, false]];
   let last = null;

@@ -105,7 +105,12 @@ put("facts.ofn", M.notesFile({ ...facts, manual: null }, letters));
 const tree = R.readManual(manual.toString("utf8"), "manual.md");
 const layout = M.layoutManual(tree, letters, pictures);
 let large = "";
-try { M.notesFile({ ...facts, name: "too-large", manual: "word ".repeat(300000) }, letters); } catch (e) { large = String(e.message); }
+// past 1 MB within the ops' and letters' caps: twelve pictures of noise and 16,000 key caps
+let seed = 1;
+const noisy = () => Array.from({ length: 240 * 112 }, () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) >> 15 & 0xffff);
+const noise = Object.fromEntries(Array.from({ length: 12 }, (_, n) => ["n" + n + ".png", { w: 240, h: 112, pixels: noisy() }]));
+const heavy = Array.from({ length: 12 }, (_, n) => "![n](n" + n + ".png)\n\n").join("") + "`a`".repeat(16000) + "\n";
+try { M.notesFile({ ...facts, name: "too-large", manual: heavy, pictures: noise }, letters); } catch (e) { large = String(e.message); }
 // a chapter title that wraps, and a row of key caps with no space between them
 put("wrap.ofn", M.notesFile({ ...facts, manual: job.wrap, manualPath: "manual.md" }, letters));
 // the unit's measures: the made-up manual's own ops (from the layout, not read back), a note of 300 lines, and the cap of ops
@@ -115,9 +120,12 @@ let capped = "";
 try { M.notesFile({ ...facts, name: "capped", manual }, letters, { opsMost: 50 }); } catch (e) { capped = String(e.message); }
 writeFileSync(join(job.out, "layouts.json"), JSON.stringify({ made: plain(layout), note: plain(longNote), capped,
   most: { ops: M.NOTES_OPS_MOST, bar: M.BAR_TALLEST } }));
+let lettered = "";
+try { M.notesFile({ ...facts, name: "lettered", manual }, letters, { codesMost: 100 }); } catch (e) { lettered = String(e.message); }
 const marks = { joined: M.codesOf("Cafe\u0301 nai\u0308ve"), lone: M.codesOf("\u0301x\u0308"), tab: M.codesOf("a\tb") };
 writeFileSync(join(job.out, "said.json"), JSON.stringify({ cards: tree.cards.length, chapters: layout.chapters,
-  version: M.UNIT_MANUAL_LAYOUT, codes: M.codesOf("a\u00e9\u2192\u2026\u2264\u00a0\u{1F3B9}"), large, marks }));
+  version: M.UNIT_MANUAL_LAYOUT, codes: M.codesOf("a\u00e9\u2192\u2026\u2264\u00a0\u{1F3B9}"), large, marks,
+  letters: layout.ops.reduce((n, o) => n + (o.kind === "text" ? o.codes.length : 0), 0), lettersMost: M.NOTES_CODES_MOST, lettered }));
 """
 
 
@@ -336,6 +344,9 @@ class AManualOnTheUnit(unittest.TestCase):
         made = self.layouts()["made"]
         self.assertLessEqual(len(made["ops"]), 32768)
         self.assertLessEqual(made["height"], 262144)
+        indexes = [op["index"] for op in made["ops"] if op["kind"] == "picture"]
+        self.assertEqual(len(indexes), len(set(indexes)))                  # no picture drawn by two ops
+        self.assertLessEqual(self.said["letters"], 131072)                 # the codes of its texts, in all
         for op in made["ops"]:
             kind = op["kind"]
             if kind == "text":
@@ -375,6 +386,11 @@ class AManualOnTheUnit(unittest.TestCase):
         capped = self.layouts()["capped"]
         self.assertIn("capped", capped)
         self.assertIn("at most 50", capped)
+
+    def test_a_manual_past_the_unit_s_letters_is_refused_by_name(self):
+        self.assertEqual(self.said["lettersMost"], 131072)
+        self.assertIn("lettered", self.said["lettered"])
+        self.assertIn("at most 100", self.said["lettered"])
 
     def test_a_file_past_the_unit_s_most_is_refused_by_name(self):
         self.assertIn("too-large", self.said["large"])

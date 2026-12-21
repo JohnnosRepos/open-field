@@ -260,6 +260,10 @@ if (!job.once) {
   await put("heavy", entry({ picture: undefined }), noisy);
   // past the unit's ops (a cap lowered for the test): the manual goes, the facts and the cover stay
   await put("capped", entry(), files, undefined, { opsMost: 5 });
+  // past the unit's letters in the texts (a cap lowered for the test): the same
+  await put("lettered", entry(), files, undefined, { codesMost: 40 });
+  // one picture file shown twice: each use its own slot
+  await put("twice", entry(), { ...files, "docs/unit.md": "# made-up pack\n\nTwice.\n\n![first](shots/one.png)\n\n![again](shots/one.png)\n" });
   let refused = "";
   try { await N.notesForEntry(entry(), { name: "a/b", get: serve(files), letters }); } catch (e) { refused = e.message; }
   out.refused = refused;
@@ -407,6 +411,32 @@ class ANotesFileFromAnEntry(unittest.TestCase):
         self.assertTrue(all(not p["shown"] and "1048576" in p["error"] for p in said["pictures"]), said["pictures"][0])
         small = " ".join(unit_notes.letters.decode(op[5]) for op in heavy["ops"] if op[0] == "text" and op[3] == 2)
         self.assertIn("noise 11", small)                                        # each shown as its words
+
+    def test_past_the_unit_s_letters_the_manual_goes_and_the_facts_stay(self):
+        lettered = self.notes("lettered")
+        self.assertEqual((lettered["chapters"], lettered["ops"]), ([], []))
+        self.assertEqual((lettered["description"], lettered["cover"]), ("A made-up pack for a test.", 0))
+        error = self.said["lettered"]["manual"]["error"]
+        self.assertIn("made-up", error)
+        self.assertIn("letters", error)
+        self.assertIn("at most 40", error)
+
+    def test_a_picture_file_shown_twice_is_two_slots_each_drawn_once(self):
+        raw = self.raw("twice")
+        # from the file itself, not through the model: the picture ops' indexes
+        ops_at, ops_size = struct.unpack_from("<II", raw, 24)
+        at, indexes = ops_at, []
+        while at < ops_at + ops_size:
+            kind, n = raw[at], raw[at + 1]
+            if kind == 6:
+                indexes.append(raw[at + 2 + 6])
+            at += 2 + n
+        self.assertEqual(indexes, [0, 1])
+        self.assertEqual(len(indexes), len(set(indexes)))
+        twice = self.notes("twice")                                                # and the model reads it
+        self.assertEqual(len(twice["pictures"]), 3)                                # two slots and the cover
+        self.assertEqual(twice["pictures"][0]["rows"], twice["pictures"][1]["rows"])
+        self.assertEqual([(p["path"], p["shown"]) for p in self.said["twice"]["pictures"]], [("docs/shots/one.png", True)])
 
     def test_past_the_unit_s_ops_the_manual_goes_and_the_facts_stay(self):
         capped = self.notes("capped")
