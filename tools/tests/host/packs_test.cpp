@@ -5,6 +5,7 @@
 // or Visual Studio's compiler for x86. tools/tests/test_b85_packs.py runs it.
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 #include "../../../module/build_b85_packs.cpp"
 
@@ -114,8 +115,56 @@ int main() {
     size = make_notes(0, 0, "x");
     equal("a head read short refused", (unsigned)notes_parse(head, 255, size, &n), 0);
     size = make_notes(0, 0, "x"); memset(head + 112, 'a', 144);
-    equal("a description with no zero, read", (unsigned)notes_parse(head, 256, size, &n), 1);
-    equal("cut at its field", (unsigned)strlen(n.description), 144);
+    equal("a description with no zero refused, as the model does", (unsigned)notes_parse(head, 256, size, &n), 0);
+    size = make_notes(0, 0, "x"); memset(head + 64, 'a', 32);
+    equal("an author with no zero refused", (unsigned)notes_parse(head, 256, size, &n), 0);
+    size = make_notes(0, 0, "x"); memset(head + 96, 'a', 16);
+    equal("a kind with no zero refused", (unsigned)notes_parse(head, 256, size, &n), 0);
+    size = make_notes(0, 0, "x"); memset(head + 112, 'a', 143);
+    equal("a description of 143 and its zero, read", (unsigned)notes_parse(head, 256, size, &n), 1);
+    equal("all of it", (unsigned)strlen(n.description), 143);
+    size = make_notes(2, 100, "x"); put32(head + 20, 262145);
+    equal("a layout taller than 262144 px refused", (unsigned)notes_parse(head, 256, size, &n), 0);
+    size = make_notes(2, 100, "x"); put32(head + 20, 262144);
+    equal("a layout of 262144 px read", (unsigned)notes_parse(head, 256, size, &n), 1);
+    {   // the line VERSION n - KIND - BY AUTHOR at its greatest, in a buffer guarded on both sides
+        static const unsigned GUARD = 64;
+        static unsigned char room[GUARD + INFO_ROOM + GUARD];
+        // the greatest a file in form gives: a kind of 15, an author of 31, the largest version
+        size = make_notes(0, 0, "x"); memset(head + 64, 'w', 31); head[95] = 0; memset(head + 96, 'k', 15); head[111] = 0;
+        equal("the greatest facts read", (unsigned)notes_parse(head, 256, size, &n), 1);
+        memset(room, 0xab, sizeof room);
+        unsigned len = info_line((char*)room + GUARD, INFO_ROOM, 1, 0xffffffffu, n.kind, n.author);
+        unsigned spoilt = 0;
+        for (unsigned i = 0; i < GUARD; ++i) spoilt += room[i] != 0xab || room[GUARD + INFO_ROOM + i] != 0xab;
+        equal("the greatest line: nothing written past its buffer", spoilt, 0);
+        equal("the greatest line: cut at 48 characters", len, 48); equal("and ended there", (unsigned)strlen((char*)room + GUARD), 48);
+        same("its start", std::string((char*)room + GUARD, 30).c_str(), "VERSION 4294967295 - KKKKKKKKK");
+        // fields of their whole rooms (no zero inside), handed whole: still inside the buffer
+        char kind[KIND + 1], author[AUTHOR + 1];
+        memset(kind, 'k', KIND); kind[KIND] = 0; memset(author, 'w', AUTHOR); author[AUTHOR] = 0;
+        memset(room, 0xab, sizeof room);
+        info_line((char*)room + GUARD, INFO_ROOM, 1, 0xffffffffu, kind, author);
+        spoilt = 0;
+        for (unsigned i = 0; i < GUARD; ++i) spoilt += room[i] != 0xab || room[GUARD + INFO_ROOM + i] != 0xab;
+        equal("fields of their whole rooms: nothing written past the buffer", spoilt, 0);
+        // a buffer smaller than the line: held to it
+        memset(room, 0xab, sizeof room);
+        len = info_line((char*)room + GUARD, 12, 1, 0xffffffffu, kind, author);
+        spoilt = 0;
+        for (unsigned i = GUARD + 12; i < sizeof room; ++i) spoilt += room[i] != 0xab;
+        equal("a room of 12: 11 characters and nothing past", spoilt + (len != 11), 0);
+        len = info_line((char*)room + GUARD, INFO_ROOM, 0, 0, 0, 0);
+        equal("no facts: an empty line", len, 0);
+        info_line((char*)room + GUARD, INFO_ROOM, 1, 33, "effect", "faust");
+        same("a plain line", (char*)room + GUARD, "VERSION 33 - EFFECT - BY FAUST");
+    }
+    // the page never opens over the door's: asked while the door's word stands, it gives up; after the door's own decline
+    // it opens at once
+    equal("asked, nothing up: opens", (unsigned)may_open(1, 0), 1);
+    equal("asked while the door's page is asked for or up: gives up", (unsigned)may_open(1, 1), 0);
+    equal("back after the door declined, its word still set: opens", (unsigned)may_open(OPEN_AFTER_DOOR, 1), 1);
+    equal("not asked: nothing", (unsigned)may_open(0, 0), 0);
     // the description wrapped
     char lines[7][LINE_MOST + 1];
     unsigned k = wrap("A chain of effects on every sound and on the master, with its presets kept as files.", lines, 7);

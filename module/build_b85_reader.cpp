@@ -49,6 +49,10 @@ typedef unsigned char u8;
 enum { WIDE = 480, TALL = 224, LAST_X = WIDE - 1, COLUMN = 256, HEAD = 256, CHAPTER = 32, MOST = 1048576, CHAPTERS_MOST = 25,
        PICTURES_MOST = 12, FORMAT = 1, NAME_ROOM = 17, STEP_PX = 19, PAGE_PX = 190, COVER_W = 160, COVER_H = 96,
        CACHE_BYTES = WIDE * TALL * 2, MARK_X = 472, MARK_W = 3, FIRST_SCREEN = -1, HEIGHT_MOST = 0x40000000 };
+// The ops' measures (the contract's section 4, the model's MEASURES): a layout at most LAYOUT_MOST px tall, a bar at most
+// BAR_W_MOST px wide, a frame at most FRAME_H_MOST px tall, a frame's or a dot's radius at most RADIUS_MOST. A glyph's box
+// stands at most 128 px left of its pen (its `left` is a signed byte).
+enum { LAYOUT_MOST = 262144, BAR_W_MOST = 32, FRAME_H_MOST = 4096, RADIUS_MOST = 16, GLYPH_LEFT_MOST = 128 };
 
 // ---------------------------------------------------------------- pure: numbers, the file
 
@@ -79,6 +83,28 @@ static void copy_name(char* out, const char* name) {
     u32 n = 0;
     while (name && name[n] && n < (u32)NAME_ROOM - 1u) { out[n] = name[n]; ++n; }
     out[n] = 0;
+}
+// Bounded appends: `s` (or the number `v`) after `at`, never past `end`, the buffer's last byte, kept for the ending zero.
+static char* add_s(char* at, char* end, const char* s) {
+    while (*s && at < end) *at++ = *s++;
+    *at = 0;
+    return at;
+}
+static char* add_u(char* at, char* end, u32 v) {
+    char digits[12];
+    u32 n = 0;
+    do { u32 q = udiv(v, 10u); digits[n++] = (char)('0' + (v - q * 10u)); v = q; } while (v && n < 11u);
+    while (n && at < end) *at++ = digits[--n];
+    *at = 0;
+    return at;
+}
+// The grey turn's small line, `NAME - 2 OF 3 PINNED`, into `out` of `room` bytes.
+static void pin_line(char* out, u32 room, const char* name, u32 rank, u32 there) {
+    if (!room) return;
+    char* end = out + room - 1u;
+    char* a = add_s(out, end, name);
+    a = add_u(add_s(a, end, " - "), end, rank);
+    add_s(add_u(add_s(a, end, " OF "), end, there), end, " PINNED");
 }
 
 // The fixed bytes of each op kind (1 to 6) behind its head, as the model's FIELDS.
@@ -113,6 +139,37 @@ static const char* picture_refused(const u8* d, u32 w, u32 h, u32 where, u32 siz
     return 0;
 }
 
+// An op of a known kind held to its measures (the model's `_measure`): 0 when in measure, else the reason. Its top (a
+// text's baseline, a rule's y, a bar's and a frame's y0, a dot's centre less its radius, a picture's y) lies above the
+// layout's height; nothing of it starts right of the window; a bar, a frame and a dot keep to their sizes.
+static const char* out_of_measure(const u8* d, u32 kind, const u8* b, u32 height, u32 table_at) {
+    if (kind == 1u) {
+        if (load16(b) >= (u32)WIDE) return "a text begins right of the window";
+        if (load32(b + 2) >= height) return "a text below the layout's height";
+    } else if (kind == 2u) {
+        u32 x0 = load16(b), x1 = load16(b + 2);
+        if (x0 >= x1 || x1 > (u32)WIDE) return "a rule out of measure";
+        if (load32(b + 4) >= height) return "a rule below the layout's height";
+    } else if (kind == 3u) {
+        u32 y0 = load32(b + 2), y1 = load32(b + 6);
+        if (load16(b) >= (u32)WIDE || b[10] > (u32)BAR_W_MOST || y0 >= y1) return "a bar out of measure";
+        if (y0 >= height) return "a bar below the layout's height";
+    } else if (kind == 4u) {
+        u32 x0 = load16(b), y0 = load32(b + 2), x1 = load16(b + 6), y1 = load32(b + 8);
+        if (x0 >= x1 || x1 > (u32)WIDE || y0 >= y1 || y1 - y0 > (u32)FRAME_H_MOST || b[12] > (u32)RADIUS_MOST) return "a frame out of measure";
+        if (y0 >= height) return "a frame below the layout's height";
+    } else if (kind == 5u) {
+        u32 y = load32(b + 2), r = b[6];
+        if (load16(b) >= (u32)WIDE || r > (u32)RADIUS_MOST) return "a dot out of measure";
+        if ((y > r ? y - r : 0u) >= height) return "a dot below the layout's height";
+    } else if (kind == 6u) {
+        u32 w = load16(d + table_at + 12u * b[6]);
+        if (load16(b) + w > (u32)WIDE) return "a picture out of measure";
+        if (load32(b + 2) >= height) return "a picture below the layout's height";
+    }
+    return 0;
+}
+
 // A notes file whole in memory, held to every refusal of the model's `read`: 0 when the unit reads it, else the reason.
 static const char* refused(const u8* d, u32 size) {
     if (size > (u32)MOST) return "the file is over a megabyte";
@@ -121,6 +178,8 @@ static const char* refused(const u8* d, u32 size) {
     if (load16(d + 4) != (u32)FORMAT) return "another format's version";
     if (load32(d + 8) != size) return "its size is not the header's";
     u32 chapters = d[18], pictures = d[19], ops_at = load32(d + 24), ops_size = load32(d + 28), table_at = load32(d + 32), cover = d[36];
+    u32 height = load32(d + 20);
+    if (height > (u32)LAYOUT_MOST) return "the layout is taller than 262144 px";
     if (chapters > (u32)CHAPTERS_MOST) return "too many chapters";
     if (pictures > (u32)PICTURES_MOST) return "too many pictures";
     u32 end = (u32)HEAD + (u32)CHAPTER * chapters;
@@ -159,6 +218,8 @@ static const char* refused(const u8* d, u32 size) {
         if (n < FIXED[kind]) return "an op shorter than its kind";
         if (kind == 1u && body[6] >= (u32)OP1F_LETTERS_FACES) return "a text in a face the unit has not";
         if (kind == 6u && body[6] >= pictures) return "a picture op names a picture not there";
+        const char* why = out_of_measure(d, kind, body, height, table_at);
+        if (why) return why;
     }
     return 0;
 }
@@ -203,17 +264,21 @@ static void draw_text(const Window* w, i32 x, u32 y, u32 face, u16 colour, const
     const u8* cover = COVERAGE[face];
     i32 pen = x;
     for (u32 n = 0; n < count; ++n) {
+        if (pen >= (i32)WIDE + (i32)GLYPH_LEFT_MOST) break;         // every glyph on stands right of the window
         u32 code = codes[n];
         if (code < (u32)OP1F_LETTERS_FIRST) continue;
         const Op1fLetter* g = &glyphs[code - (u32)OP1F_LETTERS_FIRST];
         u32 stride = ((u32)g->w + 1u) >> 1;
-        for (u32 j = 0; j < g->h; ++j) {
-            i32 row = base - g->top + (i32)j;
-            if (row < 0 || row >= (i32)TALL) continue;
-            const u8* line = cover + g->at + j * stride;
-            for (u32 i = 0; i < g->w; ++i) {
-                u32 b = line[i >> 1];
-                mix_row(w, pen + g->left + (i32)i, row, colour, (i & 1u) ? (b & 15u) : (b >> 4));
+        i32 left = pen + g->left, row0 = base - g->top;
+        // the glyph's rows and columns cut to the window before they are walked
+        i32 j0 = row0 < 0 ? -row0 : 0, j1 = (i32)TALL - row0, i0 = left < 0 ? -left : 0, i1 = (i32)WIDE - left;
+        if (j1 > (i32)g->h) j1 = (i32)g->h;
+        if (i1 > (i32)g->w) i1 = (i32)g->w;
+        for (i32 j = j0; j < j1; ++j) {
+            const u8* line = cover + g->at + (u32)j * stride;
+            for (i32 i = i0; i < i1; ++i) {
+                u32 b = line[(u32)i >> 1];
+                mix_row(w, left + i, row0 + j, colour, ((u32)i & 1u) ? (b & 15u) : (b >> 4));
             }
         }
         pen += g->advance;
@@ -236,10 +301,13 @@ static void draw_frame(const Window* w, u32 x0, u32 y0, u32 x1, u32 y1, u32 r, u
     u32 half_w = (x1 - x0) >> 1, half_h = (y1 - y0) >> 1;
     if (r > half_w) r = half_w;
     if (r > half_h) r = half_h;
-    for (u32 x = x0 + r; x < x1 - r; ++x) { put(w, (i32)x, y0, c); put(w, (i32)x, y1 - 1u, c); }
+    u32 xa = x0 + r, xb = x1 - r > (u32)WIDE ? (u32)WIDE : x1 - r;   // the edges' span cut to the window
     u32 a, b;
+    if (rows_of(w, y0, y0 + 1u, &a, &b)) for (u32 x = xa; x < xb; ++x) put_row(w, (i32)x, a, c);
+    if (rows_of(w, y1 - 1u, y1, &a, &b)) for (u32 x = xa; x < xb; ++x) put_row(w, (i32)x, a, c);
     if (rows_of(w, y0 + r, y1 - r, &a, &b))
         for (u32 row = a; row < b; ++row) { put_row(w, (i32)x0, row, c); put_row(w, (i32)x1 - 1, row, c); }
+    if (!rows_of(w, y0, y1, &a, &b)) return;                        // the corners lie outside the window
     for (u32 i = 0; i < r; ++i)
         for (u32 j = 0; j < r; ++j) {
             i32 di = (i32)(2u * r - 2u * i - 1u), dj = (i32)(2u * r - 2u * j - 1u);
@@ -253,12 +321,14 @@ static void draw_frame(const Window* w, u32 x0, u32 y0, u32 x1, u32 y1, u32 r, u
 }
 
 static void draw_dot(const Window* w, i32 cx, u32 cy, i32 r, u16 c) {
-    for (i32 dy = -r; dy <= r; ++dy) {
-        if (dy < 0 && cy < (u32)(-dy)) continue;                  // above the layout's top
-        if (dy > 0 && cy + (u32)dy < cy) continue;                // past the layout's numbers
-        u32 y = dy < 0 ? cy - (u32)(-dy) : cy + (u32)dy;
-        for (i32 dx = -r; dx <= r; ++dx)
-            if (dx * dx + dy * dy <= r * r + r) put(w, cx + dx, y, c);
+    u32 a, b;                                                    // the dot's rows and columns cut to the window first
+    u32 from = cy > (u32)r ? cy - (u32)r : 0u, to = cy + (u32)r + 1u;
+    if (to < cy || !rows_of(w, from, to, &a, &b)) return;
+    i32 dx0 = cx - r < 0 ? -cx : -r, dx1 = cx + r >= (i32)WIDE ? (i32)WIDE - 1 - cx : r;
+    for (u32 row = a; row < b; ++row) {
+        i32 dy = (i32)(w->top + row - cy);
+        for (i32 dx = dx0; dx <= dx1; ++dx)
+            if (dx * dx + dy * dy <= r * r + r) put_row(w, cx + dx, row, c);
     }
 }
 
@@ -311,9 +381,12 @@ static void draw_window(u16* px, const u8* d, u32 top) {
             u32 x = load16(b), y0 = load32(b + 2), y1 = load32(b + 6), bw = b[10];
             u16 c = (u16)load16(b + 11);
             u32 ra, rb;
+            if (x + bw > (u32)WIDE) bw = x < (u32)WIDE ? (u32)WIDE - x : 0u;   // its columns cut to the window
             if (rows_of(w, y0, y1, &ra, &rb))
-                for (u32 row = ra; row < rb; ++row)
-                    for (u32 i = 0; i < bw; ++i) put_row(w, (i32)(x + i), row, c);
+                for (u32 i = 0; i < bw; ++i) {
+                    u16* at = w->px + (u32)(LAST_X - (i32)(x + i)) * (u32)TALL;
+                    for (u32 row = ra; row < rb; ++row) at[row] = c;
+                }
         } else if (kind == 4u) {
             draw_frame(w, load16(b), load32(b + 2), load16(b + 6), load32(b + 8), b[12], (u16)load16(b + 13));
         } else if (kind == 5u) {
@@ -323,12 +396,9 @@ static void draw_window(u16* px, const u8* d, u32 top) {
             const u8* t = d + table_at + 12u * b[6];
             u32 pw = load16(t), ph = load16(t + 2);
             const u8* data = d + load32(t + 4);
-            for (u32 row = 0; row < (u32)TALL; ++row) {
-                if (top > 0xffffffffu - row) break;
-                u32 at = top + row;
-                if (at < y || at - y >= ph) continue;
-                picture_row(data, at - y, pw, (i32)x, 0u, pw, 0, w, row);
-            }
+            u32 ra, rb;                                           // its rows cut to the window
+            if (y + ph >= y && rows_of(w, y, y + ph, &ra, &rb))
+                for (u32 row = ra; row < rb; ++row) picture_row(data, top + row - y, pw, (i32)x, 0u, pw, 0, w, row);
         }
     }
 }
@@ -378,6 +448,16 @@ static i32 moved(i32 place, i32 px, u32 height) {
     if (place < 0) return px > 0 ? 0 : FIRST_SCREEN;
     if (px < 0 && place == 0) return FIRST_SCREEN;
     return clamp(place + px, height);
+}
+
+// Whether a reading under way goes on (and a manual read whole opens): not while another unit's top page is asked for or
+// up (`others_up`: the door's word), not after a screen key was pressed since it began (`keys_then`, `keys_now`: the
+// shortcut's count of them), not when it was asked from PACKS and PACKS is not up any more.
+static int reading_goes_on(u32 others_up, u32 keys_then, u32 keys_now, u32 from_packs, u32 packs_open) {
+    if (others_up) return 0;
+    if (keys_now != keys_then) return 0;
+    if (from_packs && !packs_open) return 0;
+    return 1;
 }
 
 // The scroll mark: the thumb's first row and its rows for a window at `place` of a layout `height` tall.
@@ -448,7 +528,7 @@ struct Kept { char name[NAME_ROOM]; i32 place; u32 used; };
 
 static struct {
     // asked from the frame work of PACKS, or of the next units
-    u32 asked, asked_from_packs, asked_index;
+    u32 asked, asked_from_packs, asked_index, asked_keys;
     i32 asked_place;
     char asked_name[NAME_ROOM];
     volatile u32 close_asked;
@@ -473,6 +553,8 @@ static struct {
     u32 clock;
     Kept kept[PLACES_KEPT];
     u32 switching;                   // another manual asked over this one: the top page stays up meanwhile
+    u32 keys_then;                   // the shortcut's count of screen keys when the reading began
+    int fd_left;                     // a descriptor left open by a reading dropped in the disk mode, + 1; closed after it
     char flash[40];                  // the small line at the top right (a pin, the grey turn), until flash_until
     u32 flash_until, flash_waits;    // flash_waits: shown from the next manual's opening
 } r;
@@ -528,6 +610,7 @@ extern "C" void packs_open_manual(unsigned index) {
     r.asked_place = k ? k->place : FIRST_SCREEN;
     r.asked_from_packs = 1;
     r.asked_index = index;
+    r.asked_keys = op1f_manuals_screen_keys();
     r.asked = 1;
 }
 extern "C" void op1f_reader_open(const char* name, int place) {
@@ -536,6 +619,7 @@ extern "C" void op1f_reader_open(const char* name, int place) {
     r.asked_place = place < 0 ? FIRST_SCREEN : place;
     r.asked_from_packs = 0;
     r.asked_index = 0xffffffffu;
+    r.asked_keys = op1f_manuals_screen_keys();
     r.asked = 1;
 }
 extern "C" void op1f_reader_keep(const char* name, int place) {
@@ -634,22 +718,13 @@ static void pill(u16* fb, int x, u16 colour) {
         }
     }
 }
-static char* put_s(char* at, const char* s) { while (*s) *at++ = *s++; *at = 0; return at; }
-static char* put_u(char* at, u32 v) {
-    char digits[12];
-    u32 n = 0;
-    do { u32 q = udiv(v, 10u); digits[n++] = (char)('0' + (v - q * 10u)); v = q; } while (v && n < 11u);
-    while (n) *at++ = digits[--n];
-    *at = 0;
-    return at;
-}
-
 static void paint_first(u16* fb) {
     const u8* d = file_bytes();
     recolour(fb, 0, TITLE_Y, WIDE, TITLE_H, GREY_L, BLACK);
     char t[40];
+    char* tend = t + sizeof t - 1u;
     u32 chapters = d[18];
-    put_s(put_u(put_s(t, "MANUAL - "), chapters), chapters == 1u ? " CHAPTER" : " CHAPTERS");
+    add_s(add_u(add_s(t, tend, "MANUAL - "), tend, chapters), tend, chapters == 1u ? " CHAPTER" : " CHAPTERS");
     text(fb, 240 - (text_width(t) >> 1), CHAPTERS_Y, t, GREY);
     u32 cover = d[36];
     if (cover != 0xffu) {
@@ -680,16 +755,29 @@ static void paint_first(u16* fb) {
 
 static void note_for(const char* name, const char* note) { copy_name(r.note_name, name); r.note = note; }
 static void stop_reading() {
-    if (r.state == (u32)R_READING && r.fd >= 0) B85_FILE_CLOSE(r.fd);
+    if (r.state == (u32)R_READING && r.fd >= 0) {
+        if (B85_DISK_OPEN == 0) B85_FILE_CLOSE(r.fd);
+        else r.fd_left = r.fd + 1;                               // no file work in the disk mode: closed after it
+    }
     r.fd = -1;
     r.state = R_IDLE;
+}
+// A reading under way dropped without a note: another page took the top place, or a screen key was pressed.
+static void drop_reading(const char* why) {
+    op1f_log(3, LOG_FILE, 7, "reader: the reading of the manual of '%s' is dropped: %s", r.name, why);
+    stop_reading();
+    if (r.switching) { r.switching = 0; r.flash_waits = 0; op1f_top_close_of(r.document); }   // only while the top page is ours
+}
+static int goes_on() {
+    return reading_goes_on(op1f_door_installing != 0 ? 1u : 0u, r.keys_then, op1f_manuals_screen_keys(), r.from_packs, (u32)op1f_packs_is_open());
 }
 static int path_of(const char* name, char* out) {
     static const char FOLDER[] = "user/pf/manuals/", TAIL[] = ".ofn";
     u32 n = 0;
     while (name[n]) { if (name[n] == '/' || name[n] == '\\' || name[n] == '.') return 0; ++n; }
     if (!n || n + sizeof FOLDER + sizeof TAIL > (u32)OP1F_PACKS_PATH) return 0;
-    put_s(put_s(put_s(out, FOLDER), name), TAIL);
+    char* end = out + OP1F_PACKS_PATH - 1;
+    add_s(add_s(add_s(out, end, FOLDER), end, name), end, TAIL);
     return 1;
 }
 static void refuse(const char* note, const char* why) {
@@ -713,7 +801,10 @@ static void start_reading() {
     r.index = r.asked_index;
     r.start_place = r.asked_place;
     r.note = 0;
+    r.keys_then = r.asked_keys;
     if (!path_of(r.name, r.path)) { refuse(CANNOT, "its name makes no path"); return; }
+    if (B85_DISK_OPEN != 0) { refuse(CANNOT, "the disk mode is open"); return; }      // nothing asked of the disk then
+    if (!goes_on()) { drop_reading("another page is up, or a screen key was pressed"); return; }
     int size = B85_FILE_SIZE(r.path);
     if (size < 0) { refuse(CANNOT, "no notes file"); return; }
     if (size > (int)MOST || size < (int)HEAD) { refuse(CANNOT, "the file's size is out of form"); return; }
@@ -733,6 +824,7 @@ static void open_page();
 
 static void go_on_reading() {
     if (B85_DISK_OPEN != 0) { refuse(CANNOT, "the disk mode opened"); return; }
+    if (!goes_on()) { drop_reading("another page is up, or a screen key was pressed"); return; }
     if (r.state == (u32)R_BLOCK) {
         r.block = (u8*)op1f_memory_block(r.handle);
         if (!r.block) return;                                    // cleared over the frames
@@ -755,8 +847,9 @@ static void go_on_reading() {
     if (why) { refuse(CANNOT, why); return; }
     if (load16(d + 6) != (u32)OP1F_LETTERS_VERSION) { refuse(AGAIN, "it was laid out for other letters"); return; }
     if (load32(d + 28) == 0 || load32(d + 20) == 0) { refuse(CANNOT, "the file holds no manual"); return; }
-    if (r.from_packs && !op1f_packs_is_open()) {                 // PACKS was left meanwhile: nothing opens
-        if (r.switching) { r.switching = 0; op1f_top_close_of(r.document); }
+    if (!goes_on()) {                                            // PACKS left, another page up, a screen key: nothing opens
+        if (r.switching) { r.switching = 0; r.flash_waits = 0; op1f_top_close_of(r.document); }
+        op1f_log(3, LOG_FILE, 7, "reader: the manual of '%s' is read but not opened: another page is up, PACKS was left or a screen key was pressed", r.name);
         return;
     }
     op1f_log(3, LOG_FILE, 2, "reader: the manual of '%s' is read, %u bytes, %u chapters, %u px", r.name, r.size, (u32)d[18], load32(d + 20));
@@ -800,6 +893,7 @@ static void close_page(int back_to_packs) {
 
 // Once a frame, from PACKS's frame work (op1f_packs_frame), before it.
 extern "C" void op1f_reader_frame(u16* fb) {
+    if (r.fd_left && B85_DISK_OPEN == 0) { B85_FILE_CLOSE(r.fd_left - 1); r.fd_left = 0; }
     if (r.asked) start_reading();
     if (r.state != (u32)R_IDLE) go_on_reading();
     if (!r.open) return;
@@ -816,7 +910,7 @@ extern "C" void op1f_reader_frame(u16* fb) {
     if (r.k.grey_click != r.grey_t) {                            // a pin put on or taken off, said for a second
         r.grey_t = r.k.grey_click;
         int now = op1f_manuals_pin(r.name, r.place);
-        put_s(r.flash, now > 0 ? "PINNED" : now == 0 ? "NOT PINNED ANY MORE" : "16 MANUALS PINNED ALREADY");
+        add_s(r.flash, r.flash + sizeof r.flash - 1u, now > 0 ? "PINNED" : now == 0 ? "NOT PINNED ANY MORE" : "16 MANUALS PINNED ALREADY");
         r.flash_until = op1f_ms() + (u32)FLASH_MS;
     }
     i32 g = steps(&r.grey_raw, r.k.grey_turn, &r.grey_turn_t);
@@ -829,7 +923,7 @@ extern "C" void op1f_reader_frame(u16* fb) {
             u32 n = 0;
             for (; name[n] && n < (u32)NAME_ROOM - 1u; ++n) up_name[n] = name[n] >= 'a' && name[n] <= 'z' ? (char)(name[n] - 32) : name[n];
             up_name[n] = 0;
-            put_s(put_u(put_s(put_u(put_s(put_s(r.flash, up_name), " - "), rank), " OF "), there), " PINNED");
+            pin_line(r.flash, sizeof r.flash, up_name, rank, there);
             if (same_name(name, r.name)) r.flash_until = op1f_ms() + (u32)FLASH_MS;   // the one pin: this manual stays
             else { r.flash_waits = 1; op1f_reader_open(name, place); }
         }

@@ -40,7 +40,7 @@ typedef unsigned char u8;
 
 enum { MOST = OP1F_PACKS_MOST, FILE_ROOM = 48, NAME_ROOM = 17, AUTHOR = 32, KIND = 16, DESCRIPTION = 144, LINE_MOST = 36,
        LINE_PX = 282, LINES_A = 7, LINES_B = 6, NOTES_HEAD = 256, NOTES_MOST = 1048576, CHAPTERS_MOST = 25, PICTURES_MOST = 12,
-       HEADER = 96 };
+       HEADER = 96, LAYOUT_MOST = 262144, INFO_ROOM = 80, INFO_SHOWN = 48 };
 // The pack's firmware id as its header carries it: the loader's OS_ID (module/build_m4_loader.cpp) and the door's
 // DOOR_OS_ID (module/build_r4c_door.cpp), held equal by tools/tests/test_b85_packs.py.
 static const unsigned PACKS_OS_ID = 0x1aeb34d1u;
@@ -68,7 +68,6 @@ static char* put_u(char* at, u32 v) {
 }
 static char low(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
 static char up(char c) { return c >= 'a' && c <= 'z' ? (char)(c - 32) : c; }
-static void upper(char* t) { for (; *t; ++t) *t = up(*t); }
 static void lower(char* t) { for (; *t; ++t) *t = low(*t); }
 // The same name as the unit takes it: letters in either case, an underscore a space, at most 16 characters.
 static int same_name(const char* a, const char* b) {
@@ -168,11 +167,28 @@ static const char* ask_words(int answer) {
     if (answer == 9) return "SWITCH THE UNIT OFF AND ON FIRST";
     return "CANNOT REMOVE NOW";
 }
-// A text field of the notes file: up to `room` bytes, ended by a zero inside the field (else cut at the field's end).
-static void field(char* out, const u8* p, u32 room) {
+// A text field of the notes file: 1 when it ends by a zero inside its `room` bytes (as the model's `_field` asks), its
+// text then in `out` (room - 1 characters at most); 0 otherwise, `out` empty.
+static int field(char* out, const u8* p, u32 room) {
     u32 n = 0;
-    while (n < room && p[n]) { out[n] = (char)p[n]; ++n; }
+    while (n < room && p[n]) ++n;
+    out[0] = 0;
+    if (n >= room) return 0;
+    for (u32 i = 0; i < n; ++i) out[i] = (char)p[i];
     out[n] = 0;
+    return 1;
+}
+// Bounded appends: `s` (or the number `v`) after `at`, never past `end`, the last byte of the buffer, which holds the
+// ending zero. The place after it.
+static char* add_s(char* at, char* end, const char* s) {
+    while (*s && at < end) *at++ = *s++;
+    *at = 0;
+    return at;
+}
+static char* add_u(char* at, char* end, u32 v) {
+    char t[12];
+    put_u(t, v);
+    return add_s(at, end, t);
 }
 // What the page shows of a notes file (its head, the contract's section 3).
 struct Notes {
@@ -201,10 +217,9 @@ static int notes_parse(const u8* p, u32 got, u32 size, Notes* n) {
     if (n->pictures) {
         if (pictures_at < table_end || pictures_at > size || 12u * n->pictures > size - pictures_at) return 0;
     }
+    if (n->height > (u32)LAYOUT_MOST) return 0;
     n->manual = n->chapters > 0 && n->ops_bytes > 0 && n->height > 0;
-    field(n->author, p + 64, (u32)AUTHOR);
-    field(n->kind, p + 96, (u32)KIND);
-    field(n->description, p + 112, (u32)DESCRIPTION);
+    if (!field(n->author, p + 64, (u32)AUTHOR) || !field(n->kind, p + 96, (u32)KIND) || !field(n->description, p + 112, (u32)DESCRIPTION)) return 0;
     return 1;
 }
 // A character of the contract's codes as the unit's own letters can draw it (they take the plain ones alone): the
@@ -266,6 +281,21 @@ static char* size_text(char* at, u32 bytes) {
     *at++ = '.';
     *at++ = (char)('0' + (tenths - whole * 10u));
     return put_s(at, " MB");
+}
+
+// The line under the pack's name, `VERSION n - KIND - BY AUTHOR` (each part when known), in capitals the unit's letters
+// draw, put together by bounded appends into `out` of `room` bytes and cut at INFO_SHOWN characters: its length.
+static u32 info_line(char* out, u32 room, u32 head, u32 version, const char* kind, const char* author) {
+    if (!room) return 0;
+    char* end = out + room - 1u;
+    char* a = out;
+    *a = 0;
+    if (head) { a = add_s(a, end, "VERSION "); a = add_u(a, end, version); }
+    if (kind && kind[0]) { if (a != out) a = add_s(a, end, " - "); a = add_s(a, end, kind); }
+    if (author && author[0]) { if (a != out) a = add_s(a, end, " - "); a = add_s(a, end, "BY "); a = add_s(a, end, author); }
+    for (char* p = out; *p; ++p) *p = up(plain((u8)*p));
+    if ((u32)(a - out) > (u32)INFO_SHOWN) { out[INFO_SHOWN] = 0; a = out + INFO_SHOWN; }
+    return (u32)(a - out);
 }
 
 // ---------------------------------------------------------------- pure: the list
@@ -368,6 +398,14 @@ static int key_route(u32 what, u32 key) {
     if (what != (u32)OP1F_DOWN && what != (u32)OP1F_DOWN_SHIFT) return KEY_TAKEN;
     if ((key >= 1u && key <= 5u) || key == 21u || key == 44u) return KEY_CLOSES;
     return key == (u32)KEY_SHIFT ? KEY_PASSES : KEY_TAKEN;
+}
+// Whether the page opens when it is asked (`asked`: 1, or OPEN_AFTER_DOOR when the door's page declined a removal and
+// went): never while another unit's top page is asked for or up (`others_up`: the door's word), but at once after the
+// door's own page declined, whose word may still stand that frame.
+enum { OPEN_AFTER_DOOR = 2 };
+static int may_open(u32 asked, u32 others_up) {
+    if (!asked) return 0;
+    return asked == (u32)OPEN_AFTER_DOOR || !others_up;
 }
 // Whole steps of a knob's count since the last call, 4096 a step, rounded toward zero either way (as PERFS).
 static int steps(int* raw, u32 counted, u32* taken) {
@@ -721,7 +759,7 @@ static void legend(u16* fb, u32 manual, u32 marks) {
     dot(fb, 205, 214, manual ? GREY : GREY_D); text(fb, 213, 213, "PRESS: PIN MANUAL", manual ? GREY_L : GREY_D);
     if (!marks) { dot(fb, 341, 214, RED); text(fb, 349, 213, "PRESS: MARK TO REMOVE", RED); return; }
     char t[24];
-    put_u(put_s(t, "T4: REMOVE "), marks);
+    add_u(add_s(t, t + sizeof t - 1u, "T4: REMOVE "), t + sizeof t - 1u, marks);
     int n = 0;
     while (t[n]) ++n;
     int right = 476, left = right - n * 6 - 13;
@@ -744,9 +782,9 @@ static void paint(u16* fb) {
     for (u32 r = 0; r < (u32)ROWS; ++r) {
         u32 line = s.first + r;
         if (line >= n) { say(P_ROW + r, ""); continue; }
-        put_s(t, entry[order[line]].name); lower(t); say(P_ROW + r, t);
+        add_s(t, t + sizeof t - 1u, entry[order[line]].name); lower(t); say(P_ROW + r, t);
     }
-    if (c) { put_s(t, c->name); lower(t); say(P_NAME, t); } else say(P_NAME, "");
+    if (c) { add_s(t, t + sizeof t - 1u, c->name); lower(t); say(P_NAME, t); } else say(P_NAME, "");
     char lines[LINES_A][LINE_MOST + 1];
     u32 count = notes ? wrap(s.facts.description, lines, banner ? (u32)LINES_B : (u32)LINES_A) : 0u;
     for (u32 k = 0; k < (u32)LINES_A; ++k) say(P_A + k, !banner && k < count ? lines[k] : "");
@@ -754,13 +792,14 @@ static void paint(u16* fb) {
     if (!fb) return;                                    // not a frame to paint: the texts only
     // the head
     recolour(fb, 0, 0, 160, 28, GREY_L, BLACK);
-    put_s(put_u(t, n), " ON THE UNIT");
+    char* tend = t + sizeof t - 1u;
+    add_s(add_u(t, tend, n), tend, " ON THE UNIT");
     text_right(fb, 471, 6, t, GREY_L);
     if (s.told && (int)(op1f_ms() - s.told_until) >= 0) s.told = 0;
     u32 pins = op1f_manuals_pins();
     if (s.told) text_right(fb, 471, 16, s.told, RED);
-    else if (marks) { put_s(put_u(t, marks), " MARKED TO REMOVE"); text_right(fb, 471, 16, t, RED); }
-    else if (pins) { put_s(put_u(t, pins), pins == 1u ? " MANUAL PINNED" : " MANUALS PINNED"); text_right(fb, 471, 16, t, OCHRE_L); }
+    else if (marks) { add_s(add_u(t, tend, marks), tend, " MARKED TO REMOVE"); text_right(fb, 471, 16, t, RED); }
+    else if (pins) { add_s(add_u(t, tend, pins), tend, pins == 1u ? " MANUAL PINNED" : " MANUALS PINNED"); text_right(fb, 471, 16, t, OCHRE_L); }
     fill(fb, 0, 30, WIDE, 1, GREY_D);
     // the list
     for (u32 r = 0; r < (u32)ROWS && s.first + r < n; ++r) {
@@ -786,25 +825,21 @@ static void paint(u16* fb) {
     int y = 59;
     if (banner) {
         fill(fb, INFO_X - 2, y - 2, INFO_R - INFO_X + 2, 11, RED);
-        if (c->why) why_text(t, c->why); else off_words(t, c->off);
+        if (c->why) why_text(t, c->why); else off_words(t, c->off);   // 47 characters at the most, in 64
         text(fb, INFO_X + 2, y, t, WHITE);
         y += 14;
     }
-    char* a = t;
-    *a = 0;
-    if (c->head) { a = put_s(a, "VERSION "); a = put_u(a, c->version); }
-    if (notes && s.facts.kind[0]) { if (a != t) a = put_s(a, " - "); char* k = a; a = put_s(a, s.facts.kind); upper(k); }
-    if (notes && s.facts.author[0]) { if (a != t) a = put_s(a, " - "); char* k = a; a = put_s(a, "BY "); a = put_s(a, s.facts.author); upper(k); }
-    for (char* p = t; *p; ++p) *p = up(plain((u8)*p));
-    if ((u32)(a - t) > 48u) t[48] = 0;
-    text(fb, INFO_X, y, t, GREY);
+    char info[INFO_ROOM];
+    info_line(info, sizeof info, c->head, c->version, notes ? s.facts.kind : 0, notes ? s.facts.author : 0);
+    text(fb, INFO_X, y, info, GREY);
     y += 14;
     if (notes) {
         if (count) { recolour(fb, INFO_X - 4, y - 2, INFO_R - INFO_X + 8, (int)count * 16 + 2, GREY_L, BLACK); y += (int)count * 16 + 4; }
         if (c->marked) { text(fb, INFO_X, y, "MARKED TO REMOVE - RED PRESS KEEPS IT", RED); y += 11; }
         const char* note = c->manual ? op1f_reader_note(c->name) : 0;   // the reader's line: being read, or not shown
-        if (c->manual) { a = put_s(t, "MANUAL: "); a = put_u(a, c->chapters); put_s(a, c->chapters == 1u ? " CHAPTER" : " CHAPTERS"); }
-        else put_s(t, "NO MANUAL");
+        char* tend = t + sizeof t - 1u;
+        if (c->manual) { char* a = add_s(t, tend, "MANUAL: "); a = add_u(a, tend, c->chapters); add_s(a, tend, c->chapters == 1u ? " CHAPTER" : " CHAPTERS"); }
+        else add_s(t, tend, "NO MANUAL");
         if (note) text(fb, INFO_X, y, note, RED);
         else {
             text(fb, INFO_X, y, t, GREY);
@@ -819,7 +854,7 @@ static void paint(u16* fb) {
         y += 20;
         if (c->marked) { text(fb, INFO_X, y, "MARKED TO REMOVE - RED PRESS KEEPS IT", RED); y += 11; }
     }
-    if (c->done) { size_text(t, c->bytes); text(fb, INFO_X, y, t, GREY); }
+    if (c->done) { size_text(t, c->bytes); text(fb, INFO_X, y, t, GREY); }   // 14 characters at the most
     legend(fb, c->manual, marks);
 }
 
@@ -837,12 +872,16 @@ extern "C" void op1f_packs_frame(u16* fb) {
             s.asked = 0;
             op1f_log(3, LOG_FILE, 6, "packs: the door's page declined the removal: the page opens again with its %u mark(s)", marks_count(entry, s.count));
             op1f_packs_back();
+            s.open_asked = OPEN_AFTER_DOOR;             // the door's own page is gone: PACKS opens even while its word still stands
         } else if (where != OP1F_DOOR_REMOVE_ASKING && where != OP1F_DOOR_REMOVE_APPLYING) {
             s.asked = 0;                                // applied (the unit restarts), not finished (the door's page says), or none
             op1f_log(3, LOG_FILE, 6, "packs: the door's answer to the removal: %d", where);
         }
     }
-    if (s.open_asked && !s.open) { s.open_asked = 0; open_page(); }
+    if (s.open_asked && !s.open) {                      // never over the door's page, asked for or up (its word stands)
+        if (may_open(s.open_asked, op1f_door_installing != 0 ? 1u : 0u)) open_page();
+        else op1f_log(3, LOG_FILE, 7, "packs: the page does not open: the door is busy");
+    }
     s.open_asked = 0;
     if (B85_DISK_OPEN == 0) {
         if (s.listing == L_ASKED) list_folder();

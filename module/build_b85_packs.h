@@ -93,6 +93,10 @@ extern "C" int op1f_manuals_pinned(const char* name) OP1F_NAMED("op1f_manuals_pi
 extern "C" unsigned op1f_manuals_pins() OP1F_NAMED("op1f_manuals_pins");
 extern "C" int op1f_manuals_pin(const char* name, int place) OP1F_NAMED("op1f_manuals_pin");
 extern "C" const char* op1f_manuals_pin_step(const char* from, int by, int* place, unsigned* rank, unsigned* there) OP1F_NAMED("op1f_manuals_pin_step");
+//   op1f_manuals_screen_keys  a count of the screen keys pressed (tempo, synth, drum, tape, mixer, the sequencer, COM,
+//                           with or without shift) that the shortcut did not take, from the key path: a reading under way
+//                           when one is pressed is dropped (the page would have closed). Any thread.
+extern "C" unsigned op1f_manuals_screen_keys() OP1F_NAMED("op1f_manuals_screen_keys");
 
 #ifndef OP1F_HOST
 // The firmware's file calls, the same the door uses (module/build_r4c_door.cpp says how each was read). Display thread.
@@ -115,6 +119,9 @@ typedef int (*Op1fB85DirCloseFn)(void* handle);
 #define B85_DIR_CLOSE ((Op1fB85DirCloseFn)0x8c0a57d4u)
 #define B85_DIR_NAME_AT 11
 #define B85_DISK_OPEN (*(volatile unsigned*)0x84d25bccu)   // not 0 while the disk mode is open: no file work then
+// The door's word (module/build_r4c_door.cpp): not 0 from a file's begin through a commit, its question (its own top
+// page) and its apply. PACKS, the reader and the shortcut open no page meanwhile, so that none comes up over the door's.
+extern "C" volatile unsigned op1f_door_installing OP1F_NAMED("op1f_door_installing");
 #endif
 
 #endif

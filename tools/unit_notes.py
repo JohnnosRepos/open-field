@@ -11,7 +11,11 @@ tools/unit_letters.py. This tool is the computer's model of the unit's side, for
 held against:
 
   - `read(path)` reads a notes file and refuses, with a reason, what the unit refuses: another magic or format
-    version, a file over 1,048,576 bytes, sizes that do not add up, an op or a picture that runs past its part;
+    version, a file over 1,048,576 bytes, sizes that do not add up, an op or a picture that runs past its part, an op
+    out of measure (`_measure`: a text's x below 480; a rule's x0 below x1 and x1 at most 480; a bar's x below 480,
+    its width at most 32, y0 below y1; a frame's x0 below x1, x1 at most 480, y0 below y1, its height at most 4,096,
+    its radius at most 16; a dot's x below 480, its radius at most 16; a picture's x and width within 480; every
+    op's top below the layout's height) or a layout taller than 262,144 px;
   - `draw(notes, top)` gives the window whose top is `top` px down the layout, as a picture on black: texts with the
     glyphs of module/build_b85_letters.h (read from the header itself), rules, bars, frames, dots and pictures;
   - `write(...)` builds a notes file from Python values, for tests.
@@ -68,6 +72,9 @@ KINDS = {1: "text", 2: "rule", 3: "bar", 4: "frame", 5: "dot", 6: "picture"}
 KIND_OF = {name: kind for kind, name in KINDS.items()}
 FIELDS = {"text": "<HIBH", "rule": "<HHIH", "bar": "<HIIBH", "frame": "<HIHIBH", "dot": "<HIBH", "picture": "<HIB"}
 FACTS = (("author", 64, 32), ("kind", 96, 16), ("description", 112, 144))
+# The ops' measures (the contract's section 4): the layout's height, a bar's width, a frame's height, a frame's or a dot's
+# radius, at most.
+LAYOUT_MOST, BAR_W_MOST, FRAME_H_MOST, RADIUS_MOST = 262144, 32, 4096, 16
 
 
 def _letters_module():
@@ -188,6 +195,8 @@ def parse(data):
         end = table_at + 12 * pictures
     if cover != 0xFF and cover >= pictures:
         raise Refused("the cover is picture %d of %d" % (cover, pictures))
+    if height > LAYOUT_MOST:
+        raise Refused("the layout is %d px tall, at most %d" % (height, LAYOUT_MOST))
 
     notes = {"format": fmt, "letters_version": letters_version, "size": size, "tag": tag,
              "pack_version": pack_version, "height": height, "cover": cover}
@@ -230,8 +239,32 @@ def parse(data):
             values += (bytes(body[fixed:]),)
         if name == "picture" and values[2] >= pictures:
             raise Refused("a picture op names picture %d of %d" % (values[2], pictures))
+        _measure(name, values, height, notes["pictures"])
         notes["ops"].append((name,) + values)
     return notes
+
+
+def _measure(name, v, height, pictures):
+    """An op held to its measures (the contract's section 4), or Refused: nothing of it starts right of the window, its
+    top (a text's baseline, a rule's y, a bar's and a frame's y0, a dot's centre less its radius, a picture's y) lies
+    above the layout's height, and a bar, a frame and a dot keep to their sizes. The unit draws a window in bounded time."""
+    if name == "text":
+        bad, top = v[0] >= W, v[1]
+    elif name == "rule":
+        bad, top = not (v[0] < v[1] <= W), v[2]
+    elif name == "bar":
+        bad, top = v[0] >= W or v[3] > BAR_W_MOST or v[1] >= v[2], v[1]
+    elif name == "frame":
+        x0, y0, x1, y1, r = v[:5]
+        bad, top = not (x0 < x1 <= W) or y0 >= y1 or y1 - y0 > FRAME_H_MOST or r > RADIUS_MOST, y0
+    elif name == "dot":
+        bad, top = v[0] >= W or v[2] > RADIUS_MOST, max(v[1] - v[2], 0)
+    else:
+        bad, top = v[0] + pictures[v[2]]["w"] > W, v[1]
+    if bad:
+        raise Refused("a %s op out of measure: %r" % (name, v[:6]))
+    if top >= height:
+        raise Refused("a %s op whose top, %d, is not above the layout's height, %d" % (name, top, height))
 
 
 def read(path):

@@ -95,7 +95,7 @@ class TheSample(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<III", data, 24), (0, 0, 0))
 
     def test_an_unknown_kind_is_skipped(self):
-        data = bytearray(notes_tool.write(ops=[("rule", 0, 10, 5, 0xFFFF)]))
+        data = bytearray(notes_tool.write(ops=[("rule", 0, 10, 5, 0xFFFF)], height=20))
         ops_at, ops_size = struct.unpack_from("<II", data, 24)
         data[ops_at + ops_size:ops_at + ops_size] = bytes((9, 3, 1, 2, 3))
         struct.pack_into("<I", data, 28, ops_size + 5)
@@ -172,6 +172,28 @@ class TheRefusals(unittest.TestCase):
         data = bytearray(SAMPLE)
         data[64:96] = b"x" * 32
         self.refused(bytes(data), "no ending zero")
+
+    def test_ops_out_of_measure(self):
+        """The contract's section 4: each measure refused one past it, and read at it."""
+        def one(op, height=1000, pictures=()):
+            return notes_tool.write(ops=[op], height=height, chapters=[(0, "x")], pictures=pictures)
+        pic = (240, 1, [0x1234] * 240)
+        for op, height, pictures in ((("text", 479, 999, 0, 1, "A"), 1000, ()), (("rule", 0, 480, 999, 1), 1000, ()),
+                                     (("bar", 479, 0, 1000, 32, 1), 1000, ()), (("frame", 0, 999, 480, 5095, 16, 1), 1000, ()),
+                                     (("dot", 479, 1015, 16, 1), 1000, ()), (("picture", 240, 999, 0), 1000, (pic,)),
+                                     (("rule", 0, 1, 262143, 1), 262144, ())):
+            notes_tool.parse(one(op, height, pictures))
+        for op, height, pictures in ((("text", 480, 10, 0, 1, "A"), 1000, ()), (("text", 0, 1000, 0, 1, "A"), 1000, ()),
+                                     (("rule", 0, 481, 10, 1), 1000, ()), (("rule", 5, 5, 10, 1), 1000, ()),
+                                     (("bar", 480, 0, 10, 2, 1), 1000, ()), (("bar", 0, 0, 10, 33, 1), 1000, ()),
+                                     (("bar", 0, 10, 10, 2, 1), 1000, ()), (("frame", 0, 0, 481, 10, 0, 1), 1000, ()),
+                                     (("frame", 5, 0, 5, 10, 0, 1), 1000, ()), (("frame", 0, 10, 10, 10, 0, 1), 1000, ()),
+                                     (("frame", 0, 0, 10, 4097, 0, 1), 1000, ()), (("frame", 0, 0, 100, 100, 17, 1), 1000, ()),
+                                     (("dot", 480, 10, 2, 1), 1000, ()), (("dot", 10, 10, 17, 1), 1000, ()),
+                                     (("dot", 10, 1016, 16, 1), 1000, ()), (("picture", 241, 10, 0), 1000, (pic,)),
+                                     (("picture", 0, 1000, 0), 1000, (pic,)), (("rule", 0, 1, 10, 1), 262145, ())):
+            with self.assertRaises(notes_tool.Refused, msg=repr((op, height))):
+                notes_tool.parse(one(op, height, pictures))
 
 
 class TheWindow(unittest.TestCase):

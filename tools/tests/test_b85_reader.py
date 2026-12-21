@@ -29,7 +29,7 @@ MODULE = os.path.join(ROOT, "module")
 HARNESS = os.path.join(HOST, "reader_test.cpp")
 W, H = 480, 224
 MARK = range(472, 476)
-FEWEST_REFUSED = 25
+FEWEST_REFUSED = 42
 
 MANUAL = """# made up
 
@@ -142,7 +142,31 @@ def bent(sample):
     patch("a text op of 8 bytes", text + 1, "<B", 8)
     patch("an op running past the ops", ops[-1] + 1, "<B", 250)
     patch("the ops one byte short", 28, "<I", ops_size - 1)
+    # ops out of measure (the contract's section 4), and the review's worst ops, refused by both
+    rule, bar, frame, dot = (next(q for q in ops if sample[q] == k) for k in (2, 3, 4, 5))
+    height = struct.unpack_from("<I", sample, 20)[0]
+    patch("a text at x 480", text + 2, "<H", 480)
+    patch("a text on the layout's height", text + 4, "<I", height)
+    patch("a rule to x 481", rule + 4, "<H", 481)
+    patch("a rule of no length", rule + 4, "<H", struct.unpack_from("<H", sample, rule + 2)[0])
+    patch("a bar 33 wide", bar + 12, "<B", 33)
+    patch("a bar 255 wide", bar + 12, "<B", 255)
+    patch("a bar of no height", bar + 8, "<I", struct.unpack_from("<I", sample, bar + 4)[0])
+    patch("a bar at x 480", bar + 2, "<H", 480)
+    patch("a frame of radius 17", frame + 14, "<B", 17)
+    patch("a frame 4097 tall", frame + 10, "<I", struct.unpack_from("<I", sample, frame + 4)[0] + 4097)
+    patch("a frame to x 65535", frame + 8, "<H", 65535)
+    patch("a dot of radius 17", dot + 8, "<B", 17)
+    patch("a dot of radius 255", dot + 8, "<B", 255)
+    patch("a dot at x 480", dot + 2, "<H", 480)
+    patch("a picture at x 241", picture_op + 2, "<H", 480 - notes["pictures"][0]["w"] + 1)
+    patch("a picture on the layout's height", picture_op + 4, "<I", height)
+    patch("a layout 262145 px tall", 20, "<I", 262145)
     # what is read
+    tall = bytearray(sample)
+    struct.pack_into("<I", tall, frame + 10, struct.unpack_from("<I", sample, frame + 4)[0] + 4096)
+    patch("a frame 4096 tall, radius 16", frame + 14, "<B", 16, data=bytes(tall))
+    patch("a picture at x 240", picture_op + 2, "<H", 480 - notes["pictures"][0]["w"])
     patch("an op of a kind the unit does not know", ops[1], "<B", 9)
     patch("a cover of none", 36, "<B", 0xFF)
     patch("letters of another version (read, not drawn)", 6, "<H", 7)

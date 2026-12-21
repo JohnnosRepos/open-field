@@ -9,21 +9,27 @@
 // frame clock, op1f_ms, with no other key pressed and no knob turned between; shift's presses go on to the unit as
 // ever), HELP + COM (COM pressed while help is held; that press of COM and its release are the shortcut's alone) or
 // OFF. Nothing in the first QUIET_MS after a start, and nothing while another unit's top page (the door's own, PERFS)
-// is up. The key thread only counts; the frame work (op1f_manuals_frame, from op1f_packs_frame) opens and closes.
+// is up, the door is busy (op1f_door_installing) or the disk mode is open; a screen key pressed after the shortcut and
+// before its frame work makes it do nothing. The key thread only counts (the shortcuts, the screen keys it did not take:
+// op1f_manuals_screen_keys, by which the reader drops a reading under way); the frame work (op1f_manuals_frame, from
+// op1f_packs_frame) opens and closes.
 //
 // The pins: at most OP1F_MANUALS_PINS manuals, each a pack's name and its place. PACKS's grey press pins or unpins the
 // chosen pack's manual (packs_pin); the reader's grey press the manual it shows, its grey turn goes to the next or the
 // previous pinned manual at its own place (op1f_manuals_pin, op1f_manuals_pin_step). A pin whose pack or notes file is
-// gone is passed over and left out of the next write.
+// not found is passed over (the grey turn, the count) and stays, so that a pack that comes back has its pin back; only a
+// seventeenth pin takes the place of the oldest pin whose pack is not there.
 //
 // The file user/pf/.manuals (the contract's section 7): `VERSION 1`, `KEY <0|1|2>`, `LAST <name> <place>`, a
 // `PIN <name> <place>` a pinned manual; a place is px down the manual's layout, -1 its first screen. Read once, at the
-// first frame work after the start (out of form: read as empty); written whole by op1f_folders_write_base from the frame
-// work when something changed, at most once every WRITE_MS, never in the disk mode; a line the unit does not know is
-// not written again.
+// first frame work after the start (out of form: read as empty); written whole by op1f_folders_write_base (a temporary
+// file renamed over it in one step) from the frame work when a pin or the setting changed, another manual became the
+// last read, or a manual was left with a new place (`follow`): never for scrolling alone, never in the disk mode; a line
+// the unit does not know is not written again.
 //
 // No division but by powers of two, no runtime. Compiled for the PC with OP1F_HOST defined by
-// tools/tests/host/state_test.cpp, for the pure parts: the detector, the file's text both ways, the pins' order.
+// tools/tests/host/state_test.cpp, for the pure parts: the detector and the key counts, the file's text both ways, the
+// pins' order and their seventeenth, when the file is written.
 
 #include "build_r6e_card.h"
 #include "build_b85_packs.h"
@@ -35,7 +41,7 @@ typedef int i32;
 typedef unsigned char u8;
 
 enum { PINS_MOST = OP1F_MANUALS_PINS, NAME_ROOM = 17, FILE_MOST = 1024, PLACE_MOST = 0x40000000, KEY_HELP = 0,
-       KEY_SHIFT = 38, KEY_COM = 44, TWICE_MS = 350, QUIET_MS = 3000, WRITE_MS = 2000 };
+       KEY_SHIFT = 38, KEY_COM = 44, TWICE_MS = 350, QUIET_MS = 3000 };
 enum { SET_SHIFT_TWICE = OP1F_MANUALS_SHIFT_TWICE, SET_HELP_COM = OP1F_MANUALS_HELP_COM, SET_OFF = OP1F_MANUALS_OFF };
 
 // ---------------------------------------------------------------- pure: names
@@ -90,6 +96,23 @@ static u32 detect(Detector* d, u32 setting, u32 what, u32 key, u32 ms, u32 block
     d->at = ms;
     return 0;
 }
+
+// A screen key (the pages' KEY_CLOSES): tempo, synth, drum, tape, mixer (1 to 5), the sequencer (21), COM (44), pressed
+// with or without shift.
+static int screen_key(u32 what, u32 key) {
+    if (what != (u32)OP1F_DOWN && what != (u32)OP1F_DOWN_SHIFT) return 0;
+    return (key >= 1u && key <= 5u) || key == 21u || key == (u32)KEY_COM;
+}
+// The key thread's counts: the shortcuts asked, the screen keys the shortcut did not take, and the count of shortcuts
+// when the last such key came. A shortcut followed by a screen key before the frame work took it does nothing: the owner
+// went to that screen.
+struct Keys { volatile u32 fired, screen, dropped_at; };
+static void key_seen(Keys* k, u32 made, u32 what, u32 key) {
+    if (made & FIRE) k->fired = k->fired + 1u;
+    else if (!(made & TAKE) && screen_key(what, key)) { k->screen = k->screen + 1u; k->dropped_at = k->fired; }
+}
+// The frame work's: 1 when a shortcut was asked since `taken` and no screen key came after it.
+static int shortcut_stands(const Keys* k, u32 taken) { return k->fired != taken && k->dropped_at != k->fired; }
 
 // ---------------------------------------------------------------- pure: the file's text
 
@@ -247,19 +270,61 @@ static u32 pin_rank(const State* st, const u8* ok, u32 index, u32* there) {
     for (u32 i = 0; i < st->pins; ++i) if (ok[i]) { ++*there; if (i <= index) ++rank; }
     return rank;
 }
-// A pin put on (at the end) or taken off: 1 pinned now, 0 not pinned any more, -1 refused (OP1F_MANUALS_PINS already).
-static int pin_toggle(State* st, const char* name, i32 place) {
+// The pin at `at` taken out, the order kept (`ok` with it, when given).
+static void pin_out(State* st, u8* ok, u32 at) {
+    for (u32 i = at; i + 1u < st->pins; ++i) { st->pin[i] = st->pin[i + 1u]; if (ok) ok[i] = ok[i + 1u]; }
+    --st->pins;
+}
+// A pin put on (at the end) or taken off: 1 pinned now, 0 not pinned any more, -1 refused (OP1F_MANUALS_PINS already, all
+// of packs that are there). A pin is never dropped because its pack is not found: only when a seventeenth is wanted does
+// the oldest pin whose pack is not there (`ok` 0; `ok` none: all there) give its place.
+static int pin_toggle(State* st, const char* name, i32 place, u8* ok) {
     i32 at = pin_of(st, name);
-    if (at >= 0) {
-        for (u32 i = (u32)at; i + 1u < st->pins; ++i) st->pin[i] = st->pin[i + 1u];
-        --st->pins;
-        return 0;
+    if (at >= 0) { pin_out(st, ok, (u32)at); return 0; }
+    if (!name || !name[0]) return -1;
+    if (st->pins >= (u32)PINS_MOST) {
+        u32 gone = st->pins;
+        if (ok) for (u32 i = 0; i < st->pins; ++i) if (!ok[i]) { gone = i; break; }
+        if (gone == st->pins) return -1;
+        pin_out(st, ok, gone);
     }
-    if (st->pins >= (u32)PINS_MOST || !name || !name[0]) return -1;
     copy_name(st->pin[st->pins].name, name);
     st->pin[st->pins].place = place;
+    if (ok) ok[st->pins] = 1;
     ++st->pins;
     return 1;
+}
+// The pins whose packs are there.
+static u32 pins_there(const State* st, const u8* ok) {
+    u32 n = 0;
+    for (u32 i = 0; i < st->pins; ++i) n += ok[i] ? 1u : 0u;
+    return n;
+}
+
+// ---------------------------------------------------------------- pure: when the file is written
+
+// The manual the reader shows, followed at each frame work: its place kept in `st` (the last read, its pin), the file
+// written (1) when another manual becomes the last read, and when a manual is left (closed, another one opened, back to
+// PACKS) with a new place since the last write; never for scrolling alone. `name` 0 when no manual is shown.
+struct Follow { char name[NAME_ROOM]; u32 moved; };
+static u32 follow(Follow* f, State* st, const char* name, i32 place) {
+    u32 write = 0;
+    if (f->name[0] && (!name || !same_name(f->name, name))) {        // the manual followed is left
+        if (f->moved) write = 1;
+        f->moved = 0;
+        f->name[0] = 0;
+    }
+    if (!name) return write;
+    if (!f->name[0]) copy_name(f->name, name);
+    if (!st->has_last || !same_name(name, st->last.name)) {          // another manual becomes the last read
+        copy_name(st->last.name, name);
+        st->last.place = place;
+        st->has_last = 1;
+        write = 1;
+    } else if (st->last.place != place) { st->last.place = place; f->moved = 1; }
+    i32 at = pin_of(st, name);
+    if (at >= 0 && st->pin[at].place != place) { st->pin[at].place = place; f->moved = 1; }
+    return write;
 }
 
 }  // namespace manuals
@@ -277,15 +342,16 @@ static const char PATH[] = "user/pf/.manuals";
 static struct {
     volatile u32 setting;                       // the key thread reads it
     Detector d;                                 // the key thread's
-    volatile u32 fired;                         // shortcuts asked, the key thread's count
+    Keys keys;                                  // the key thread's counts: shortcuts asked, screen keys
     u32 fired_t;
-    u32 read, dirty, changed_ms, wrote_ms, written, failed;
+    u32 read, dirty, written, failed;
     State st;
-    u8 ok[PINS_MOST];
-    char shown_name[NAME_ROOM];                 // the manual the reader showed at the last frame work
+    u8 ok[PINS_MOST];                           // whether each pin's pack and notes file are there, at the last look
+    Follow follow;                              // the manual the reader shows, followed for the file
 } m;
 
-// A pack's manual still there: its notes file, and its pack among the listed ones (when the list was read).
+// A pack's manual still there: its notes file, and its pack among the listed ones (when the list was read). Never in the
+// disk mode (its callers look first).
 static int manual_there(const char* name) {
     char path[OP1F_PACKS_PATH];
     static const char FOLDER[] = "user/pf/manuals/", TAIL[] = ".ofn";
@@ -299,13 +365,13 @@ static int manual_there(const char* name) {
     if (B85_FILE_SIZE(path) < 256) return 0;
     return op1f_packs_has(name) != 0;           // -1, not listed yet: taken as there
 }
+// Each pin's look: 1 there; in the disk mode nothing is asked of the disk and every pin is taken as there. Nothing is
+// dropped by it: a pin whose pack is not found is passed over, and comes back with its pack.
 static void check_pins() {
-    for (u32 i = 0; i < m.st.pins; ++i) m.ok[i] = (u8)manual_there(m.st.pin[i].name);
+    u32 disk = B85_DISK_OPEN != 0 ? 1u : 0u;
+    for (u32 i = 0; i < m.st.pins; ++i) m.ok[i] = disk ? (u8)1 : (u8)manual_there(m.st.pin[i].name);
 }
-static void changed() {
-    if (!m.dirty) m.changed_ms = op1f_ms();
-    m.dirty = 1;
-}
+static void changed() { m.dirty = 1; }
 
 static void read_file() {
     static char text[FILE_MOST + 1];
@@ -328,19 +394,17 @@ static void read_file() {
              m.st.has_last ? m.st.last.name : "", m.st.has_last ? m.st.last.place : -1);
 }
 
+// The file written whole, every pin in it (one whose pack is not found too). op1f_folders_write_base writes it under a
+// temporary name of the base's own and renames that over the file in one step (module/build_r2_folders.cpp): a cut
+// during the write leaves the file as it was.
 static void write_file() {
     static char text[FILE_MOST];
-    check_pins();
-    u32 n = write_state(&m.st, m.ok, text, sizeof text);
+    u32 n = write_state(&m.st, 0, text, sizeof text);
     int answer = op1f_folders_write_base(PATH, text, n);
     if (answer == OP1F_NOT_NOW) return;                       // the disk mode: at a later frame
     m.dirty = 0;
-    m.wrote_ms = op1f_ms();
     m.written = 1;
-    u32 k = 0;                                                // the pins gone, left out of what was written
-    for (u32 i = 0; i < m.st.pins; ++i) if (m.ok[i]) m.st.pin[k++] = m.st.pin[i];
-    if (k != m.st.pins) op1f_log(3, LOG_FILE, 4, "manuals: %u pinned manual(s) gone with their pack or notes file, no longer pinned", m.st.pins - k);
-    m.st.pins = k;
+    m.follow.moved = 0;                                       // the place shown is in the file now
     if (answer != (int)n && m.failed < 4u) { ++m.failed; op1f_log(1, LOG_FILE, 5, "manuals: %s could NOT be written (%d)", PATH, answer); }
 }
 
@@ -349,9 +413,10 @@ static void write_file() {
 extern "C" int op1f_manuals_key(unsigned what, unsigned key, unsigned ms, unsigned top_up) {
     u32 blocked = top_up && !op1f_packs_is_open() && !op1f_reader_is_open() ? 1u : 0u;
     u32 r = detect(&m.d, m.setting, what, key, ms, blocked);
-    if (r & FIRE) m.fired = m.fired + 1u;
+    key_seen(&m.keys, r, what, key);
     return (r & TAKE) ? 1 : 0;
 }
+extern "C" unsigned op1f_manuals_screen_keys() { return m.keys.screen; }
 extern "C" unsigned op1f_manuals_setting() { return m.setting; }
 extern "C" void op1f_manuals_setting_set(unsigned value) {
     if (value > (u32)SET_OFF || value == m.setting) return;
@@ -361,9 +426,15 @@ extern "C" void op1f_manuals_setting_set(unsigned value) {
     op1f_log(3, LOG_FILE, 6, "manuals: the shortcut is now %s", value == 0 ? "SHIFT TWICE" : value == 1 ? "HELP + COM" : "OFF");
 }
 extern "C" int op1f_manuals_pinned(const char* name) { return pin_of(&m.st, name) >= 0 ? 1 : 0; }
-extern "C" unsigned op1f_manuals_pins() { return m.st.pins; }
+// The pins whose packs are listed (no file work: PACKS asks it at each frame it paints).
+extern "C" unsigned op1f_manuals_pins() {
+    u8 listed[PINS_MOST];
+    for (u32 i = 0; i < m.st.pins; ++i) listed[i] = op1f_packs_has(m.st.pin[i].name) != 0 ? (u8)1 : (u8)0;
+    return pins_there(&m.st, listed);
+}
 extern "C" int op1f_manuals_pin(const char* name, int place) {
-    int was = pin_toggle(&m.st, name, place);
+    check_pins();
+    int was = pin_toggle(&m.st, name, place, m.ok);
     if (was >= 0) changed();
     op1f_log(3, LOG_FILE, 7, "manuals: '%s' %s, %u pinned", name ? name : "", was > 0 ? "pinned" : was == 0 ? "no longer pinned" : "NOT pinned: 16 already",
              m.st.pins);
@@ -375,6 +446,7 @@ extern "C" void packs_pin(unsigned index) {
     op1f_manuals_pin(name, op1f_reader_kept(name));
 }
 extern "C" const char* op1f_manuals_pin_step(const char* from, int by, int* place, unsigned* rank, unsigned* there) {
+    if (B85_DISK_OPEN != 0) return 0;                         // nothing asked of the disk in the disk mode
     check_pins();
     i32 at = pin_step(&m.st, m.ok, from, by);
     if (at < 0) return 0;
@@ -388,6 +460,11 @@ extern "C" const char* op1f_manuals_pin_step(const char* from, int by, int* plac
 static void shortcut() {
     if (op1f_reader_is_open()) { op1f_log(3, LOG_FILE, 8, "manuals: the shortcut closes the manual of '%s'", op1f_reader_name()); op1f_reader_close(); return; }
     if (op1f_packs_is_open()) { op1f_log(3, LOG_FILE, 8, "manuals: the shortcut closes %s", "PACKS"); op1f_packs_close(); return; }
+    // nothing opens in the disk mode (no file is asked about then) nor while the door's page is asked for or up
+    if (B85_DISK_OPEN != 0 || op1f_door_installing != 0) {
+        op1f_log(3, LOG_FILE, 10, "manuals: the shortcut does nothing: %s", B85_DISK_OPEN != 0 ? "the disk mode is open" : "the door is busy");
+        return;
+    }
     if (m.st.has_last && manual_there(m.st.last.name)) {
         op1f_log(3, LOG_FILE, 9, "manuals: the shortcut opens the manual of '%s' at %d", m.st.last.name, m.st.last.place);
         op1f_reader_open(m.st.last.name, m.st.last.place);
@@ -404,23 +481,17 @@ extern "C" void op1f_manuals_frame() {
         read_file();
         m.setting = m.st.key;
         m.read = 1;
-        m.fired_t = m.fired;
+        m.fired_t = m.keys.fired;
         op1f_packs_count();                                   // the packs listed, for the pins and the last manual
         return;
     }
-    if (m.fired != m.fired_t) { m.fired_t = m.fired; shortcut(); }
-    if (op1f_reader_is_open()) {                              // the place as the owner reads: the last manual, its pin
-        const char* name = op1f_reader_name();
-        i32 place = op1f_reader_place();
-        if (name && (!m.st.has_last || place != m.st.last.place || !same_name(name, m.st.last.name))) {
-            copy_name(m.st.last.name, name);
-            m.st.last.place = place;
-            m.st.has_last = 1;
-            changed();
-        }
-        i32 at = pin_of(&m.st, name);
-        if (at >= 0 && m.st.pin[at].place != place) { m.st.pin[at].place = place; changed(); }
+    if (m.keys.fired != m.fired_t) {
+        u32 stands = (u32)shortcut_stands(&m.keys, m.fired_t);   // a screen key after it: the owner went to that screen
+        m.fired_t = m.keys.fired;
+        if (stands) shortcut();
     }
-    if (m.dirty && B85_DISK_OPEN == 0 && (!m.written || op1f_ms() - m.wrote_ms >= (u32)WRITE_MS)) write_file();
+    const char* name = op1f_reader_is_open() ? op1f_reader_name() : 0;
+    if (follow(&m.follow, &m.st, name, name ? op1f_reader_place() : -1)) changed();
+    if (m.dirty && B85_DISK_OPEN == 0) write_file();
 }
 #endif
