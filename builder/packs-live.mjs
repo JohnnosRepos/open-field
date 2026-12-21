@@ -1517,13 +1517,13 @@ export function readingWords(name, notes = [], hasManual = () => true) {
   return "Reading " + notesNamed(name, notes, hasManual) + " on your OP-1…";
 }
 
-// The one name the owner reads for a notes file: "<pack>'s manual", or "<pack>'s description" for a pack whose entry
+// The one name the owner reads for a notes file: "the manual of <pack>", or "the description of <pack>" for a pack whose entry
 // names no manual (hasManual(id)); id: the pack's id when known, else the name in the path. null for any other path.
 export function notesFileWords(path, { id = null, hasManual = () => true } = {}) {
   const m = /^manuals\/(.+)\.ofn$/i.exec(String(path));
   if (!m) return null;
   const who = id || m[1];
-  return who + "'s " + (hasManual(who) ? "manual" : "description");
+  return "the " + (hasManual(who) ? "manual" : "description") + " of " + who;
 }
 
 // A line of words about files (the door's steps, a file's progress, the unit's own check, a reading back) with each

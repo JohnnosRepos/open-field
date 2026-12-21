@@ -1789,7 +1789,7 @@ const row = (rows, key) => [rows.base, ...rows.listed, ...rows.others].find((r) 
     check("placedReport: a notes update alone is its pack's line; one with its pack's file none; a failure once; a folder's file as it was",
       JSON.stringify(lines.map((l) => [l.name, l.ok, l.words])) === JSON.stringify([["8 tracks: its manual", true, "on your OP-1"], ["dub: its description", false, "not on your OP-1"], [null, true, "on your OP-1, byte for byte"]]),
       JSON.stringify(lines));
-    check("readingWords: a notes file read back is its pack's manual", P.readingWords("manuals/fx train.ofn") === "Reading fx train's manual on your OP-1…" && P.readingWords("lfo.pack") === "Reading lfo.pack on your OP-1…");
+    check("readingWords: a notes file read back is its pack's manual", P.readingWords("manuals/fx train.ofn") === "Reading the manual of fx train on your OP-1…" && P.readingWords("lfo.pack") === "Reading lfo.pack on your OP-1…");
     check("the log: a check that failed is not a manual left out of a send", P.notesNotCheckedWords("lfo", "your OP-1 couldn't say") === "the manual of lfo was not checked: your OP-1 couldn't say" &&
       P.notesLeftOutWords("lfo") === "no manual sent for lfo: it could not be read");
   }
@@ -1927,8 +1927,8 @@ const row = (rows, key) => [rows.base, ...rows.listed, ...rows.others].find((r) 
       ...P.placedReport([{ path: "manuals/lfo.ofn", id: "lfo", verdict: "installed", words: "on your OP-1, byte for byte" }], [], hasManual).map((l) => l.name + " " + l.words),
     ];
     check("notesNamed: no progress, reading or report line of a change with notes names a file or the manuals folder",
-      lines.every((l) => !/\.ofn|manuals/.test(l)) && lines[0] === "Sending fx train's manual" && lines[2] === "Sending fx train's manual, 100%" && lines[3] === "Your OP-1 checks dub's description, 63%" &&
-      lines[4] === "Checking 5 of 9, lfo's manual" && lines[6] === "Reading tape recall's manual on your OP-1…" && P.notesFileWords("lfo.pack") === null, JSON.stringify(lines));
+      lines.every((l) => !/\.ofn|manuals/.test(l)) && lines[0] === "Sending the manual of fx train" && lines[2] === "Sending the manual of fx train, 100%" && lines[3] === "Your OP-1 checks the description of dub, 63%" &&
+      lines[4] === "Checking 5 of 9, the manual of lfo" && lines[6] === "Reading the manual of tape recall on your OP-1…" && P.notesFileWords("lfo.pack") === null, JSON.stringify(lines));
   }
 
   // building: a file that can't be built is left out, the others go on
