@@ -1906,6 +1906,7 @@
   // its bytes, by the entry the listing gave (a later listing's entry is another). One that failed is asked again next time.
   let lettersComing = null;
   const notesBuilt = new Map();
+  const notesGate = P.notesPass();         // the unit panel's button: one pass at a time
   function unitLetters() {
     if (!lettersComing) {
       lettersComing = fetch("./unit-letters.json", { cache: "no-cache" }).then((a) => { if (!a.ok) throw new Error("unit-letters.json answered " + a.status); return a.json(); });
@@ -4223,11 +4224,11 @@
     if (!w) return;
     $("notesWords").textContent = w.line;
     $("notesSend").textContent = w.button;
-    $("notesSend").disabled = running || leaving;
+    $("notesSend").disabled = running || leaving || notesGate.busy;
   }
 
   function refreshButtons() {
-    $("notesSend").disabled = running || leaving;
+    $("notesSend").disabled = running || leaving || notesGate.busy;
     // one way at a time: neither connect while a talk runs or a Bluetooth connection is up
     $("connect").disabled = running || !!ble;
     $("connectBle").disabled = running || !!ble;
@@ -4306,7 +4307,14 @@
   // Each built (or taken as built earlier in this visit), held to the unit's by hash 02's whole SHA-256, and those missing
   // or different sent as one change of files alone: the unit's own page asks, T1 applies and it restarts, as any change.
   // None different: said, nothing sent.
-  $("notesSend").addEventListener("click", () => { if (leaving || !rowsNow || running) return; guarded(async () => {
+  // One pass at a time (notesGate): from the press until it has ended, whatever the end, the button is disabled and a
+  // press does nothing.
+  $("notesSend").addEventListener("click", () => {
+    if (leaving || !rowsNow || running || !notesGate.start()) return;
+    $("notesSend").disabled = true;
+    guarded(notesPassNow).finally(() => { notesGate.end(); renderNotesLine(); refreshButtons(); });
+  });
+  async function notesPassNow() {
     const items = P.notesOnUnit(rowsNow);
     $("notesSay").textContent = "";
     const built = await buildNotesFor(items, "notesSay");
@@ -4319,7 +4327,7 @@
     const hashes = [];
     let n = 0;
     for (const f of built) {
-      $("notesSay").textContent = P.notesReadingWords(++n, built.length);
+      $("notesSay").textContent = P.notesCheckingWords(++n, built.length);
       try { hashes.push(await client.hashPlaced(f.path)); }
       catch (err) { if (err instanceof D.DoorError && ["name", "status"].includes(err.kind)) hashes.push({ path: f.path, error: err.message }); else throw err; }
     }
@@ -4329,7 +4337,7 @@
     if (pick.rest.length) say(pick.rest.length + " notes files wait for the next press: your OP-1 takes " + rowsNow.maxWaiting + " files in one change");
     $("notesSay").textContent = "";
     await sendChange({ only: pick.send });
-  }); });
+  }
 
   $("updateBase").addEventListener("click", () => { if (rowsNow && P.updateOffered(rowsNow.base)) choose(() => choices.updates.add(P.BASE)); });
   $("undoAll").addEventListener("click", () => { if (rowsNow) choose(() => { choices = P.initialChoices(rowsNow); picked = []; $("pickSay").textContent = ""; }); });

@@ -1154,7 +1154,15 @@ export const NOTES_WORDS = Object.freeze({
   nothingNewer: "nothing newer: your OP-1 has them all",
 });
 export function notesLineWords(have, of) { return "descriptions and manuals on your OP-1: " + have + " of " + of + (of === 1 ? " pack" : " packs"); }
-export function notesReadingWords(n, of) { return "reading manuals… " + n + " of " + of; }
+export function notesReadingWords(n, of) { return "reading manuals… " + n + " of " + of; }          // building the files
+export function notesCheckingWords(n, of) { return "checking your OP-1… " + n + " of " + of; }     // holding them to the unit's
+
+// The unit panel's button's pass, one at a time: start() is true and marks it busy only when none runs; end() when the
+// whole pass has ended (sent, declined, failed or nothing newer). busy: the button is disabled meanwhile.
+export function notesPass() {
+  let busy = false;
+  return { get busy() { return busy; }, start() { if (busy) return false; busy = true; return true; }, end() { busy = false; } };
+}
 export function notesLeftOutWords(id) { return "no manual sent for " + id + ": it could not be read"; }
 
 // The path of a pack's notes file under user/pf/: `manuals/<name>.ofn`, name the pack's name on the unit (a listed

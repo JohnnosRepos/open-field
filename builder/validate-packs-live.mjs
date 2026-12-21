@@ -1385,6 +1385,13 @@ const row = (rows, key) => [rows.base, ...rows.listed, ...rows.others].find((r) 
       JSON.stringify(w));
     const all = P.notesUnitWords(rows, [...found.slice(0, 1), { path: "manuals/LFO.ofn", size: 10 }]);
     check("rule 23: all there: look for newer manuals", all.line === "descriptions and manuals on your OP-1: 2 of 2 packs" && all.button === "look for newer manuals");
+    const gate = P.notesPass();
+    const first = gate.start(), again = gate.start(), busy = gate.busy;
+    gate.end();
+    check("rule 23: the button's pass runs one at a time: a second start while one runs is refused, and after its end one starts again",
+      first && !again && busy && !gate.busy && gate.start() && gate.busy);
+    check("rule 23: the pass's two phases say different words: building, then checking the unit", P.notesCheckingWords(1, 7) === "checking your OP-1… 1 of 7" &&
+      P.notesReadingWords(1, 7) === "reading manuals… 1 of 7");
     check("rule 23: the words while it works, when nothing is newer, and a file left out", P.notesReadingWords(12, 38) === "reading manuals… 12 of 38" &&
       P.NOTES_WORDS.nothingNewer === "nothing newer: your OP-1 has them all" && P.NOTES_WORDS.summary === "with their descriptions and manuals for the unit" &&
       P.notesLeftOutWords("lfo") === "no manual sent for lfo: it could not be read" && P.notesLineWords(31, 38) === "descriptions and manuals on your OP-1: 31 of 38 packs");
