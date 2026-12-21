@@ -228,7 +228,7 @@ Owners can read your manual on the unit too, from its list of packs, without the
 What carries over and what changes on the way:
 
 - The lead becomes a first chapter called `about`, and each card a numbered chapter after it. Key caps, knob dots, steps, lists, notes and fenced blocks look much as they do on the page, in letters made for the unit's screen.
-- Pictures are shrunk to fit 240 by 112 pixels, half the screen each way, and never blown up. A screenshot of the whole screen comes out at half size, so crop to the part that matters. One that can't be downloaded or read shows its alt text in a frame.
+- Pictures are shrunk to fit 240 by 112 pixels, half the screen each way, and never blown up. A screenshot of the whole screen comes out at half size, so crop to the part that matters. One that can't be downloaded or read shows its alt text in a frame: for the unit, save your pictures with 8 bits a channel and without interlacing (most tools do); a 16-bit or interlaced PNG shows on the page but not on the unit. The same goes for your pack's picture below.
 - A table is one row a line: the first cell in bold, then the others after a dash. Keep tables to two or three short columns.
 - A link shows its text alone; the unit can't open it.
 - Letters outside Western European ones and a few marks (arrows, dashes, curly quotes, the bullet) are swapped for their plain form, or `?`. Emoji come out as `?`.

@@ -10,7 +10,7 @@
 // commit, the file's own SHA-256, size and header version), so that the page sends that file. The page's downloads are
 // answered by a stand-in `get`: the pack's own file for its link, else the file of the same path in --tree (the
 // listing's repository paths: "<pack>/manual.md", "<pack>/picture.png", ...), else 404. The pictures' pixels come from
-// a stand-in too (a flat grey box of the picture's size fitted into the unit's box): the browser's decoder is not here.
+// the page's own decoder (unit-pictures.mjs), as in the page; a sent pack's notes file is named by its file's header.
 // The page's own base is the unit's base.pack (--base), so no base comes. --as-base N: the unit's hello taken as base N
 // (a stand-in for a build that does not say its version yet), said in the output.
 //
@@ -51,7 +51,7 @@ const known = knownVersions(data, FW);
 const entry = listing.offered.get(packId);
 say("listing: " + packId + " pinned to the file given: v" + headerVersion + ", " + packBytes.length + " bytes");
 
-// ---- the stand-ins: downloads and pixels ----
+// ---- the stand-in for the downloads ----
 const tree = resolve(args.tree);
 async function get(url) {
   const m = /^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/(?:refs\/heads\/[^/]+|[^/]+)\/(.+)$/.exec(url);
@@ -64,13 +64,6 @@ async function get(url) {
   }
   say("  get " + (path ?? url) + ": " + (bytes ? bytes.length + " bytes" : "404"));
   return bytes ? new Response(bytes, { status: 200 }) : new Response("not here", { status: 404 });
-}
-async function picturePixels(bytes, { width, height }) {
-  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const pw = v.getUint32(16), ph = v.getUint32(20);
-  const s = Math.min(1, width / pw, height / ph);
-  const w = Math.max(1, Math.round(pw * s)), h = Math.max(1, Math.round(ph * s));
-  return { w, h, pixels: new Uint16Array(w * h).fill(0x8410) };
 }
 const letters = JSON.parse(readFileSync(join(here, "..", "..", "builder", "unit-letters.json"), "utf8"));
 
@@ -138,8 +131,11 @@ for (const s of res.plan.send) {
   const got = await download(s.entry, get);
   sent.push({ name: s.name, data: got.bytes, sha256: D.hexBytes(got.sha256), id: s.id, version: s.version });
 }
-const built = await P.buildNotes(res.plan.notes, {
-  make: async (item) => (await notesForEntry(item.entry, { name: item.name, get, picturePixels, letters })).bytes,
+// as the page does: a sent pack's notes file named by its own header, none when the door can't place files
+const named = P.notesAtSending(res.plan.notes, { canPlace: client.canPlace(), sent });
+for (const l of named.leftOut) say(P.notesLeftOutWords(l.id) + " (" + l.why + ")");
+const built = await P.buildNotes(named.items, {
+  make: async (item) => (await notesForEntry(item.entry, { name: item.name, get, letters })).bytes,
   digest: sha, onEach: (n, of) => say(P.notesReadingWords(n, of)),
 });
 for (const l of built.leftOut) say(P.notesLeftOutWords(l.id) + " (" + l.why + ")");

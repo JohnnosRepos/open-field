@@ -59,10 +59,13 @@ function codeOfChar(ch) {
   return k >= 0 ? 0x80 + k : -1;
 }
 
-// A text's characters as the letters' codes: a character that has none is folded to its plain form, or to `?`.
+// A text's characters as the letters' codes: a character that has none is folded to its plain form, or to `?`. The text
+// is composed first (NFC), so an accent written as a separate mark joins its letter; a mark that joins none is dropped;
+// a tab is a space.
 export function codesOf(text) {
   const out = [];
-  for (const ch of String(text ?? "")) {
+  for (const ch of String(text ?? "").normalize("NFC").replace(/\t/g, " ")) {
+    if (/^\p{M}$/u.test(ch)) continue;
     const folded = FOLD[ch] ?? ch;
     let whole = true;
     for (const f of folded) if (codeOfChar(f) < 0) whole = false;
@@ -164,7 +167,8 @@ function linesOf(words, adv, first, x0, x1) {
       if (x + gap + atom.w <= x1) { x += gap; line.push({ x, atom }); x += atom.w; prev = atom; continue; }
       // only a word wider than a whole line comes here: it is cut where the line ends
       const room = x1 - x - gap;
-      if (line.length && (room < 8 || atom.a === "dot")) { newLine(); prev = null; queue.unshift(atom); continue; }
+      // a dot or a key cap that does not fit starts a new line (a cap is cut only when it is wider than a whole line)
+      if (line.length && (room < 8 || atom.a === "dot" || atom.a === "key")) { newLine(); prev = null; queue.unshift(atom); continue; }
       const [head, rest] = cutAtom(adv, atom, room);
       x += gap; line.push({ x, atom: head }); x += head.w; prev = head;
       if (rest) { newLine(); prev = null; queue.unshift(rest); }
@@ -234,8 +238,9 @@ class Layout {
   heading(number, title) {
     const top = this.y;
     this.chapters.push({ top: Math.max(0, top - CHAPTER_ABOVE), title });
-    this.runs([{ t: "text", text: number + ". " + title }], { face: 1 });
-    this.ops.push({ kind: "rule", x0: LEFT, x1: RIGHT, y: top + BASE + 6, colour: RULE });
+    const [, after] = this.runs([{ t: "text", text: number + ". " + title }], { face: 1 });
+    // the rule under the heading's last line
+    this.ops.push({ kind: "rule", x0: LEFT, x1: RIGHT, y: after - PITCH + BASE + 6, colour: RULE });
     this.gap();
   }
 

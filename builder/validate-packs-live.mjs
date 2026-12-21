@@ -1352,7 +1352,10 @@ const row = (rows, key) => [rows.base, ...rows.listed, ...rows.others].find((r) 
   const hello = (v) => ({ baseVersion: v, release: v === 85 ? "0.56" : "0.55", canPlace: true, protocol: 3, build: 10, maxWaiting: 128, maxRemovals: 128 });
   const unitBase = (page) => ({ name: "base.pack", size: page.size, sha256: page.sha256, isPack: true });
   const data = listingOf(R2, LATER);
-  const unitOf = (page, more) => [unitBase(page), unitFile("8 tracks.pack", R2, "8 tracks"), unitFile("lfo.pack", N1, "lfo"), { name: "dub.pack", size: 9000, sha256: sha("aa"), isPack: true }, ...more];
+  // each pack file with the name its header gives, as a door of build 9 or later lists it
+  const named = (f, name) => Object.assign(f, { headerName: name });
+  const unitOf = (page, more) => [unitBase(page), named(unitFile("8 tracks.pack", R2, "8 tracks"), "8 tracks"), named(unitFile("lfo.pack", N1, "lfo"), "lfo"),
+    named({ name: "dub.pack", size: 9000, sha256: sha("aa"), isPack: true }, "dub"), ...more];
   const paths = (list) => (list || []).map((n) => n.path).join(",");
 
   // a change of packs under base 85: the packs it adds or updates carry their notes, the others none
@@ -1433,6 +1436,68 @@ const row = (rows, key) => [rows.base, ...rows.listed, ...rows.others].find((r) 
       paths(rs.plan.notes) + " | " + paths(rs.plan.next.notes) + " | " + paths(rs.plan.notesLeft));
   }
 
+  // the name on the unit is the one the pack file's header gives, kept exactly: from the unit's list for a file that
+  // stays, from the bytes sent for one the change sends (made-up header names that differ from the listing's ids)
+  {
+    const odd = (list) => list.map((f) => (f.name === "8 tracks.pack" ? Object.assign(f, { headerName: "8_Tracks" }) : f));
+    const { listing, rows } = rowsFor(data, odd(unitOf(page84, [])), hello(84), page85);
+    const c = P.initialChoices(rows);
+    c.updates.add(P.BASE);
+    c.ticked.add("fx train.pack");
+    const r = P.resolve(rows, c, listing, page85);
+    check("rule 23: a pack that stays: its notes file under its header's name, an underscore and capitals kept", paths(r.plan.notes.filter((n) => n.id === "8 tracks")) === "manuals/8_Tracks.ofn",
+      paths(r.plan.notes));
+    const on = P.notesOnUnit(P.readRows({ listing, base: page85, unit: { hello: hello(85), files: odd(unitOf(page85, [])), placed: [] } }));
+    check("rule 23: the unit panel asks for the header's name too", on.map((n) => n.path).sort().join() === "manuals/8_Tracks.ofn,manuals/lfo.ofn", on.map((n) => n.path).join());
+    const noHeader = P.notesOnUnit(P.readRows({ listing, base: page85, unit: { hello: hello(85), files: unitOf(page85, []).map((f) => Object.assign(f, { headerName: null })), placed: [] } }));
+    check("rule 23: a file whose header wasn't read gets no notes file (its name on the unit isn't known)", noHeader.length === 0);
+    // the pack sent: its header in its bytes
+    const header = (name) => { const b = new Uint8Array(96); b.set(new TextEncoder().encode("OP1FPACK"), 0); b.set(new TextEncoder().encode(name), 40); return b; };
+    check("packFileName: bytes 40 to 55, kept exactly", P.packFileName(header("Fx_Train")) === "Fx_Train" && P.packFileName(header("fifteen letters")) === "fifteen letters" &&
+      P.packFileName(new Uint8Array(40)) === null && P.packFileName(new Uint8Array(96)) === null);
+    const tied = r.plan.notes.filter((n) => n.id === "fx train");
+    const sending = P.notesAtSending(r.plan.notes, { canPlace: true, sent: [{ id: "fx train", data: header("Fx_Train") }] });
+    check("rule 23 when the page sends: a pack sent names its notes file by the header of its bytes",
+      tied.length === 1 && tied[0].fromFile === true && paths(sending.items.filter((n) => n.id === "fx train")) === "manuals/Fx_Train.ofn" && paths(sending.items.filter((n) => n.id === "8 tracks")) === "manuals/8_Tracks.ofn" &&
+      sending.leftOut.length === 0, JSON.stringify(sending));
+    const refused = P.notesAtSending(tied, { canPlace: true, sent: [{ id: "fx train", data: header("fx+train") }] });
+    const missing = P.notesAtSending(tied, { canPlace: true, sent: [] });
+    check("rule 23 when the page sends: a header's name the door's path rule refuses, or no pack file, gives no notes file", refused.items.length === 0 && refused.leftOut[0].id === "fx train" &&
+      missing.items.length === 0 && missing.leftOut.length === 1, JSON.stringify([refused, missing]));
+  }
+
+  // a door that can't place files: no notes planned, whatever base comes, and none sent when the client says it can't
+  {
+    const old = Object.assign(hello(84), { canPlace: false, build: 8 });
+    const { listing, rows } = rowsFor(data, unitOf(page84, []), old, page85);
+    const c = P.initialChoices(rows);
+    c.updates.add(P.BASE);
+    c.ticked.add("fx train.pack");
+    const r = P.resolve(rows, c, listing, page85);
+    check("rule 23: an older door that can't place files, base 84 to 85: no notes in the plan, so the door doesn't refuse the change",
+      r.plan.notes.length === 0 && r.plan.notesLeft.length === 0 && (r.plan.next.notes || []).length === 0 && r.counts.notes === 0 && r.plan.send.some((s) => s.kind === "base"), paths(r.plan.notes));
+    const at85 = rowsFor(data, unitOf(page85, []), Object.assign(hello(85), { canPlace: false }), page85);
+    const c85 = P.initialChoices(at85.rows);
+    c85.ticked.add("fx train.pack");
+    check("rule 23: base 85 behind a door that can't place: none either", P.resolve(at85.rows, c85, at85.listing, page85).plan.notes.length === 0);
+    const placing = P.resolve(rowsFor(data, unitOf(page84, []), hello(84), page85).rows, c, listing, page85);
+    const off = P.notesAtSending(placing.plan.notes, { canPlace: false, sent: [] });
+    check("rule 23 when the page sends: the client says it can't place, every notes file is left out", placing.plan.notes.length === 3 && off.items.length === 0 && off.leftOut.length === 3);
+  }
+
+  // a pack that fills the door's files of one change by itself: it goes without its notes file, which waits for the button
+  {
+    const one = Object.assign(hello(85), { maxWaiting: 1 });
+    const { listing, rows } = rowsFor(data, unitOf(page85, []), one, page85);
+    const c = P.initialChoices(rows);
+    c.ticked.add("fx train.pack");
+    const r = P.resolve(rows, c, listing, page85);
+    check("rule 23 with rule 14: a pack that exactly fills the door's limit goes, its notes left for the button (not sent for the door to refuse)",
+      r.problems.length === 0 && r.plan.send.map((s) => s.id).join() === "fx train" && r.plan.notes.length === 0 && paths(r.plan.notesLeft) === "manuals/fx train.ofn" &&
+      r.plan.next.send.length === 0 && (r.plan.next.notes || []).length === 0 && r.plan.send.length + r.plan.place.length + r.plan.notes.length <= 1,
+      JSON.stringify({ send: r.plan.send.map((s) => s.id), notes: paths(r.plan.notes), left: paths(r.plan.notesLeft), next: r.plan.next.send.map((s) => s.id) }));
+  }
+
   // a pack whose name makes no path the door takes: no notes, the change as it was
   {
     const odd = { id: "odd+pack", author: "someone", status: "listed", categories: ["tools"], description: "made up", repository: "https://github.com/someone/odd", commit: LATER, path: "odd.pack",
@@ -1462,6 +1527,11 @@ const row = (rows, key) => [rows.base, ...rows.listed, ...rows.others].find((r) 
     check("notesToSend: nothing when all are the same", s2.send.length === 0 && s2.same === 3);
     const s3 = P.notesToSend(built.files, [{ path: a.path, error: "refused" }, { path: c.path, missing: true }, { path: d.path, missing: true }], 1);
     check("notesToSend: a file the unit couldn't read is left out; past the door's files, the rest waits", s3.unread.join() === "a" && s3.send.map((f) => f.id).join() === "c" && s3.rest.map((f) => f.id).join() === "d");
+    // a download that never answers: that pack's notes are left out when its time is up, and the others still built
+    const started = Date.now();
+    const stalled = await P.buildNotes(items.slice(0, 2), { make: async (it) => (it.id === "a" ? new Promise(() => {}) : bytesOf(it.id)), digest, time: 60 });
+    check("buildNotes: a pack's notes past their time are left out and named, the next built; the time is 8 seconds", P.NOTES_TIME === 8000 && stalled.files.map((f) => f.id).join() === "b" &&
+      stalled.leftOut.length === 1 && stalled.leftOut[0].id === "a" && /longer than/.test(stalled.leftOut[0].why) && Date.now() - started < 2000, JSON.stringify(stalled.leftOut));
   }
 
   // the real notes file of a listed entry (made-up facts, no manual, no picture), as the page builds it

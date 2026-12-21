@@ -1834,7 +1834,7 @@
     LIKES_NOTE, likesAddress, likeCounts, sendLike, readLiked, likeAfter, likeWords, likeKey,
     isStage, betaTab, betaFrom, betaCountWords, betaMatches, betaMatchWords, betaFromHash, reportLink, entryForSha,
     bundleHash, bundleFromHash, tryHash, tryFromHash, bundleName, nameKept, inOrder, shareWords, suggestLink, MAKE_HASH, BUNDLE_NAME_MOST, BUNDLE_PACKS_MOST } from "./catalog.mjs";
-  import { notesForEntry, browserPicturePixels } from "./unit-notes.mjs";
+  import { notesForEntry } from "./unit-notes.mjs";
 
   const $ = (id) => document.getElementById(id);
   const FW = window.openFieldFirmware;               // the firmware this page is for, from the install's own script
@@ -1917,7 +1917,7 @@
   function notesBytes(item) {
     if (notesBuilt.has(item.entry)) return notesBuilt.get(item.entry);
     const coming = (async () => {
-      const n = await notesForEntry(item.entry, { name: item.name, picturePixels: browserPicturePixels, letters: await unitLetters() });
+      const n = await notesForEntry(item.entry, { name: item.name, letters: await unitLetters() });
       for (const p of n.pictures) if (p.error) say("the unit's manual of " + item.id + ": " + p.path + " left out (" + p.error + ")");
       if (n.manual && n.manual.error) say("the unit's manual of " + item.id + ": its facts alone (" + n.manual.error + ")");
       return n.bytes;
@@ -4419,10 +4419,6 @@
         say((p.entry.followed ? "took " + p.to + " as the page checked it when it opened, from " : "downloaded " + p.to + " from ") + got.from + (p.entry.followed ? "" : ": its size and SHA-256 are the listing's"), "ok");
         placeFiles.push({ path: p.to, data: got.bytes, sha256: D.hexBytes(got.sha256), id: p.id });
       }
-      // rule 23: the notes files that ride, built here; one that can't be built is left out, named in the log, and the
-      // change goes on. Those the first go had no room for wait for the unit panel's button
-      for (const n of plan.notesLeft || []) say("no room in this change for the notes file of " + n.id + ": the line under your OP-1's details sends it afterwards");
-      if ((plan.notes || []).length) for (const f of await buildNotesFor(plan.notes, "asksSay")) placeFiles.push({ path: f.path, data: f.data, sha256: D.hexBytes(f.sha256), id: f.id });
       for (const f of only || []) placeFiles.push({ path: f.path, data: f.data, sha256: D.hexBytes(f.sha256), id: f.id });
       for (const s of plan.send) {
         let bytes;
@@ -4439,6 +4435,15 @@
         }
         // a picked file's record names no id: the page knows no listing entry for it, so it never names it as one later
         sent.push({ name: s.name, data: bytes, sha256: D.hexBytes(s.sha256), id: s.kind === P.ACTION.picked ? null : s.id, version: s.version });
+      }
+      // rule 23: the notes files that ride, built here, once the pack files are here (a pack sent names its notes file
+      // by its own header), and only when the door places files; one that can't be built is left out, named in the log,
+      // and the change goes on. Those the first go had no room for wait for the unit panel's button
+      for (const n of plan.notesLeft || []) say("no room in this change for the notes file of " + n.id + ": the line under your OP-1's details sends it afterwards");
+      if ((plan.notes || []).length) {
+        const named = P.notesAtSending(plan.notes, { canPlace: client.canPlace(), sent });
+        for (const l of named.leftOut) say(P.notesLeftOutWords(l.id) + " (" + l.why + ")");
+        if (named.items.length) for (const f of await buildNotesFor(named.items, "asksSay")) placeFiles.push({ path: f.path, data: f.data, sha256: D.hexBytes(f.sha256), id: f.id });
       }
     } catch (e) { $("asksSay").textContent = ""; setMoment(momentFor()); $("barProblem").textContent = (e.message || e) + ". Nothing was sent."; return; }
     // the record keeps the rest by its ids (rule 14): a page reloaded across the restart still sends it; and the line each

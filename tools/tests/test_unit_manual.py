@@ -81,6 +81,10 @@ a fenced line
 """
 CARDS = 5
 
+# A made-up manual: one chapter whose title wraps onto a second line, and eighty key caps with no space between them.
+WRAP = ("# made-up\n\nThe lead.\n\n## A chapter title long enough to wrap onto a second line of the unit's screen, made up"
+        " for this test\n\n" + "`a`" * 80 + "\n")
+
 SCRIPT = r"""
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -102,8 +106,11 @@ const tree = R.readManual(manual.toString("utf8"), "manual.md");
 const layout = M.layoutManual(tree, letters, pictures);
 let large = "";
 try { M.notesFile({ ...facts, name: "too-large", manual: "word ".repeat(300000) }, letters); } catch (e) { large = String(e.message); }
+// a chapter title that wraps, and a row of key caps with no space between them
+put("wrap.ofn", M.notesFile({ ...facts, manual: job.wrap, manualPath: "manual.md" }, letters));
+const marks = { joined: M.codesOf("Cafe\u0301 nai\u0308ve"), lone: M.codesOf("\u0301x\u0308"), tab: M.codesOf("a\tb") };
 writeFileSync(join(job.out, "said.json"), JSON.stringify({ cards: tree.cards.length, chapters: layout.chapters,
-  version: M.UNIT_MANUAL_LAYOUT, codes: M.codesOf("a\u00e9\u2192\u2026\u2264\u00a0\u{1F3B9}"), large }));
+  version: M.UNIT_MANUAL_LAYOUT, codes: M.codesOf("a\u00e9\u2192\u2026\u2264\u00a0\u{1F3B9}"), large, marks }));
 """
 
 
@@ -117,7 +124,7 @@ class AManualOnTheUnit(unittest.TestCase):
         cls.manual_path = os.path.join(cls.folder, "manual.md")
         with open(cls.manual_path, "w", encoding="utf-8", newline="\n") as f:
             f.write(MANUAL)
-        job = json.dumps({"builder": BUILDER, "manual": cls.manual_path, "out": cls.folder})
+        job = json.dumps({"builder": BUILDER, "manual": cls.manual_path, "out": cls.folder, "wrap": WRAP})
         done = subprocess.run([node, "--input-type=module", "-e", SCRIPT, job], capture_output=True, text=True,
                               timeout=120)
         if done.returncode:
@@ -290,6 +297,29 @@ class AManualOnTheUnit(unittest.TestCase):
         self.assertEqual((notes["height"], notes["tag"], notes["letters_version"], notes["cover"]), (0, 0, 0, 0xFF))
         self.assertEqual((notes["author"], notes["pack_version"]), ("someone", 7))
         self.assertEqual(notes["size"], 256)
+
+    def test_an_accent_written_as_a_mark_joins_its_letter_and_a_tab_is_a_space(self):
+        marks = self.said["marks"]
+        self.assertEqual(marks["joined"], [ord(c) for c in "Caf\u00e9 na\u00efve"])
+        self.assertEqual(marks["lone"], [0x78])                          # a mark that joins no letter is dropped
+        self.assertEqual(marks["tab"], [0x61, 0x20, 0x62])
+
+    def test_a_wrapped_chapter_title_has_its_rule_under_its_last_line(self):
+        notes = unit_notes.read(os.path.join(self.folder, "wrap.ofn"))
+        title = [op for op in notes["ops"] if op[0] == "text" and op[3] == 1 and "about" not in unit_notes.letters.decode(op[5])]
+        self.assertGreaterEqual(len(title), 2)                          # it wraps
+        rule = [op for op in notes["ops"] if op[0] == "rule"][-1]
+        self.assertEqual(rule[3], max(op[2] for op in title) + 6)
+        self.assertFalse([op for op in title if op[2] > rule[3]])       # no line of it below its rule
+
+    def test_a_row_of_key_caps_never_ends_past_the_text_s_right_edge(self):
+        notes = unit_notes.read(os.path.join(self.folder, "wrap.ofn"))
+        caps = [op for op in notes["ops"] if op[0] == "frame"]
+        self.assertEqual(len(caps), 80)                                 # every cap, none cut
+        self.assertTrue(all(op[3] <= RIGHT for op in caps), max(op[3] for op in caps))
+        self.assertGreater(len({op[2] for op in caps}), 1)              # on more than one line
+        letters = [op for op in notes["ops"] if op[0] == "text" and op[3] == 2]
+        self.assertEqual("".join(unit_notes.letters.decode(op[5]) for op in letters), "a" * 80)
 
     def test_a_file_past_the_unit_s_most_is_refused_by_name(self):
         self.assertIn("too-large", self.said["large"])
