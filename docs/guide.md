@@ -178,7 +178,7 @@ The descriptions and the manuals come from the install page. It sends them with 
 
 ### Reading a manual
 
-The first screen names the pack and its chapters. From there:
+The first screen names the pack and says how many chapters its manual has. From there:
 
 - **T2** and **T3** go a page down and up, **T1** and **T4** to the chapter before and after.
 - The **blue** or the **red** knob moves a line at a time.
