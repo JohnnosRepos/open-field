@@ -1343,5 +1343,130 @@ const row = (rows, key) => [rows.base, ...rows.listed, ...rows.others].find((r) 
       ended(0, { asked: false, notTaken: true }), ended(5), ended(6), ended(7), ended(8), ended(9), ended(10), null].some((o) => P.untouchedAfter(o)));
 }
 
+// ---------- 12. rule 23: the packs' notes files for the unit (made-up bases 84 and 85, made-up units) ----------
+
+{
+  const sha = (b) => b.repeat(32);
+  // made-up bases: the page's of version 84 or 85, and the unit's own file of either, by the version its hello says
+  const page84 = { sha256: sha("84"), size: 130000, version: 84, release: "0.55" }, page85 = { sha256: sha("85"), size: 131000, version: 85, release: "0.56" };
+  const hello = (v) => ({ baseVersion: v, release: v === 85 ? "0.56" : "0.55", canPlace: true, protocol: 3, build: 10, maxWaiting: 128, maxRemovals: 128 });
+  const unitBase = (page) => ({ name: "base.pack", size: page.size, sha256: page.sha256, isPack: true });
+  const data = listingOf(R2, LATER);
+  const unitOf = (page, more) => [unitBase(page), unitFile("8 tracks.pack", R2, "8 tracks"), unitFile("lfo.pack", N1, "lfo"), { name: "dub.pack", size: 9000, sha256: sha("aa"), isPack: true }, ...more];
+  const paths = (list) => (list || []).map((n) => n.path).join(",");
+
+  // a change of packs under base 85: the packs it adds or updates carry their notes, the others none
+  {
+    const { listing, rows } = rowsFor(data, unitOf(page85, []), hello(85), page85);
+    const c = P.initialChoices(rows);
+    c.ticked.add("fx train.pack");
+    const r = P.resolve(rows, c, listing, page85);
+    check("rule 23: base 85 on the unit, fx train added: its notes ride, no other's", paths(r.plan.notes) === "manuals/fx train.ofn" && r.counts.notes === 1 && r.plan.notes[0].id === "fx train" && r.plan.notes[0].entry.id === "fx train",
+      paths(r.plan.notes));
+    c.updates.add("lfo.pack");
+    const r2 = P.resolve(rows, c, listing, page85);
+    check("rule 23: an update carries its notes too", r2.plan.notes.map((n) => n.path).sort().join() === "manuals/fx train.ofn,manuals/lfo.ofn" && r2.counts.notes === 2, paths(r2.plan.notes));
+    // a pack taken off gets none
+    const off = P.initialChoices(rows);
+    off.ticked.delete("8 tracks.pack");
+    off.ticked.add("fx train.pack");
+    const r5 = P.resolve(rows, off, listing, page85);
+    check("rule 23: a pack that comes off gets none", paths(r5.plan.notes) === "manuals/fx train.ofn" && r5.plan.remove.includes("8 tracks.pack"));
+    const r3 = P.resolve(rows, P.initialChoices(rows), listing, page85);
+    check("rule 23: nothing changed, nothing rides", !P.planWaits(r3) && r3.plan.notes.length === 0 && r3.counts.notes === 0);
+    // a file picked on the computer: the listing doesn't know its file, so it brings none
+    const pick = { file: "fx train.pack", name: "fx train", version: 12, size: 5000, sha256: sha("cd"), needs: ["base"], data: new Uint8Array(5000) };
+    const r4 = P.resolve(rows, P.initialChoices(rows), listing, page85, [pick]);
+    check("rule 23: a picked file brings no notes", r4.plan.send.length === 1 && r4.plan.notes.length === 0);
+    // the unit panel: its line and button by what hash 02 found
+    const found = [{ path: "manuals/8 tracks.ofn", size: 4000 }, { path: "manuals/lfo.ofn", missing: true }];
+    const w = P.notesUnitWords(rows, found);
+    check("rule 23: the unit panel's line counts the listed packs on the unit (not dub)", P.notesShown(hello(85)) && w.line === "descriptions and manuals on your OP-1: 1 of 2 packs" && w.button === "send the rest",
+      JSON.stringify(w));
+    const all = P.notesUnitWords(rows, [...found.slice(0, 1), { path: "manuals/LFO.ofn", size: 10 }]);
+    check("rule 23: all there: look for newer manuals", all.line === "descriptions and manuals on your OP-1: 2 of 2 packs" && all.button === "look for newer manuals");
+    check("rule 23: the words while it works, when nothing is newer, and a file left out", P.notesReadingWords(12, 38) === "reading manuals… 12 of 38" &&
+      P.NOTES_WORDS.nothingNewer === "nothing newer: your OP-1 has them all" && P.NOTES_WORDS.summary === "with their descriptions and manuals for the unit" &&
+      P.notesLeftOutWords("lfo") === "no manual sent for lfo: it could not be read" && P.notesLineWords(31, 38) === "descriptions and manuals on your OP-1: 31 of 38 packs");
+  }
+
+  // under base 84: none, and no line on the unit panel
+  {
+    const { listing, rows } = rowsFor(data, unitOf(page84, []), hello(84), page84);
+    const c = P.initialChoices(rows);
+    c.ticked.add("fx train.pack");
+    c.updates.add("lfo.pack");
+    const r = P.resolve(rows, c, listing, page84);
+    check("rule 23: base 84 on the unit and the page's 84: a change of packs carries no notes", r.plan.send.length === 2 && r.plan.notes.length === 0 && r.counts.notes === 0);
+    check("rule 23: no line on the unit panel under base 85", !P.notesShown(hello(84)) && !P.notesShown(Object.assign(hello(85), { canPlace: false })) && !P.notesShown(null));
+  }
+
+  // a base update from 84 to 85: the notes of every listed pack on the unit after the change, none for dub
+  {
+    const { listing, rows } = rowsFor(data, unitOf(page84, []), hello(84), page85);
+    check("the made-up unit's base 84 has an update out to 85", P.updateOffered(rows.base));
+    const c = P.initialChoices(rows);
+    c.updates.add(P.BASE);
+    c.ticked.add("fx train.pack");
+    const r = P.resolve(rows, c, listing, page85);
+    const ids = r.plan.notes.map((n) => n.id).sort().join(",");
+    check("rule 23: base 84 to 85: every listed pack on the unit after the change gets its notes (moved, added, kept), dub none",
+      r.baseComes && ids === "8 tracks,fx train,lfo" && r.counts.notes === 3 && !r.plan.notes.some((n) => n.id === "dub") && r.plan.notesLeft.length === 0, ids);
+    // the door's caps: a made-up door of 2 files in one change. The base goes first; fx train and its notes (two files)
+    // don't fit beside it and go in the second go together; 8 tracks' notes take the room left beside the base, lfo's
+    // (lfo kept as it is: a file of its own) find none and are named in notesLeft, never a problem
+    const small = rowsFor(data, unitOf(page84, []), Object.assign(hello(84), { maxWaiting: 2 }), page85);
+    const cs = P.initialChoices(small.rows);
+    cs.updates.add(P.BASE);
+    cs.ticked.add("fx train.pack");
+    const rs = P.resolve(small.rows, cs, small.listing, page85);
+    check("rule 23 with rule 14: a notes file counts against the door's files and goes in its pack's go", rs.problems.length === 0 &&
+      rs.plan.send.map((s) => s.kind).join() === "base" && paths(rs.plan.notes) === "manuals/8 tracks.ofn" && paths(rs.plan.notesLeft) === "manuals/lfo.ofn" &&
+      rs.plan.next.send.map((s) => s.id).join() === "fx train" && paths(rs.plan.next.notes) === "manuals/fx train.ofn" && rs.counts.notes === 2,
+      paths(rs.plan.notes) + " | " + paths(rs.plan.next.notes) + " | " + paths(rs.plan.notesLeft));
+  }
+
+  // a pack whose name makes no path the door takes: no notes, the change as it was
+  {
+    const odd = { id: "odd+pack", author: "someone", status: "listed", categories: ["tools"], description: "made up", repository: "https://github.com/someone/odd", commit: LATER, path: "odd.pack",
+      sha256: sha("0d"), bytes: 3000, version: 1, firmware: OS, places: 1, needs: ["base"], folders: [] };
+    const { listing, rows } = rowsFor(listingOf(R2, LATER, [odd]), unitOf(page85, []), hello(85), page85);
+    const c = P.initialChoices(rows);
+    const k = rows.listed.find((x) => x.entry.id === "odd+pack");
+    if (k) c.ticked.add(k.key);
+    const r = P.resolve(rows, c, listing, page85);
+    check("rule 23: a name the door's path refuses gets no notes file; the pack still goes", !!k && r.plan.send.some((s) => s.id === "odd+pack") && r.plan.notes.length === 0);
+  }
+
+  // building: a file that can't be built is left out, the others go on; the button's pass sends only what differs
+  {
+    const digest = (b) => createHash("sha256").update(b).digest("hex");
+    const items = [{ key: "a.pack", id: "a", path: "manuals/a.ofn" }, { key: "b.pack", id: "b", path: "manuals/b.ofn" }, { key: "c.pack", id: "c", path: "manuals/c.ofn" }, { key: "d.pack", id: "d", path: "manuals/d.ofn" }];
+    const bytesOf = (id) => new TextEncoder().encode("OFN1 made up " + id);
+    const seen = [];
+    const built = await P.buildNotes(items, { make: async (it) => { if (it.id === "b") throw new Error("the manual could not be read"); return bytesOf(it.id); }, digest, onEach: (n, of) => seen.push(n + "/" + of) });
+    check("buildNotes: a file that fails to build is left out and named, the others built", built.files.map((f) => f.id).join() === "a,c,d" && built.leftOut.length === 1 && built.leftOut[0].id === "b" &&
+      seen.join() === "1/4,2/4,3/4,4/4" && built.files[0].sha256 === digest(bytesOf("a")));
+    const same = (f) => ({ path: f.path, size: f.data.length, sha256: f.sha256.toUpperCase() });
+    const [a, c, d] = built.files;
+    const s1 = P.notesToSend(built.files, [same(a), { path: c.path, missing: true }, { path: d.path, size: d.data.length, sha256: sha("ee") }]);
+    check("notesToSend: only what is missing or differs", s1.send.map((f) => f.id).join() === "c,d" && s1.same === 1 && s1.unread.length === 0 && s1.rest.length === 0);
+    const s2 = P.notesToSend(built.files, built.files.map(same));
+    check("notesToSend: nothing when all are the same", s2.send.length === 0 && s2.same === 3);
+    const s3 = P.notesToSend(built.files, [{ path: a.path, error: "refused" }, { path: c.path, missing: true }, { path: d.path, missing: true }], 1);
+    check("notesToSend: a file the unit couldn't read is left out; past the door's files, the rest waits", s3.unread.join() === "a" && s3.send.map((f) => f.id).join() === "c" && s3.rest.map((f) => f.id).join() === "d");
+  }
+
+  // the real notes file of a listed entry (made-up facts, no manual, no picture), as the page builds it
+  {
+    const { notesForEntry } = await import("./unit-notes.mjs");
+    const letters = JSON.parse(readFileSync(join(here, "unit-letters.json"), "utf8"));
+    const { listing } = rowsFor(data, [], hello(85), page85);
+    const entry = listing.offered.get("fx train");
+    const n = await notesForEntry(entry, { name: "fx train", letters });
+    check("notesForEntry: the path rule 23 plans, a file of OFN1", n.path === P.notesPath("fx train") && String.fromCharCode(...n.bytes.subarray(0, 4)) === "OFN1" && n.manual === null);
+  }
+}
+
 console.log((failed ? "FAILED: " : "OK: ") + passed + " passed, " + failed + " failed");
 process.exitCode = failed ? 1 : 0;
