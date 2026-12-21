@@ -13,8 +13,8 @@
 //     ago, the part and where, why in plain words; for a sound reason the moment's block as one bar with the guard's
 //     line and its rows (the switched part red, with what it was before); for memory what it asked, what was free and
 //     who held the most; below, the older events, a line each. Base 85: an event of a part switched off whose pack
-//     has nothing off any more that could come back says BACK ON in grey beside its time (the newest, left of its time;
-//     an older one, at its line's right end), so that the history does not look current.
+//     has nothing off any more that could come back says BACK ON in grey beside its time (the newest, right of its time,
+//     which is when it went off: "58 SEC AGO  BACK ON"; an older one, at its line's right end), so that the history does not look current.
 //   YOUR SOUND: the stack of the sound in play, the whole block as one bar of the rows' segments (the unit's parts
 //     grey, the packs' blue, a part that is off red), the guard's line and FREE; then a row a part, largest first.
 //   PACKS BY SOUND, BY SCREEN, BY MEMORY: two totals (SOUND: the unit's own share and the packs', a tick at the peak;
@@ -867,9 +867,10 @@ static void paint_happened(u16* fb, u32 kept) {
     recolour(fb, 0, 40, 476, 16, WHITE, BLACK);
     if (s.chosen == 0) fill(fb, 0, 3, 3, 18, WHITE);
     u32 now = seconds_now();
-    u32 ago = (u32)(ago_text(t, now > e->seconds ? now - e->seconds : 0u) - t);   // its characters
-    text_right(fb, 472, 6, t, GREY_L);
-    if (event_back(e)) text_right(fb, 472 - (int)ago * 6 - 6, 6, "BACK ON", GREY);   // base 85: left of its time, a space between
+    ago_text(t, now > e->seconds ? now - e->seconds : 0u);
+    int back = event_back(e) ? 7 * 6 + 12 : 0;          // base 85: BACK ON right of its time, two spaces between
+    text_right(fb, 472 - back, 6, t, GREY_L);
+    if (back) text_right(fb, 472, 6, "BACK ON", GREY);
     fill(fb, 0, 58, WIDE, 1, GREY_D);
     int y = HAPPENED_INFO;
     u32 sw = sound ? switched_row(e) : rows, most = 1;
