@@ -502,7 +502,7 @@ Each entry prints `ok` or `REFUSED` with a reason; exit code `0` means all check
 
 ## What is held, and what is not
 
-The catalog enforces global uniqueness (case-insensitive) for pack `id`s and disk-mode folder names/places. Folder names cannot collide with reserved directories: `synth`, `drum`, `tapes`, `mixdown` (stock), `packs` (loader), or `logs` (base).
+The catalog enforces global uniqueness (case-insensitive) for pack `id`s and disk-mode folder names/places. Folder names cannot collide with reserved directories: `synth`, `drum`, `tapes`, `mixdown` (stock), `packs` (loader), `logs` (base), or `manuals` (base, for the descriptions and manuals the install page sends).
 
 Keybindings are not reserved in the catalog; if two packs claim the same key combination, their authors coordinate directly.
 

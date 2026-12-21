@@ -1745,11 +1745,20 @@ class TheListingAsAWhole(unittest.TestCase):
         self.assertIn("its folder's name 'Notes' is held by 'tester'", said)
 
     def test_a_folder_never_takes_a_name_the_disk_mode_shows_already(self):
-        for taken in ("synth", "Packs", "fx"):
+        for taken in ("synth", "Packs", "fx", "manuals", "Manuals"):
             with self.subTest(name=taken):
                 said, in_order = run(listing(entry_for(pack(), folders=[{"name": taken, "place": "mine"}])))
                 self.assertFalse(in_order)
                 self.assertIn("its folder's name %r is" % taken, said)
+
+    def test_a_folder_never_takes_manuals_as_its_name_or_its_place(self):
+        for part, other in (("name", "place"), ("place", "name")):
+            with self.subTest(part=part):
+                said, in_order = run(listing(entry_for(pack(), folders=[{part: "manuals", other: "mine"}])))
+                self.assertFalse(in_order)
+                self.assertIn("its folder's %s 'manuals' is the base's" % part, said)
+        with self.assertRaisesRegex(ValueError, "'manuals' is the base's"):
+            pb.folders_of_card("tester", [{"name": "manuals"}])
 
     def test_fx_and_lfo_are_kept_for_the_packs_fx_train_and_lfo(self):
         for kept, part, other in (("lfo", "name", "place"), ("LFO", "name", "place"), ("fx", "place", "name"), ("Fx", "place", "name")):
