@@ -33,7 +33,7 @@ extern "C" void op1f_packs_ask_open(unsigned from_settings) OP1F_NAMED("op1f_pac
 // The presses the page hands on, from its frame work on the display thread (never from the key thread): blue press,
 // grey press, red press on the chosen pack, and T4. packs_open_manual is the manual reader's (build_b85_reader.cpp);
 // packs_mark (a mark for removal put on or taken off) and packs_remove_marked (the marked files handed to the door,
-// op1f_door_ask_remove of module/build_r4c_door.h) are build_b85_packs.cpp's; packs_pin is empty there until the pins.
+// op1f_door_ask_remove of module/build_r4c_door.h) are build_b85_packs.cpp's; packs_pin is build_b85_state.cpp's.
 extern "C" void packs_open_manual(unsigned index) OP1F_NAMED("packs_open_manual");
 extern "C" void packs_pin(unsigned index) OP1F_NAMED("packs_pin");
 extern "C" void packs_mark(unsigned index) OP1F_NAMED("packs_mark");
@@ -44,8 +44,8 @@ extern "C" void packs_remove_marked() OP1F_NAMED("packs_remove_marked");
 extern "C" void op1f_packs_back() OP1F_NAMED("op1f_packs_back");
 extern "C" int op1f_packs_is_open() OP1F_NAMED("op1f_packs_is_open");
 
-// The manual reader (module/build_b85_reader.cpp), for the units that come next (the shortcut, the pins, the state
-// file). Display thread, from frame work.
+// The manual reader (module/build_b85_reader.cpp), for the shortcut, the pins and the state file. Display thread, from
+// frame work.
 //   op1f_reader_open   reads the notes file of the pack `name` (user/pf/manuals/<name>.ofn) and shows its manual at
 //                      `place` px down its layout (held inside it), or its first screen for -1; over PACKS or any
 //                      screen. A file that is refused opens nothing (op1f_reader_note says why for PACKS).
@@ -63,6 +63,36 @@ extern "C" int op1f_reader_place() OP1F_NAMED("op1f_reader_place");
 extern "C" void op1f_reader_close() OP1F_NAMED("op1f_reader_close");
 extern "C" const char* op1f_reader_note(const char* name) OP1F_NAMED("op1f_reader_note");
 extern "C" void op1f_reader_frame(unsigned short* fb) OP1F_NAMED("op1f_reader_frame");
+//   op1f_reader_keep   the place kept for the manual of `name` (the state file's, at the start).
+//   op1f_reader_kept   the place kept for it, -1 (its first screen) when none.
+extern "C" void op1f_reader_keep(const char* name, int place) OP1F_NAMED("op1f_reader_keep");
+extern "C" int op1f_reader_kept(const char* name) OP1F_NAMED("op1f_reader_kept");
+
+// PACKS closed (the shortcut), at its next frame work; whether a pack of the name is listed: 1 yes, 0 no, -1 the folder
+// was never listed (a listing is asked). The display thread.
+extern "C" void op1f_packs_close() OP1F_NAMED("op1f_packs_close");
+extern "C" int op1f_packs_has(const char* name) OP1F_NAMED("op1f_packs_has");
+
+// The shortcut, the pins and the state file (module/build_b85_state.cpp).
+//   op1f_manuals_key        from the cards unit's key path (module/build_r6d_cards.cpp), before the top page and the
+//                           packs: a key's down or up or a knob's turn (OP1F_DOWN, OP1F_DOWN_SHIFT, OP1F_UP, OP1F_TURN),
+//                           the base's frame clock (op1f_ms) and whether the base's top page is asked for or up. Not 0:
+//                           the event is the shortcut's (COM under help) and reaches nothing else. The key thread.
+//   op1f_manuals_frame      its frame work, from op1f_packs_frame, before the reader's.
+//   op1f_manuals_setting    the setting MANUAL KEY (OP1F_MANUALS_ values); _set changes it (the options unit's frame work).
+//   op1f_manuals_pinned     1 when the manual of `name` is pinned; op1f_manuals_pins the count.
+//   op1f_manuals_pin        pins or unpins the manual of `name` (its place): 1 pinned now, 0 not any more, -1 refused.
+//   op1f_manuals_pin_step   the grey turn: the pin `by` on from the manual `from` (the first pin from one not pinned),
+//                           passing over pins gone; its name, place, rank from 1 and the count there; 0 when none.
+enum { OP1F_MANUALS_PINS = 16, OP1F_MANUALS_SHIFT_TWICE = 0, OP1F_MANUALS_HELP_COM = 1, OP1F_MANUALS_OFF = 2 };
+extern "C" int op1f_manuals_key(unsigned what, unsigned key, unsigned ms, unsigned top_up) OP1F_NAMED("op1f_manuals_key");
+extern "C" void op1f_manuals_frame() OP1F_NAMED("op1f_manuals_frame");
+extern "C" unsigned op1f_manuals_setting() OP1F_NAMED("op1f_manuals_setting");
+extern "C" void op1f_manuals_setting_set(unsigned value) OP1F_NAMED("op1f_manuals_setting_set");
+extern "C" int op1f_manuals_pinned(const char* name) OP1F_NAMED("op1f_manuals_pinned");
+extern "C" unsigned op1f_manuals_pins() OP1F_NAMED("op1f_manuals_pins");
+extern "C" int op1f_manuals_pin(const char* name, int place) OP1F_NAMED("op1f_manuals_pin");
+extern "C" const char* op1f_manuals_pin_step(const char* from, int by, int* place, unsigned* rank, unsigned* there) OP1F_NAMED("op1f_manuals_pin_step");
 
 #ifndef OP1F_HOST
 // The firmware's file calls, the same the door uses (module/build_r4c_door.cpp says how each was read). Display thread.

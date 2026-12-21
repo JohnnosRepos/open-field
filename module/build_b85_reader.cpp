@@ -22,8 +22,10 @@
 // PG DN and T3 PG UP 190 px, T4 NEXT the next chapter, a turn of the blue or the red knob 19 px a step; from the first
 // screen T2, T4 or a turn down opens the layout at its top, and T3, T1 or a turn up at the top goes back to it. The
 // place never passes the layout's end (the last window ends at its height) nor its start. The ochre press goes back to
-// PACKS, the same pack chosen; the grey press is handed on (packs_pin). A screen key (tempo, synth, drum, tape, mixer,
-// the sequencer, COM) closes the page and goes on to the unit; shift passes; everything else is the page's.
+// PACKS, the same pack chosen; the grey press pins or unpins the manual shown (op1f_manuals_pin of
+// module/build_b85_state.cpp) and the grey turn goes to the next or the previous pinned manual at its own place
+// (op1f_manuals_pin_step), each said by a small line at the top right for FLASH_MS. A screen key (tempo, synth, drum,
+// tape, mixer, the sequencer, COM) closes the page and goes on to the unit; shift passes; everything else is the page's.
 //
 // The place in each manual is kept while the unit is on (PLACES_KEPT names; the oldest one gives way), and opening a
 // manual again shows it where it was left. op1f_reader_open, _is_open, _name, _place and _close (module/build_b85_packs.h)
@@ -431,7 +433,8 @@ static const char AGAIN[] = "SEND THE MANUALS AGAIN FROM THE INSTALL PAGE";
 static const char OPENING[] = "OPENING THE MANUAL...";
 enum { SLICE = 65536, PLACES_KEPT = 16, KNOB_BLUE = 0, KNOB_OCHRE = 1, KNOB_GREY = 2, KNOB_RED = 3, KEY_T1 = 6, KEY_T2 = 7,
        KEY_T3 = 8, KEY_T4 = 9, CLICK0 = 54, STEP_SHIFT = 12, KEY_TAKEN = 0, KEY_CLOSES = 1, KEY_PASSES = 2, KEY_SHIFT = 38,
-       TITLE_Y = 30, TITLE_H = 30, CHAPTERS_Y = 64, COVER_TOP = 78, LEGEND_Y = 184, PILL_Y = 201, PILL_H = 21, PILL_W = 74 };
+       TITLE_Y = 30, TITLE_H = 30, CHAPTERS_Y = 64, COVER_TOP = 78, LEGEND_Y = 184, PILL_Y = 201, PILL_H = 21, PILL_W = 74,
+       FLASH_MS = 1000, FLASH_RIGHT = 468, FLASH_Y = 4 };
 enum { R_IDLE = 0, R_BLOCK = 1, R_READING = 2 };
 
 #define C(r, g, b) ((u16)OP1F_COLOUR(r, g, b))
@@ -440,7 +443,7 @@ static const u16 OCHRE = C(0x8a, 0x65, 0x3c), OCHRE_L = C(0xad, 0x89, 0x59);
 static const u16 GREY = C(0xa2, 0xa4, 0xa6), GREY_L = C(0xcd, 0xd0, 0xc2), GREY_D = C(0x5b, 0x66, 0x70);
 static const u16 RED = C(0xe5, 0x28, 0x17), WHITE = C(0xff, 0xff, 0xff), TRACK = C(0x26, 0x2c, 0x31), BLACK = 0;
 
-struct Counts { volatile u32 t1, t2, t3, t4, scroll, ochre_click, grey_click; };
+struct Counts { volatile u32 t1, t2, t3, t4, scroll, ochre_click, grey_click, grey_turn; };
 struct Kept { char name[NAME_ROOM]; i32 place; u32 used; };
 
 static struct {
@@ -465,10 +468,13 @@ static struct {
     i32 place, cached_place;
     void* document;
     Counts k;
-    u32 t1_t, t2_t, t3_t, t4_t, scroll_t, ochre_t, grey_t;
-    i32 scroll_raw;
+    u32 t1_t, t2_t, t3_t, t4_t, scroll_t, ochre_t, grey_t, grey_turn_t;
+    i32 scroll_raw, grey_raw;
     u32 clock;
     Kept kept[PLACES_KEPT];
+    u32 switching;                   // another manual asked over this one: the top page stays up meanwhile
+    char flash[40];                  // the small line at the top right (a pin, the grey turn), until flash_until
+    u32 flash_until, flash_waits;    // flash_waits: shown from the next manual's opening
 } r;
 
 static u8* file_bytes() { return r.block + CACHE_BYTES; }
@@ -532,6 +538,13 @@ extern "C" void op1f_reader_open(const char* name, int place) {
     r.asked_index = 0xffffffffu;
     r.asked = 1;
 }
+extern "C" void op1f_reader_keep(const char* name, int place) {
+    if (name && name[0]) keep_place(name, place < 0 ? FIRST_SCREEN : place);
+}
+extern "C" int op1f_reader_kept(const char* name) {
+    Kept* k = name ? kept_of(name) : 0;
+    return k ? k->place : FIRST_SCREEN;
+}
 extern "C" int op1f_reader_is_open() { return r.open ? 1 : 0; }
 extern "C" const char* op1f_reader_name() { return r.open ? r.name : 0; }
 extern "C" int op1f_reader_place() { return r.open ? r.place : FIRST_SCREEN; }
@@ -556,6 +569,7 @@ static int keys(const Op1fInput* e) {
     Counts* k = &r.k;
     if (e->what == (u32)OP1F_TURN) {
         if (e->key == (u32)KNOB_BLUE || e->key == (u32)KNOB_RED) k->scroll = k->scroll + (u32)e->turn;
+        else if (e->key == (u32)KNOB_GREY) k->grey_turn = k->grey_turn + (u32)e->turn;
     } else if (e->what == (u32)OP1F_DOWN || e->what == (u32)OP1F_DOWN_SHIFT) {
         if (e->key == (u32)KEY_T1) k->t1 = k->t1 + 1u;
         else if (e->key == (u32)KEY_T2) k->t2 = k->t2 + 1u;
@@ -682,16 +696,17 @@ static void refuse(const char* note, const char* why) {
     op1f_log(2, LOG_FILE, 1, "reader: the manual of '%s' is not shown: %s", r.name, why);
     stop_reading();
     note_for(r.name, note);
+    if (r.switching) { r.switching = 0; r.flash_waits = 0; op1f_top_close_of(r.document); }   // the page kept up for it goes
 }
 
 static void start_reading() {
     r.asked = 0;
     stop_reading();
-    if (r.open) {                                                // another manual over this one: the block is read anew
-        r.open = 0;
+    if (r.open) {                                                // another manual over this one: the block is read anew,
+        r.open = 0;                                              // the top page kept up (no flash of the screen under it)
         keep_place(r.name, r.place);
         say_none();
-        op1f_top_close_of(r.document);
+        r.switching = op1f_top_is(r.document) != 0 ? 1u : 0u;
     }
     copy_name(r.name, r.asked_name);
     r.from_packs = r.asked_from_packs;
@@ -740,7 +755,10 @@ static void go_on_reading() {
     if (why) { refuse(CANNOT, why); return; }
     if (load16(d + 6) != (u32)OP1F_LETTERS_VERSION) { refuse(AGAIN, "it was laid out for other letters"); return; }
     if (load32(d + 28) == 0 || load32(d + 20) == 0) { refuse(CANNOT, "the file holds no manual"); return; }
-    if (r.from_packs && !op1f_packs_is_open()) return;           // PACKS was left meanwhile: nothing opens
+    if (r.from_packs && !op1f_packs_is_open()) {                 // PACKS was left meanwhile: nothing opens
+        if (r.switching) { r.switching = 0; op1f_top_close_of(r.document); }
+        return;
+    }
     op1f_log(3, LOG_FILE, 2, "reader: the manual of '%s' is read, %u bytes, %u chapters, %u px", r.name, r.size, (u32)d[18], load32(d + 20));
     open_page();
 }
@@ -757,10 +775,15 @@ static void open_page() {
     r.place = r.start_place < 0 ? FIRST_SCREEN : clamp(r.start_place, r.height);
     for (u32 i = 0; i < (u32)PLACES; ++i) { said[i][0] = (char)1; said[i][1] = 0; }
     r.t1_t = r.k.t1; r.t2_t = r.k.t2; r.t3_t = r.k.t3; r.t4_t = r.k.t4; r.scroll_t = r.k.scroll; r.ochre_t = r.k.ochre_click; r.grey_t = r.k.grey_click;
+    r.grey_turn_t = r.k.grey_turn;
     r.scroll_raw = 0;
+    r.grey_raw = 0;
     r.close_asked = 0;
     r.cache_ok = 0;
     r.open = 1;
+    r.switching = 0;
+    if (r.flash_waits) { r.flash_waits = 0; r.flash_until = op1f_ms() + (u32)FLASH_MS; }
+    else r.flash_until = op1f_ms();
     keep_place(r.name, r.place);
     op1f_top_open(r.document, keys);
     op1f_log(3, LOG_FILE, 4, "reader: the manual of '%s' opens at %d", r.name, r.place);
@@ -790,7 +813,27 @@ extern "C" void op1f_reader_frame(u16* fb) {
     }
     if (r.close_asked) { r.close_asked = 0; close_page(0); return; }
     if (r.k.ochre_click != r.ochre_t) { r.ochre_t = r.k.ochre_click; close_page(1); return; }
-    if (r.k.grey_click != r.grey_t) { r.grey_t = r.k.grey_click; if (r.index != 0xffffffffu) packs_pin(r.index); }
+    if (r.k.grey_click != r.grey_t) {                            // a pin put on or taken off, said for a second
+        r.grey_t = r.k.grey_click;
+        int now = op1f_manuals_pin(r.name, r.place);
+        put_s(r.flash, now > 0 ? "PINNED" : now == 0 ? "NOT PINNED ANY MORE" : "16 MANUALS PINNED ALREADY");
+        r.flash_until = op1f_ms() + (u32)FLASH_MS;
+    }
+    i32 g = steps(&r.grey_raw, r.k.grey_turn, &r.grey_turn_t);
+    if (g) {                                                     // the next or the previous pinned manual, at its place
+        int place = FIRST_SCREEN;
+        unsigned rank = 0, there = 0;
+        const char* name = op1f_manuals_pin_step(r.name, g, &place, &rank, &there);
+        if (name) {
+            char up_name[NAME_ROOM];
+            u32 n = 0;
+            for (; name[n] && n < (u32)NAME_ROOM - 1u; ++n) up_name[n] = name[n] >= 'a' && name[n] <= 'z' ? (char)(name[n] - 32) : name[n];
+            up_name[n] = 0;
+            put_s(put_u(put_s(put_u(put_s(put_s(r.flash, up_name), " - "), rank), " OF "), there), " PINNED");
+            if (same_name(name, r.name)) r.flash_until = op1f_ms() + (u32)FLASH_MS;   // the one pin: this manual stays
+            else { r.flash_waits = 1; op1f_reader_open(name, place); }
+        }
+    }
     const u8* d = file_bytes();
     i32 place = r.place;
     while (r.k.t1 != r.t1_t) { ++r.t1_t; place = chapter_before(d, place, r.height); }
@@ -809,12 +852,19 @@ extern "C" void op1f_reader_frame(u16* fb) {
         for (u32 i = 0; i < 4u; ++i) say(P_PILL + i, PILL[i]);
     } else say_none();
     if (top != 2u) return;                                       // only a frame drawn from this page
-    if (r.place < 0) { paint_first(fb); return; }
-    if (!r.cache_ok || r.cached_place != r.place) {
-        draw_window(window_px(), d, (u32)r.place);
-        r.cached_place = r.place;
-        r.cache_ok = 1;
+    if (r.place < 0) paint_first(fb);
+    else {
+        if (!r.cache_ok || r.cached_place != r.place) {
+            draw_window(window_px(), d, (u32)r.place);
+            r.cached_place = r.place;
+            r.cache_ok = 1;
+        }
+        show_window(fb, window_px(), r.place, r.height, TRACK, GREY);
     }
-    show_window(fb, window_px(), r.place, r.height, TRACK, GREY);
+    if ((int)(op1f_ms() - r.flash_until) < 0) {                  // the small line at the top right, on a black ground
+        int w = text_width(r.flash);
+        fill(fb, FLASH_RIGHT - w - 4, FLASH_Y - 3, w + 8, 13, BLACK);
+        text(fb, FLASH_RIGHT - w, FLASH_Y, r.flash, OCHRE_L);
+    }
 }
 #endif

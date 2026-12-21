@@ -17,7 +17,10 @@
 // file by its header (the door's reasons), or the lost-place unit holds the pack or a part of it as off (PERFS's words).
 //
 // The removal (the contract's section 8): the red press marks the chosen pack or takes its mark off; T4 hands the marked
-// files to the door, whose own page asks; declined, PACKS opens again with its marks. Nothing here deletes a file.
+// files to the door, whose own page asks; declined, PACKS opens again with its marks at once. Nothing here deletes a file.
+//
+// The pins (module/build_b85_state.cpp): a pinned manual's square ochre, ` - PINNED` after its manual's line, and the
+// count of pins at the top right while nothing is marked. The shortcut closes the page (op1f_packs_close).
 //
 // The keys: the blue turn a row (the list scrolls with it), the ochre turn the next or the previous first letter; the
 // blue, grey and red clicks and T4 are handed on (packs_open_manual, packs_pin, packs_mark, packs_remove_marked) for
@@ -379,7 +382,7 @@ static int steps(int* raw, u32 counted, u32* taken) {
 
 enum { L_NONE = 0, L_ASKED = 1, L_READING = 2, L_DONE = 3 };
 static struct {
-    volatile u32 open_asked, from_settings_asked, list_asked;
+    volatile u32 open_asked, from_settings_asked, list_asked, close_asked;
     Counts k;
     u32 blue_t, ochre_t, blue_click_t, grey_click_t, red_click_t, t1_t, t4_t;
     int blue_raw, ochre_raw;
@@ -390,8 +393,7 @@ static struct {
     u32 facts_id, facts_ok;                   // the entry whose notes' facts are in `facts`, + 1; 0 none
     Notes facts;
     void* document;
-    u32 asked;                                // a removal was asked of the door and its page took the screen (2: declined)
-    u32 declined_at;                          // op1f_ms when the door's answer read declined
+    u32 asked;                                // a removal was asked of the door and its page took the screen
     const char* told;                         // the door's refusal in words, shown until `told_until`
     u32 told_until;
 } s;
@@ -440,9 +442,23 @@ extern "C" void op1f_packs_back() {
 }
 extern "C" int op1f_packs_is_open() { return s.open ? 1 : 0; }
 
-// The presses handed on: the grey press's is empty until the pins' unit; the blue press's, packs_open_manual, is the
-// manual reader's (module/build_b85_reader.cpp). The red press marks the pack for removal, or takes its mark off.
-extern "C" void packs_pin(unsigned index) { (void)index; }
+extern "C" void op1f_packs_close() { s.close_asked = 1; }
+// A pack of the name among those listed: by its header's name, or its file's name less .pack.
+extern "C" int op1f_packs_has(const char* name) {
+    if (!s.listed) { s.list_asked = 1; return -1; }
+    if (!name) return 0;
+    u32 n = s.count;
+    for (u32 i = 0; i < n; ++i) {
+        if (same_name(entry[i].name, name)) return 1;
+        char file[NAME_ROOM];
+        if (pack_file(entry[i].file, file) && same_name(file, name)) return 1;
+    }
+    return 0;
+}
+
+// The presses handed on: the grey press's, packs_pin, is the pins' (module/build_b85_state.cpp); the blue press's,
+// packs_open_manual, is the manual reader's (module/build_b85_reader.cpp). The red press marks the pack for removal, or
+// takes its mark off.
 extern "C" void packs_mark(unsigned index) {
     if (index >= s.count) return;
     Entry* e = &entry[order[index]];
@@ -671,7 +687,7 @@ static inline u32 cycles() {
 // T4: the marked files handed to the door, which asks on its own page (the contract of piece 83, section 8). Taken: the
 // door's page replaces this one and the frame work waits for its answer; refused: the reason shown about three seconds.
 // Nothing of this unit deletes a file.
-enum { TOLD_MS = 3000, AFTER_DECLINE_MS = 3600 };
+enum { TOLD_MS = 3000 };
 extern "C" void packs_remove_marked() {
     static const char* names[MOST];
     u32 k = 0, n = s.count;
@@ -741,8 +757,10 @@ static void paint(u16* fb) {
     put_s(put_u(t, n), " ON THE UNIT");
     text_right(fb, 471, 6, t, GREY_L);
     if (s.told && (int)(op1f_ms() - s.told_until) >= 0) s.told = 0;
+    u32 pins = op1f_manuals_pins();
     if (s.told) text_right(fb, 471, 16, s.told, RED);
     else if (marks) { put_s(put_u(t, marks), " MARKED TO REMOVE"); text_right(fb, 471, 16, t, RED); }
+    else if (pins) { put_s(put_u(t, pins), pins == 1u ? " MANUAL PINNED" : " MANUALS PINNED"); text_right(fb, 471, 16, t, OCHRE_L); }
     fill(fb, 0, 30, WIDE, 1, GREY_D);
     // the list
     for (u32 r = 0; r < (u32)ROWS && s.first + r < n; ++r) {
@@ -753,7 +771,7 @@ static void paint(u16* fb) {
         u16 colour = e->marked ? RED : is ? GREY_L : e->done && (e->why || e->off) ? GREY_D : BLUE_L;
         recolour(fb, 0, top, 156, ROW_STEP, colour, ground);
         if (is) fill(fb, 156, top, PANE_R - 156, ROW_STEP, BAND);
-        if (e->manual) fill(fb, PANE_R - 11, top + 6, 5, 5, GREY);
+        if (e->manual) fill(fb, PANE_R - 11, top + 6, 5, 5, op1f_manuals_pinned(e->name) ? OCHRE : GREY);
     }
     fill(fb, DIVIDER, 39, 1, LEGEND_Y - 9 - 39, GREY_D);
     if (s.first > 0) arrow_up(fb, DIVIDER, 33, GREY);
@@ -788,7 +806,12 @@ static void paint(u16* fb) {
         if (c->manual) { a = put_s(t, "MANUAL: "); a = put_u(a, c->chapters); put_s(a, c->chapters == 1u ? " CHAPTER" : " CHAPTERS"); }
         else put_s(t, "NO MANUAL");
         if (note) text(fb, INFO_X, y, note, RED);
-        else text(fb, INFO_X, y, t, GREY);
+        else {
+            text(fb, INFO_X, y, t, GREY);
+            int n = 0;
+            while (t[n]) ++n;
+            if (c->manual && op1f_manuals_pinned(c->name)) text(fb, INFO_X + n * 6, y, " - PINNED", OCHRE_L);
+        }
         y += 11;
     } else {
         text(fb, INFO_X, y, "NO DESCRIPTION OR MANUAL YET.", GREY);
@@ -803,22 +826,17 @@ static void paint(u16* fb) {
 // Once a frame from op1f_on_frame (module/build_r2_measure.cpp), after PERFS's.
 extern "C" void op1f_packs_frame(u16* fb) OP1F_NAMED("op1f_packs_frame");
 extern "C" void op1f_packs_frame(u16* fb) {
+    op1f_manuals_frame();                               // the shortcut, the pins and their file: first, the reader then opens or closes
     op1f_reader_frame(fb);                              // the manual reader first: its ochre press asks this page open
     // the reading: the folder in one frame, then a pack a frame; never in the disk mode
     if (s.list_asked && s.listing == L_NONE) s.listing = L_ASKED;
     s.list_asked = 0;
-    if (s.asked && !s.open) {                           // the door's page asks: declined, PACKS back with its marks
-        int where = op1f_door_remove_asked();
+    if (s.asked && !s.open) {                           // the door's page asks: declined, PACKS back with its marks at once
+        int where = op1f_door_remove_asked();           // (the door takes off only its own page)
         if (where == OP1F_DOOR_REMOVE_DECLINED) {
-            // The door's page says `nothing changed` for its STOPPED_SHOWN_MS (3 s) and then takes the top page off,
-            // whoever's it is: PACKS opens again only after that.
-            u32 now = op1f_ms();
-            if (s.asked == 1u) { s.asked = 2u; s.declined_at = now; }
-            else if (now - s.declined_at >= (u32)AFTER_DECLINE_MS) {
-                s.asked = 0;
-                op1f_log(3, LOG_FILE, 6, "packs: the door's page declined the removal: the page opens again with its %u mark(s)", marks_count(entry, s.count));
-                op1f_packs_back();
-            }
+            s.asked = 0;
+            op1f_log(3, LOG_FILE, 6, "packs: the door's page declined the removal: the page opens again with its %u mark(s)", marks_count(entry, s.count));
+            op1f_packs_back();
         } else if (where != OP1F_DOOR_REMOVE_ASKING && where != OP1F_DOOR_REMOVE_APPLYING) {
             s.asked = 0;                                // applied (the unit restarts), not finished (the door's page says), or none
             op1f_log(3, LOG_FILE, 6, "packs: the door's answer to the removal: %d", where);
@@ -843,7 +861,7 @@ extern "C" void op1f_packs_frame(u16* fb) {
             }
         }
     }
-    if (!s.open) return;
+    if (!s.open) { s.close_asked = 0; return; }
     u32 top = op1f_top_is(s.document);
     if (top == 0) {                                     // the top page is another's (the door's) or was taken off
         s.open = 0;
@@ -851,8 +869,9 @@ extern "C" void op1f_packs_frame(u16* fb) {
         op1f_log(3, LOG_FILE, 4, "packs: the page is closed");
         return;
     }
-    if (s.k.t1 != s.t1_t) {                             // back to the settings (or closed): the places emptied first
+    if (s.k.t1 != s.t1_t || s.close_asked) {            // back to the settings (or closed), or the shortcut: the places emptied first
         s.t1_t = s.k.t1;
+        s.close_asked = 0;
         s.open = 0;
         say_none(0, PLACES);
         op1f_top_close_of(s.document);

@@ -67,6 +67,7 @@
     "module/build_b75_perfs.cpp",
     "module/build_b85_packs.cpp",
     "module/build_b85_reader.cpp",
+    "module/build_b85_state.cpp",
     "module/build_b79_tapes.cpp",
     "module/build_b80_key_pass.cpp",
     "module/build_b83_tape_asks.cpp",
