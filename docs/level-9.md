@@ -45,6 +45,7 @@ The tool generates an `Op1fEngine` struct:
 | --- | --- | --- |
 | `name` | `head.name` | Display name in the engine list and sound browser folder. 1 to 15 characters from `a`-`z`, `0`-`9`, space, `-`, and `_` |
 | `stereo` | `head.flags` | `OP1F_ENGINE_STEREO`: engine renders two interleaved channels (see below) |
+| `input` | `head.flags` | Base 85: `OP1F_ENGINE_INPUT`, an [input engine](#an-input-engine-base-85) on the unit's amp: the live input once a block, no notes |
 | `shown` | `head.shown` | Callback invoked when the page enters or leaves the screen. May be null |
 | `cycles` | `cycles` | Maximum CPU cycles per `render` call for one voice, 1 to 40,000 |
 | `voice_bytes`, `voice_align` | `voice_bytes`, `voice_align` | Working memory per voice, 0 to 1 MiB, and alignment (power of two from 4 to 4,096) |
@@ -225,6 +226,27 @@ Multiple engine packs can be assigned to different synth slots simultaneously. T
 **Your engine as an extra sound (base 59).** A pack may play a sound on your engine beside the one the unit is on ([extra sounds](base.md#base-59-extra-sounds)). Each extra that plays your engine gets a set of voice memory of its own, the size of the unit's, asked by the base: within a second of the first join for the engines the synth's sounds are on then, else at the first note that extra is given on your engine. That note is refused with `OP1F_EXTRA_WHY_NOT_READY`, and the notes from a moment later on play; when the unit cannot give the memory, the notes are refused with `OP1F_EXTRA_WHY_PACK_ENGINE`. As the only sound on your engine, an extra needs nothing from you. To sound on several sounds at once (the unit's sound and an extra, or both extras) your pack says so from its frame function with `op1f_extra_engine_twice(card, name)`, a weak name like the rest of the part, called every frame until it answers 1; without it such a note is refused, or the extra let go (`OP1F_EXTRA_WHY_TWICE`). Call it only when a note's whole state lives in the voice memory `render` is handed, nothing in statics kept by voice number, which the two sounds would share. `pluck` calls it; `fold` keeps phases in statics by voice number and does not.
 
 **Zero overhead when unused:** if no engine pack is installed and no patch references one, level 9 adds zero instructions to the audio path and logs a single startup line.
+
+## An input engine (base 85)
+
+An engine whose ask says `"input": true` is an **input engine**: it plays the live input, not notes. It rides the unit's amp engine (its catalog row `amp`) in place of `dsynth`, and the unit's amp path calls `render` once a block, whatever the keys do, with no envelope; what `render` leaves plays through the sound's effect, its LFO and anything on the slot, as the amp's sound does. Use it for a tool that works on what comes in: a channel strip for recording, a guitar amp, a vocal chain.
+
+What `render` is handed:
+
+| Field | An input engine gets |
+| --- | --- |
+| `voice` | 0, always |
+| `frames`, `rate` | 64 (`OP1F_INPUT_FRAMES`), 44,100 (`OP1F_INPUT_RATE`) |
+| `out` | the input block itself, from the source the unit's input page picks (mic, line in, USB, radio): 2 × 64 words, left and right in turn, Q1.31. Read it, then write the sound over it, every word; two channels always |
+| `step`, `velocity` | 0: there is no note |
+| `events` | `OP1F_VOICE_FRESH` when the engine was just handed the sound, else 0 |
+| `state` | `voice_bytes` of working memory, given once (not once per voice) |
+
+`cycles` is the cost of that one call a block. The engine's own sounds are `"type": "amp"` sounds. T1 shows the engine's page standing in on the unit's amp page (screen 25); the amp page turns knob words 1 to 4 (shift turns them in finer steps), so values 5 to 8 move only by the LFOs and by the pack's own page (`op1f_param_set`). The engine list and the sound list show it as any engine.
+
+The pack tool adds the mark `op1f_input_engines_1` to the card's needs, so a base before 85 (which would play the engine as a keyed engine on `dsynth`) leaves the pack out instead of playing it wrong. A sound that names an input engine whose pack is not on the unit plays as the unit's amp. When no slot rides an input engine, the base adds nothing to the amp path: TE's amp plays as before.
+
+How it works, for the record: when the unit builds an amp engine for the synth slot shown and that slot rides an input engine, the base points the unit's voice object 0 at a copy of the amp engine's table whose render is the base's; that render calls the pack's `render` for the slot that rides the engine and falls back to TE's amp render for any other slot. No firmware place is taken, so input engines from several packs coexist.
 
 ## The lines the base writes
 

@@ -208,6 +208,8 @@ out of range, an engine past the base's 128 (8 before base 46), and a table not 
 named twice, a text of more than 2048 bytes); and a sound the base would not write (one JSON object of the unit's own
 synth sounds' members and op1f_engine, its type dsynth, its knobs eight whole numbers from 0 to 32767; op1f_engine, if it
 is there, this engine's name), in the words of its line. No card keeps a member named op1f_engine, the base's own.
+Since base 85 an engine ask may say "input": true: an input engine (its head's flag 2), which rides amp, is rendered
+once a block on the live input, has sounds of type amp, and makes the card name the mark op1f_input_engines_1.
 `build3` holds every table, the list of sounds and each text as it holds the card; `check` prints each ask. Cards of
 levels 1 to 8 and every pack file built before are written as they were.
 
@@ -410,6 +412,10 @@ ASK_KEYS_6[8] = ("kind", "name", "stereo", "cycles", "voice_bytes", "voice_align
 ASK_ADDRESSES_6[8] = (("shown", 24), ("render", 40), ("reset", 44), ("sounds", 280))
 KINDS_COUNTED[9] = "eight"
 ENGINE_STEREO = 1                                                # an engine's flag
+# since base 85 (module/build_r6e_card.h, "Base 85: input engines"): "input": true makes the engine an input engine, its
+# flag 2: it rides amp, its render is called once a block with the input block, its sounds are "type": "amp" sounds, and
+# the card names the mark op1f_input_engines_1 in a word behind the level's, so that a base before 85 leaves the pack out.
+ENGINE_INPUT, INPUT_MARK = 2, "op1f_input_engines_1"
 ENGINE_VALUES_MOST, ENGINE_CYCLES_MOST, ENGINE_VOICE_MOST, ENGINES_MOST = 8, 40000, 1 << 20, 128   # engines of packs in all: 8 before base 46
 ENGINE_SOUNDS_MOST, ENGINE_SOUND_MOST, ENGINE_SOUND_NAME = 32, 2048, 24
 ENGINE_ALIGN_LEAST = 4
@@ -498,7 +504,7 @@ MORE_MARK, MORE_MOST = "op1f_more_1", 64                         # the mark, OP1
 ENGINE_MORE_BYTES, EFFECT_MORE_BYTES, DRUM_VOICES_MORE_BYTES = 292, 196, 56
 MORE_AT = {8: 284, 7: 188, DRUM_PAGE: 48}                       # where the tail begins in each kind's table
 ASK_KEYS_6[7] = ASK_KEYS_6[7] + ("more",)
-ASK_KEYS_6[8] = ASK_KEYS_6[8] + ("more",)
+ASK_KEYS_6[8] = ASK_KEYS_6[8] + ("more", "input")
 ASK_KEYS_6[DRUM_PAGE] = ASK_KEYS_6[DRUM_PAGE] + ("more",)
 # since base 82 (module/build_r6e_card.h, "Base 82: a label in the unit's lists"): a sequencer, an effect (a layer too), an
 # engine, an LFO layer or a drum engine may carry a label ({..., "label": "v-eq"}): the text its row in the unit's list
@@ -1886,6 +1892,11 @@ def more_said(extra):
     return ", %d more value(s): %s" % (len(more), "; ".join("%s %d..%d from %d" % m for m in more)) if more else ""
 
 
+def has_input(asks):
+    """Since base 85: whether a card's asks hold an input engine, for which the card names op1f_input_engines_1."""
+    return any(ask is not None and ask[0] == 8 and ask[2] & ENGINE_INPUT for ask in asks)
+
+
 def has_more(asks):
     """Since base 65: whether a card's asks hold a table with more values, for which the card names op1f_more_1."""
     return any(ask is not None and ask[0] in MORE_AT and len(ask) > 4 and ask[4].get("more") for ask in asks)
@@ -2053,7 +2064,7 @@ def has_wave(asks):
     return any(ask is not None and ask[0] == LFO and "cycles" in ask[4] for ask in asks)
 
 
-def sound_fault(text, name):
+def sound_fault(text, name, host="dsynth"):
     """Since R6: why a base of level 9 would not write a sound's text into the engine `name`'s folder, in the words of its
     line, or None (module/build_r6_engines.cpp, sound_check)."""
     import json as _json
@@ -2079,8 +2090,8 @@ def sound_fault(text, name):
             if not isinstance(value, list) or len(value) != 8 or any(not whole(v, -32768, 32767) for v in value):
                 return "one of its members does not hold what the unit's sounds hold there"
         elif key == "type":
-            if value != "dsynth":
-                return "its type is not dsynth"
+            if value != host:                               # since base 85: amp for an input engine
+                return "its type is not %s" % host
         elif key == ENGINE_MEMBER:
             if value != name:
                 return "it names another engine"
@@ -2102,7 +2113,7 @@ def sound_fault(text, name):
         elif not isinstance(value, (int, float)) or isinstance(value, bool):
             return "one of its members does not hold what the unit's sounds hold there"
     if "type" not in seen:
-        return "its type is not dsynth"
+        return "its type is not %s" % host
     if "knobs" not in seen:
         return "its knobs are not eight whole numbers inside dsynth's rows"
     return None
@@ -2121,6 +2132,9 @@ def engine_of_card(number, ask, earlier):
     if not isinstance(ask.get("stereo", False), bool):
         raise ValueError("%s: its stereo is true or false, not %r" % (said, ask["stereo"]))
     flags = ENGINE_STEREO if ask.get("stereo", False) else 0
+    if not isinstance(ask.get("input", False), bool):       # since base 85
+        raise ValueError("%s: its input is true or false, not %r" % (said, ask["input"]))
+    flags |= ENGINE_INPUT if ask.get("input", False) else 0
     for key in ("shown", "reset"):
         if not a_symbol(ask.get(key)):
             raise ValueError("%s: its %s is the symbol of a function of the pack, or null: %r" % (said, key, ask[key]))
@@ -2194,7 +2208,7 @@ def engine_of_card(number, ask, earlier):
     if not whole(cycles, 1, ENGINE_CYCLES_MOST):
         raise ValueError("%s: its cost is not between 1 and %d cycles a voice, %r; %s" % (said, ENGINE_CYCLES_MOST, cycles, aside))
     for sound_name, text in texts:
-        fault = sound_fault(text, name)
+        fault = sound_fault(text, name, "amp" if flags & ENGINE_INPUT else "dsynth")
         if fault:
             raise ValueError("%s writes no sounds: its sound '%s' is not one the base can write: %s" % (said, sound_name, fault))
     functions = {"render": ask["render"], "reset": ask.get("reset"), "shown": ask.get("shown")}
@@ -2227,7 +2241,10 @@ def ask_level_words(what, name, flags, functions, extra=None):
     Since R6h: places that give way, "places 'flow', 1 name(s), giving way: signalflow.svg".
     Since R5: "effect 'crush' on punch, 9000 cycles a call, mono, 2 value(s): bits 1..16 from 16; rate 1..64 from 8, reset"."""
     if what == 8:                                           # since R6
-        said = "engine '%s', %d cycles a voice" % (name, extra["cycles"])
+        if flags & ENGINE_INPUT:                            # since base 85
+            said = "engine '%s', an input engine on amp, %d cycles a block" % (name, extra["cycles"])
+        else:
+            said = "engine '%s', %d cycles a voice" % (name, extra["cycles"])
         said += ", stereo" if flags & ENGINE_STEREO else ""
         if extra["voice_bytes"]:
             said += ", %d bytes a voice on %d" % (extra["voice_bytes"], extra["voice_align"])
@@ -2619,6 +2636,12 @@ def render_card(recipe, recipe_name):
                                 % DRUM_VOICES_MARK, 1)
             engine_end = ".size %s_drum_engine, .-%s_drum_engine\n" % (label, label)
             text = text.replace(engine_end, engine_end + DATA_OBJECT.format(label + "_drum_voices", "    .long %s\n" % DRUM_VOICES_MARK, "OBJECT"), 1)
+        if has_input(asks):                                 # since base 85: a word behind the level's names op1f_input_engines_1
+            text = text.replace(" */\n.section", " * Base 85 (module/build_r6e_card.h, \"Base 85: input engines\"): the card asks for an input engine,\n"
+                                " * so a word behind the level's names the mark %s, and a base before 85 leaves the pack out. Nothing reads it.\n */\n.section"
+                                % INPUT_MARK, 1)
+            level_end = ".size %s_level, .-%s_level\n" % (label, label)
+            text = text.replace(level_end, level_end + DATA_OBJECT.format(label + "_input", "    .long %s\n" % INPUT_MARK, "OBJECT"), 1)
         if has_wave(asks):                                  # since Base 47: a word behind op1f_layer_1's names op1f_wave_1
             text = text.replace(" */\n.section", " * Base 47 (module/build_r6e_card.h, \"Base 47: an LFO layer's wave\"): an LFO layer carries a wave, so a\n"
                                 " * word behind op1f_layer_1's names the mark %s, and a base before 47 leaves the pack out. Nothing reads it.\n */\n.section"
@@ -3132,8 +3155,8 @@ def engine_table(fields, body, size, what, earlier):
         wrong = "its name is not one the engine list can show"
     elif head_bytes != size:
         wrong = order(head_bytes, size)
-    elif flags & ~ENGINE_STEREO:
-        wrong = order(flags, ENGINE_STEREO)
+    elif flags & ~(ENGINE_STEREO | ENGINE_INPUT):          # since base 85: an input engine's flag
+        wrong = order(flags, ENGINE_STEREO | ENGINE_INPUT)
     elif shown and (not inside(shown, 2) or shown & 1):
         wrong = order(shown - first, span)
     elif not inside(render, 2) or render & 1:
@@ -3240,6 +3263,8 @@ def card_faults(data):
             if (DRUM_VOICES_MARK, True) not in lists["imports"] and any(
                     t[0] == DRUM_PAGE and t[3] and t[3][2] & DRUM_ENGINE_VOICES for t in ask_tables_6(data, card["level"], True)):     # since base 63
                 faults.append("it asks for a drum engine that sounds and the pack does not need %s, so a base before 63 would not leave it out" % DRUM_VOICES_MARK)
+            if (INPUT_MARK, True) not in lists["imports"] and has_input([t[3] for t in tables if not t[4]]):     # since base 85
+                faults.append("it asks for an input engine and the pack does not need %s, so a base before 85 would not leave it out" % INPUT_MARK)
             if (MORE_MARK, True) not in lists["imports"] and has_more([t[3] for t in tables if not t[4]]):     # since base 65
                 faults.append("it has more values and the pack does not need %s, so a base before 65 would not leave it out" % MORE_MARK)
             # since Base 47: a table base 47 would take with a wave, in a pack that does not need op1f_wave_1; and
@@ -3568,6 +3593,10 @@ def build3(recipe, target_os, out_dir=None, objects=None, log=print, serve=None)
                 raise ValueError("The card's word for the mark %s in the sources is not the recipe's: write it again with `card`" % WAVE_MARK)
             if has_wave(asks) and (WAVE_MARK not in needed or (values[label + "_wave"] - origin, KIND_WORD, needed.index(WAVE_MARK), 0) not in places):
                 raise ValueError("The card asks for a wave and the pack does not need %s: a base before 47 would not leave it out" % WAVE_MARK)
+            if has_input(asks) != has(label + "_input"):    # since base 85: the word that names op1f_input_engines_1
+                raise ValueError("The card's word for the mark %s in the sources is not the recipe's: write it again with `card`" % INPUT_MARK)
+            if has_input(asks) and (INPUT_MARK not in needed or (values[label + "_input"] - origin, KIND_WORD, needed.index(INPUT_MARK), 0) not in places):
+                raise ValueError("The card asks for an input engine and the pack does not need %s: a base before 85 would not leave it out" % INPUT_MARK)
             if has_more(asks) != has(label + "_more"):      # since base 65: the word that names op1f_more_1
                 raise ValueError("The card's word for the mark %s in the sources is not the recipe's: write it again with `card`" % MORE_MARK)
             if has_more(asks) and (MORE_MARK not in needed or (values[label + "_more"] - origin, KIND_WORD, needed.index(MORE_MARK), 0) not in places):

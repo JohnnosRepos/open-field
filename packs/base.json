@@ -275,7 +275,8 @@
     "op1f_tape_undo_room",
     "op1f_tape_undo_part",
     "op1f_tape_asks_1",
-    "op1f_tape_unsaved"
+    "op1f_tape_unsaved",
+    "op1f_input_engines_1"
   ],
   "pictures": [
     {
