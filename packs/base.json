@@ -66,6 +66,7 @@
     "module/build_b76_guard.cpp",
     "module/build_b75_perfs.cpp",
     "module/build_b85_packs.cpp",
+    "module/build_b85_reader.cpp",
     "module/build_b79_tapes.cpp",
     "module/build_b80_key_pass.cpp",
     "module/build_b83_tape_asks.cpp",
@@ -298,6 +299,10 @@
     {
       "name": "packs.svg",
       "file": "pictures/base/packs.svg.make"
+    },
+    {
+      "name": "reader.svg",
+      "file": "pictures/base/reader.svg.make"
     }
   ],
   "marks": [],

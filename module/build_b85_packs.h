@@ -31,11 +31,37 @@ extern "C" unsigned op1f_packs_chosen() OP1F_NAMED("op1f_packs_chosen");
 extern "C" void op1f_packs_ask_open(unsigned from_settings) OP1F_NAMED("op1f_packs_ask_open");
 
 // The presses the page hands on, from its frame work on the display thread (never from the key thread): blue press,
-// grey press, red press on the chosen pack, and T4. Defined empty in build_b85_packs.cpp until the units behind them.
+// grey press, red press on the chosen pack, and T4. packs_open_manual is the manual reader's (build_b85_reader.cpp);
+// the others are defined empty in build_b85_packs.cpp until the units behind them.
 extern "C" void packs_open_manual(unsigned index) OP1F_NAMED("packs_open_manual");
 extern "C" void packs_pin(unsigned index) OP1F_NAMED("packs_pin");
 extern "C" void packs_mark(unsigned index) OP1F_NAMED("packs_mark");
 extern "C" void packs_remove_marked() OP1F_NAMED("packs_remove_marked");
+
+// PACKS asked open again as it was last opened (from the settings or not), the same pack chosen: the reader's ochre
+// press. Whether PACKS is up. The display thread.
+extern "C" void op1f_packs_back() OP1F_NAMED("op1f_packs_back");
+extern "C" int op1f_packs_is_open() OP1F_NAMED("op1f_packs_is_open");
+
+// The manual reader (module/build_b85_reader.cpp), for the units that come next (the shortcut, the pins, the state
+// file). Display thread, from frame work.
+//   op1f_reader_open   reads the notes file of the pack `name` (user/pf/manuals/<name>.ofn) and shows its manual at
+//                      `place` px down its layout (held inside it), or its first screen for -1; over PACKS or any
+//                      screen. A file that is refused opens nothing (op1f_reader_note says why for PACKS).
+//   op1f_reader_is_open  1 while a manual is shown.
+//   op1f_reader_name   the pack whose manual is shown, 0 when none.
+//   op1f_reader_place  the place shown, px down the layout, -1 for the first screen (or when none is shown).
+//   op1f_reader_close  closes the manual at the next frame; the screen under it comes back.
+//   op1f_reader_note   the line PACKS shows for the pack `name` in place of its manual's (a manual that is being read,
+//                      or did not open), 0 for none.
+//   op1f_reader_frame  the reader's frame work, from op1f_packs_frame.
+extern "C" void op1f_reader_open(const char* name, int place) OP1F_NAMED("op1f_reader_open");
+extern "C" int op1f_reader_is_open() OP1F_NAMED("op1f_reader_is_open");
+extern "C" const char* op1f_reader_name() OP1F_NAMED("op1f_reader_name");
+extern "C" int op1f_reader_place() OP1F_NAMED("op1f_reader_place");
+extern "C" void op1f_reader_close() OP1F_NAMED("op1f_reader_close");
+extern "C" const char* op1f_reader_note(const char* name) OP1F_NAMED("op1f_reader_note");
+extern "C" void op1f_reader_frame(unsigned short* fb) OP1F_NAMED("op1f_reader_frame");
 
 #ifndef OP1F_HOST
 // The firmware's file calls, the same the door uses (module/build_r4c_door.cpp says how each was read). Display thread.

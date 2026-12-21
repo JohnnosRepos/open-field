@@ -325,9 +325,14 @@ extern "C" void op1f_packs_ask_open(unsigned from_settings) {
     s.from_settings_asked = from_settings;
     s.open_asked = 1;
 }
+extern "C" void op1f_packs_back() {
+    s.from_settings_asked = s.from_settings;
+    s.open_asked = 1;
+}
+extern "C" int op1f_packs_is_open() { return s.open ? 1 : 0; }
 
-// The presses handed on: empty until the units behind them (the manual reader, the pins, the removal).
-extern "C" void packs_open_manual(unsigned index) { (void)index; }
+// The presses handed on: empty until the units behind them (the pins, the removal); the blue press's,
+// packs_open_manual, is the manual reader's (module/build_b85_reader.cpp).
 extern "C" void packs_pin(unsigned index) { (void)index; }
 extern "C" void packs_mark(unsigned index) { (void)index; }
 extern "C" void packs_remove_marked() {}
@@ -611,9 +616,11 @@ static void paint(u16* fb) {
     y += 14;
     if (notes) {
         if (count) { recolour(fb, INFO_X - 4, y - 2, INFO_R - INFO_X + 8, (int)count * 16 + 2, GREY_L, BLACK); y += (int)count * 16 + 4; }
+        const char* note = c->manual ? op1f_reader_note(c->name) : 0;   // the reader's line: being read, or not shown
         if (c->manual) { a = put_s(t, "MANUAL: "); a = put_u(a, c->chapters); put_s(a, c->chapters == 1u ? " CHAPTER" : " CHAPTERS"); }
         else put_s(t, "NO MANUAL");
-        text(fb, INFO_X, y, t, GREY);
+        if (note) text(fb, INFO_X, y, note, RED);
+        else text(fb, INFO_X, y, t, GREY);
         y += 11;
     } else {
         text(fb, INFO_X, y, "NO DESCRIPTION OR MANUAL YET.", GREY);
@@ -627,6 +634,7 @@ static void paint(u16* fb) {
 // Once a frame from op1f_on_frame (module/build_r2_measure.cpp), after PERFS's.
 extern "C" void op1f_packs_frame(u16* fb) OP1F_NAMED("op1f_packs_frame");
 extern "C" void op1f_packs_frame(u16* fb) {
+    op1f_reader_frame(fb);                              // the manual reader first: its ochre press asks this page open
     // the reading: the folder in one frame, then a pack a frame; never in the disk mode
     if (s.list_asked && s.listing == L_NONE) s.listing = L_ASKED;
     s.list_asked = 0;
