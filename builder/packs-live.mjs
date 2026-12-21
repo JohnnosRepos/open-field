@@ -122,7 +122,7 @@
 //    record can't say), and readRows takes the verdicts it has (unit.notesSaid).
 
 import { checkName, checkPath, N1_LOADER, pathWords, DoorError } from "./door.mjs";
-import { fileName, withNeeds, neededBy, entryForFile, filesOf, changesSince, betaDay, buildDayWords, unitManualPath, pictureOf } from "./catalog.mjs";
+import { fileName, withNeeds, neededBy, entryForFile, filesOf, changesSince, betaDay, buildDayWords, unitManualPath, pictureOf, FOLLOWED_WAIT } from "./catalog.mjs";
 
 export const MOST_PACKS = N1_LOADER.packsMost;     // the most pack files when the door does not say (the loader N1's 32)
 export const MOST_WAITING = 32;                    // rule 14: the most files of one change when the door does not say (hello's byte 56)
@@ -1282,14 +1282,11 @@ export function notesOnUnit(rows) {
 // files rule 22 reads, and hash 02's first answer for each listed pack's own folder files (rule 10). Not one message
 // about notes files: those are the quiet check's (notesCheck), after the unit is shown. listing, base, reuse, picked: as
 // fingerprintPlan's; onStep(words) as it goes. { list, fp, files: unitFiles', placed }.
-// ready: when given, awaited once the list is read and before anything is planned, answering { listing, base }: the
-// page's own files, which come only when its downloads of the followed packs have (index.html). A connect pressed before
-// them waits there, so it asks the unit exactly what a connect after them asks: planned with no listing, every pack
-// file would be fingerprinted on the unit, none of them being known (rule 22).
-export async function scanUnit(client, { listing = null, base = null, reuse = [], picked = [], onStep = () => {}, ready = null } = {}) {
+// Read with no listing, every pack file would be fingerprinted on the unit, none of them being known (rule 22): a
+// connect pressed before the page's own files have come waits for them first (filesFirst).
+export async function scanUnit(client, { listing = null, base = null, reuse = [], picked = [], onStep = () => {} } = {}) {
   const headers = client.canHeader();
   const list = await client.listPacks(0, false, headers);
-  if (ready) ({ listing = null, base = null } = (await ready()) || {});
   const fp = fingerprintPlan({ list, listing, base, hello: client.hello, headers, reuse, picked });
   const hashes = [...fp.reused];
   const refused = (err, kinds) => err instanceof DoorError && kinds.includes(err.kind);
@@ -1307,6 +1304,24 @@ export async function scanUnit(client, { listing = null, base = null, reuse = []
     catch (err) { if (refused(err, ["name", "status"])) placed.push({ path: to, error: err.message }); else throw err; }
   }
   return { list, fp, files, placed };
+}
+
+// How long a connect waits for the page's own files (the listing, its followed packs resolved): their own limit, and
+// five seconds for the rest of what the page loads.
+export const FILES_WAIT = FOLLOWED_WAIT + 5000;
+// A connect pressed before the page's own files have come: waited for before any link to the unit is opened, so that
+// the reading asks what a later connect asks. here(): whether the files have come; came: a promise settled when they
+// do; listed(): whether they came with a listing; onWait(): once, when the wait begins. "ready" (read the unit),
+// "late" (not come within `wait`) or "no listing": the connect ends there, the unit not read.
+export async function filesFirst({ here, came, listed, wait = FILES_WAIT, onWait = () => {} }) {
+  if (!here()) {
+    onWait();
+    let timer;
+    const inTime = await Promise.race([Promise.resolve(came).then(() => true, () => true), new Promise((r) => { timer = setTimeout(() => r(false), wait); })]);
+    clearTimeout(timer);
+    if (!inTime && !here()) return "late";
+  }
+  return listed() ? "ready" : "no listing";
 }
 
 // ---- rule 23: the quiet check of a pack's notes file on the unit ------------------------------------------------------

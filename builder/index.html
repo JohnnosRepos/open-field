@@ -1821,7 +1821,7 @@
   import * as B from "./ble.mjs";
   import * as P from "./packs-live.mjs";
   import * as R from "./room.mjs";
-  import { readListing, listingNote, knownVersions, fileName, download, downloadFile, filesOf, pictureOf, pictureLink, downloadPicture, checkPickedFile,
+  import { readListing, listingNote, LISTING_MISSING, knownVersions, fileName, download, downloadFile, filesOf, pictureOf, pictureLink, downloadPicture, checkPickedFile,
     listedWords, searchWords, matchesSearch, readSeen, seenNow, marksSince, changesOf, changesPath, downloadChanges, changesSince, changeDate,
     manualPath, downloadManual, downloadManualPicture, unitManualPath, downloadUnitManual,
     LIKES_NOTE, likesAddress, likeCounts, sendLike, readLiked, likeAfter, likeWords, likeKey,
@@ -2212,7 +2212,7 @@
       w.timer = null;
       if (watch !== w) return;
       if (performance.now() >= w.until) { watch = null; $("connectSay").textContent = "Your OP-1 went away. Hit connect when it's back."; return; }
-      if (!running) {
+      if (!running && files !== null) {        // the page's own files not come yet: looked at again later (connectNow waits for them)
         let back = false;
         w.frame = new D.MidiFrame(document);
         try { back = op1Connected(await w.frame.access({ sysex: true })); } catch (e) { /* no MIDI this time: the next look asks again */ }
@@ -2411,6 +2411,14 @@
   // ---------- the files the install's script loaded: the listing and the page's own base.pack ----------
 
   function takeFiles(f) {
+    // a connect pressed before the files came waits for them (filesFirst): settled whatever happens below. Its turn
+    // comes once this one has drawn the page.
+    try { takeFilesNow(f); } finally { filesCame(); }
+    render();
+    showBetaFromHash();
+    showBundleFromHash();
+  }
+  function takeFilesNow(f) {
     files = f;
     listing = null; known = new Map(); base = null;
     if (f && f.listingData && f.manifest) {
@@ -2429,10 +2437,6 @@
     // the page's own records name the versions of the files it sent: an older one is then an update
     const rec = D.loadRecord(store(), FW);
     for (const s of (rec && rec.sent) || []) if (s.id && Number.isInteger(s.version) && !known.has(s.sha256)) known.set(s.sha256, { id: s.id, version: s.version });
-    filesCame();          // a reading under way waits for them (readUnit); it goes on once this turn has drawn the page
-    render();
-    showBetaFromHash();
-    showBundleFromHash();
   }
 
   // A link to the beta tab, "#beta" or "#beta/<id>" (catalog.mjs's betaHash): the tab opened, at that pack's tile, the
@@ -2747,18 +2751,9 @@
     // own header says it is the page's base or a listed pack is not read on the unit (a round trip for each 16 KB, 4 KB
     // over Bluetooth), the others are, but for those read before; rule 10: the files of the listed packs on the unit,
     // each looked for with hash 02's first answer (its whole SHA-256 only when the file is about to be sent). Nothing
-    // about notes files: the quiet check finds those after the unit is shown (checkNotes). A connect pressed before the
-    // page's own files came (the followed packs still downloading) waits for them once the list is read, and asks then
-    // what a later connect asks: without them no pack file is known, and each would be read on the unit.
-    const scan = await P.scanUnit(client, { listing, base, reuse, picked, onStep: (words) => { $(sayTo).textContent = words; },
-      ready: async () => {
-        if (files === null) {
-          $(sayTo).textContent = "Getting the list of packs…";
-          await filesHere;
-          if (stopFlag) throw new D.DoorError("stopped", "stopped");     // disconnect pressed while it waited
-        }
-        return { listing, base };
-      } });
+    // about notes files: the quiet check finds those after the unit is shown (checkNotes). The page's own files are here:
+    // a connect waits for them before it opens the link (filesFirst).
+    const scan = await P.scanUnit(client, { listing, base, reuse, picked, onStep: (words) => { $(sayTo).textContent = words; } });
     unit = { hello: client.hello, files: scan.files, placed: scan.placed, notesSaid: new Map([...notesFailedNow].map((p) => [p, "failed"])), listMark: P.unitListMark(scan.files) };
     // packs-live.mjs rule 23: the notes files the last change placed, found on the unit by the check after the restart,
     // are the unit's now; the records of the list before that change go on with the list read now
@@ -2803,6 +2798,12 @@
   // Not quiet (a press of connect over USB): the page asks in a fresh frame, whatever access it held before.
   async function connectNow(opts = {}) {
     const quiet = !!opts.quiet;
+    // the page's own files first, with no link to the unit open (packs-live.mjs filesFirst): read with no listing, every
+    // pack file would be read on the unit. Not come in time: the connect ends, no link opened. Come with no listing: its
+    // packs are not read (below, after the hello).
+    const filesNow = await P.filesFirst({ here: () => files !== null, came: filesHere, listed: () => !!listing,
+      onWait: () => { $("connectSay").textContent = "Getting the list of packs…"; } });
+    if (filesNow === "late") { setMoment("connect"); $("connectSay").textContent = "The list of packs didn't come: reload the page."; return; }
     if (ble) {
       // over Bluetooth (bleConnect): the connection is up already
       if (!ble.connected) { setMoment("connect"); $("connectSay").textContent = BLE_WORDS.gone; return; }
@@ -2866,6 +2867,8 @@
       await client.followApply({ onState: (s) => { $("asksSay").textContent = fileSay(D.applyProgressWords(s)); } });
       return;
     }
+    // no listing: the unit's packs aren't read (each of their files would be, on the unit), and the page says why
+    if (!listing) { setMoment("connect"); $("connectSay").textContent = LISTING_MISSING; return; }
     $("changeSay").textContent = "";                 // an earlier talk's error (the unit gone mid-send): the list read now is what's on it
     await readUnit();
     showStart(h);

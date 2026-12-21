@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { readListing, knownVersions, unitManualPath as unitManualPathOf } from "./catalog.mjs";
+import { readListing, knownVersions, unitManualPath as unitManualPathOf, FOLLOWED_WAIT } from "./catalog.mjs";
 import * as P from "./packs-live.mjs";
 import { pathWords } from "./door.mjs";
 
@@ -1822,19 +1822,24 @@ const row = (rows, key) => [rows.base, ...rows.listed, ...rows.others].find((r) 
     console.log("the reading of a unit with 10 listed packs on base 85, in messages: first connect " + firstConnect.messages + ", after a change " + afterChange.messages + ", after a reload " +
       reload.messages + " (release 0.56 asked " + notesBefore + " more each time, a hash 02 for each pack's notes file)");
 
-    // a connect pressed before the page's own files came (its followed packs still downloading): scanUnit waits for them
-    // once the list is read (ready), and asks then what a connect after them asks; without the wait every file was read
+    // a connect pressed before the page's own files came (its followed packs still downloading), as connectNow makes it:
+    // filesFirst waits for them with no link open, then the unit is read as a connect after them reads it; without the
+    // wait (the cause) every file was read
     const early = async (unitList, { wait = true } = {}) => {
       const asked = [];
-      let messages = 0;
+      let messages = 0, links = 0, linkBeforeFiles = false, waited = false;
+      let pageFiles = null, pageListing = null, settle;
+      const came = new Promise((r) => { settle = r; });
+      setTimeout(() => { pageFiles = {}; pageListing = listing; settle(); }, 20);
       const client = { hello: Object.assign(hello(85), { osId: 7 }), canHeader: () => true, canPlace: () => true,
         listPacks: async () => { messages++; asked.push("list"); return unitList; },
         hashPack: async (name) => { const e = unitList.entries.find((x) => x.name === name); messages += Math.max(1, Math.ceil(e.size / 16384)); asked.push("hash " + name); return { name, size: e.size, sha256: sha("ee") }; },
         sizePlaced: async (path) => { messages++; asked.push("hash 02 " + path); return { path, missing: true }; } };
-      let came = false;
-      const ready = async () => { await new Promise((r) => setTimeout(r, 20)); came = true; return { listing, base: page85 }; };
-      const got = await P.scanUnit(client, wait ? { listing: null, base: null, ready } : { listing: null, base: null });
-      return { messages, asked, files: got.files, came };
+      const said = wait ? await P.filesFirst({ here: () => pageFiles !== null, came, listed: () => !!pageListing, onWait: () => { waited = true; } }) : "ready";
+      links++;
+      if (pageFiles === null) linkBeforeFiles = true;
+      const got = await P.scanUnit(client, { listing: wait ? pageListing : null, base: wait ? page85 : null });
+      return { messages, asked, files: got.files, came: said === "ready" && waited, links, linkBeforeFiles };
     };
     const late = async (unitList, reuse = []) => {
       const asked = [];
@@ -1851,7 +1856,7 @@ const row = (rows, key) => [rows.base, ...rows.listed, ...rows.others].find((r) 
     const e1 = await early(list), l1 = await late(list);
     const before = await early(list, { wait: false });
     check("scanUnit: a connect before the page's files came sends what one after them sends (10 listed packs on base 85: the list alone), the rows the same",
-      e1.came && e1.messages === l1.messages && e1.messages === 1 && e1.asked.join() === l1.asked.join() && shape(rowsOf(e1.files)) === shape(rowsOf(l1.files)),
+      e1.came && e1.links === 1 && !e1.linkBeforeFiles && e1.messages === l1.messages && e1.messages === 1 && e1.asked.join() === l1.asked.join() && shape(rowsOf(e1.files)) === shape(rowsOf(l1.files)),
       JSON.stringify([e1.messages, l1.messages, e1.asked, l1.asked]));
     check("scanUnit: the cause, planned with no listing: every listed pack file read on the unit, 3 round trips each", before.messages === 1 + 10 * 3, String(before.messages));
     // one behind the listing (ten1 at version 1, another size), one the listed file (ten2), one the listing doesn't know
@@ -1870,6 +1875,23 @@ const row = (rows, key) => [rows.base, ...rows.listed, ...rows.others].find((r) 
     const afterRestart = await late(mixed, extra.slice(0, 2).map((e) => ({ name: e.path, size: e.bytes, sha256: e.sha256 })));
     check("scanUnit: after a change turned down nothing is read again (the list alone); after a restart the unknown pack alone, as before",
       afterTurnedDown.messages === 1 && afterRestart.messages === 3 && afterRestart.asked.join() === "list,hash stranger.pack", JSON.stringify([afterTurnedDown.asked, afterRestart.asked]));
+    // the wait always ends: files that never come end it at its limit, nothing sent and no link opened; files come with
+    // no listing end it at once; files already here are not waited for; the limit is the followed packs' and 5 s
+    let opened = 0, sent = 0;
+    const connectOf = async (opts) => { const said = await P.filesFirst(opts); if (said === "ready") { opened++; sent++; } return said; };
+    const t0 = Date.now();
+    const never = await connectOf({ here: () => false, came: new Promise(() => {}), listed: () => true, wait: 30 });
+    const bare = await connectOf({ here: () => false, came: Promise.resolve(), listed: () => false, wait: 1000 });
+    let asked = false;
+    const already = await connectOf({ here: () => true, came: new Promise(() => {}), listed: () => true, onWait: () => { asked = true; } });
+    check("filesFirst: never come, the connect ends at the limit with no link and nothing sent; come with no listing, ended; come already, no wait",
+      never === "late" && bare === "no listing" && already === "ready" && !asked && opened === 1 && sent === 1 && Date.now() - t0 < 1000 &&
+      P.FILES_WAIT === FOLLOWED_WAIT + 5000, JSON.stringify([never, bare, already, opened]));
+    // the page's takeFiles settles the wait in a finally, whatever its own work throws after the files came
+    const page = readFileSync(join(here, "index.html"), "utf8");
+    check("index.html: takeFiles settles the wait in a finally; connectNow waits before any link is opened",
+      /function takeFiles\(f\) \{[^}]*try \{ takeFilesNow\(f\); \} finally \{ filesCame\(\); \}/.test(page) &&
+      page.indexOf("P.filesFirst(", page.indexOf("async function connectNow(")) < page.indexOf("midiAccess()", page.indexOf("async function connectNow(")));
     console.log("an early connect, 10 listed packs on base 85: " + e1.messages + " message (it was " + before.messages + " with every file read); with one unknown pack " + e2.messages);
   }
 
