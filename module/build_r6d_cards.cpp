@@ -765,6 +765,9 @@ extern "C" void op1f_keeps_frame() OP1F_NAMED("op1f_keeps_frame");
 // not read.
 extern "C" void __attribute__((weak)) op1f_options_frame() OP1F_NAMED("op1f_options_frame");
 extern "C" int __attribute__((weak)) op1f_options_down(unsigned key) OP1F_NAMED("op1f_options_down");
+// Base 85: the manuals' shortcut (module/build_b85_state.cpp), weak: offered every key's down and up and every turn
+// first, before the top page and the packs; not 0 when the event is the shortcut's (COM under help).
+extern "C" int __attribute__((weak)) op1f_manuals_key(unsigned what, unsigned key, unsigned ms, unsigned top_up) OP1F_NAMED("op1f_manuals_key");
 #ifndef OP1F_BUILD_R6E_CARD_H
 enum { OP1F_ASK_OPTIONS = 10 };
 #endif
@@ -3940,6 +3943,8 @@ extern "C" int op1f_input_down(const u32* record, int shifted) {
         u32 to = op1f_key_pass_owed(key);                                           // key handed on goes first
         if (to != 0) owed_up(key, to, 0);
     }
+    if (&op1f_manuals_key != 0 && op1f_manuals_key(shifted ? (u32)OP1F_DOWN_SHIFT : (u32)OP1F_DOWN, key, state.ms, top.wanted || top.shown ? 1u : 0u))
+        return 1;                                                                   // base 85: the manuals' shortcut
     if (top_input(shifted ? (u32)OP1F_DOWN_SHIFT : (u32)OP1F_DOWN, key, 0, record)) return 1;   // S1: the base's top page
     if (&op1f_options_down != 0 && op1f_options_down(key)) return 1;               // R8 (base 32): T1 back to the list of packs
     if (!checked() || !op1f_slot_any(&state.inputs))
@@ -3966,6 +3971,8 @@ extern "C" int op1f_input_up(int key) {
     input.last_up = (u32)key;
     input.last_up_ms = state.ms;
     count(&input.up);                                                               // M3: masked for the instant
+    if (&op1f_manuals_key != 0 && op1f_manuals_key(OP1F_UP, (u32)key, state.ms, top.wanted || top.shown ? 1u : 0u))
+        return 1;                                                                   // base 85: the shortcut took its down
     if (top_input(OP1F_UP, (u32)key, 0, 0)) return 1;                               // S1: the base's top page took its down
     if ((u32)key >= (u32)HELD_KEYS || !checked())
         return &op1f_lfo_more_up != 0 && op1f_lfo_more_up(key) ? 1 : 0;           // base 65: the LFO page's red tap took its down
@@ -3993,6 +4000,7 @@ extern "C" int op1f_input_up(int key) {
 extern "C" int op1f_input_turn(int knob, int turn) OP1F_NAMED("op1f_input_turn");
 extern "C" int op1f_input_turn(int knob, int turn) {
     count(&input.turns);                                                            // M3: masked for the instant
+    if (&op1f_manuals_key != 0) op1f_manuals_key(OP1F_TURN, (u32)knob, state.ms, 0u);   // base 85: a turn between shift's presses
     if (top_input(OP1F_TURN, (u32)knob, turn, 0)) return 1;                         // S1: the base's top page
     if (!checked() || !op1f_slot_any(&state.inputs))
         return &op1f_lfo_more_turn != 0 && op1f_lfo_more_turn(knob, turn) ? 1 : 0; // base 65: the LFO page's red knob

@@ -316,7 +316,8 @@ FOLDERS_MOST = 8
 FOLDER_FORM = re.compile(r"[A-Za-z0-9_](?:[A-Za-z0-9 _.-]{0,13}[A-Za-z0-9_-])?")    # one to fifteen characters, as the base takes them
 FOLDER_NAMES_TAKEN = {"synth": "the firmware's", "drum": "the firmware's", "tapes": "the firmware's", "mixdown": "the firmware's",
                       "packs": "the loader's",    # fx and lfo were the base's until version 21; since then they are folders of packs, like any
-                      "logs": "the base's"}       # since version 34: the firmware's log files (module/build_r10_logs.cpp)
+                      "logs": "the base's",       # since version 34: the firmware's log files (module/build_r10_logs.cpp)
+                      "manuals": "the base's"}    # the descriptions and manuals the install page sends, under user/pf
 # since R1: a card of level 4 has the address of its list of asks and their count behind
 # level 3's two words; an ask is its kind, its bytes and the address of what it points at. Level 4 defines no kind.
 CARD_4 = struct.Struct("<4I16s4I2I2I")

@@ -165,6 +165,41 @@ Since open-field 0.14, packs can register custom settings inside the device's sy
 
 The base stores pack settings in `user/pf/.options` (never modifying stock settings files) and restores them on boot. **A change made in the last second or two before you power off is lost**, so wait a moment before turning off the device. Deleting a pack preserves its saved settings if you reinstall it later.
 
+## Your packs on the unit
+
+From open-field 0.56 on, the unit lists its own packs. Hold **shift** and press **COM**, press **T1** for the settings, turn the **blue** knob to **PACKS** and press the **ochre** knob on **ALL PACKS**.
+
+- Turn the **blue** knob to go through the list. Beside each pack: what it is, its version, who made it, how big it is.
+- Turn the **ochre** knob to jump by first letter.
+- Press the **blue** knob to read the pack's manual.
+- **T1** goes back to the settings. Synth, drum, tape, mixer and the other screen keys leave as they do anywhere.
+
+The descriptions and the manuals come from the install page. It sends them with every pack it installs or updates. For the packs that were on your unit before, connect to the page and press "send the rest" under your unit: the unit asks once and restarts with them. One press sends up to 128 at a time, as many as your unit takes in one go; if you have more packs than that without theirs, press the button again once the unit is back. A pack you copied over by hand gets its description and manual the same way, as long as the install page lists it. A pack the install page doesn't list shows its name, version and size only.
+
+### Reading a manual
+
+The first screen names the pack and says how many chapters its manual has. From there:
+
+- **T2** and **T3** go a page down and up, **T1** and **T4** to the chapter before and after.
+- The **blue** or the **red** knob moves a line at a time.
+- Press the **ochre** knob to go back to the list.
+
+A manual is the one its maker wrote for the install page, laid out again for this screen. Not every pack has one.
+
+### The manual you were reading, from any screen
+
+Tap **shift** twice, quickly. The manual you last read comes up where you left it, over whatever you were doing. Tap **shift** twice again and you're back on the very screen you left, as you left it. Before you've read any manual, the list comes up instead.
+
+Pin the manuals you keep going back to: press the **grey** knob on a manual, or on its pack in the list. While you read, turn the **grey** knob to go from one pinned manual to the next.
+
+If two taps of **shift** get in your way, **MANUAL KEY** in the settings' **PACKS** list changes the shortcut to **help** + **COM** (hold **help**, press **COM**), or switches it off.
+
+### Removing packs
+
+In the list, press the **red** knob on each pack you want gone: its name turns red. Press it again to keep the pack. Then press **T4**. The unit asks the same question a change from the install page brings up: **T1** removes the packs and restarts, **T2** leaves everything as it was.
+
+Only the pack itself goes. What it kept on the unit (its sounds, its settings, a sample bank) stays, so putting the pack back later brings all of it back. open-field's own base isn't in the list: update or remove it from the install page.
+
 ## The safe start
 
 Hold the **help** key while powering on until the boot screen appears. The loader skips all packs for that boot and displays `1.7.3 stock (help key)` (or `1.7.3+1 stock (help key)`).

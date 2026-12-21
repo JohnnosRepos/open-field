@@ -404,6 +404,8 @@ static int owed_up(u32, u32, int) { return 0; }
 static u32 op1f_key_pass_owed(u32) { return 0; }
 static void op1f_key_pass_took(const u32*, int, u32) {}
 static int op1f_options_down(u32) { return 0; }
+static struct { u32 wanted, shown; } top;                                        // base 85: the top page's two words the shortcut reads
+static int op1f_manuals_key(u32, u32, u32, u32) { return 0; }                    // base 85: the manuals' shortcut takes nothing here
 static int op1f_lfo_more_down(const u32*, int) { return 0; }
 static int op1f_lfo_more_up(int) { return 0; }
 static int op1f_lfo_more_turn(int, int) { return 0; }

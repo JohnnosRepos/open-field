@@ -99,8 +99,24 @@
 //    in the known versions, it only ever gives the version of the page's own file, which its header says too. The price
 //    of a quicker read: a damaged file of the right size whose header is whole, or another build of the listed version
 //    and size (a maker who rebuilds without raising the version), shows as the listed file.
+// 23. A pack's notes file for the unit (`manuals/<name>.ofn` in the door's files for a pack's folder, unit-notes.mjs: its
+//    description and its manual laid out for the unit's screen) rides in a change only when the listing knows the pack,
+//    the unit's door places files (rows.canPlace; and again when the page sends, notesAtSending: an older door refuses
+//    a whole change that holds one) and the unit's base once the change is applied is NOTES_BASE or later: for every
+//    listed pack the change adds or updates (in the go its pack file goes in, counted with it against the door's caps,
+//    rule 14; a pack that fills a whole go by itself goes without it, named in `plan.notesLeft`), and, when the change
+//    takes the base from before NOTES_BASE to NOTES_BASE or later, for every other listed pack on the unit after the
+//    change (in the go the base goes in, as far as the door's caps leave room: `plan.notesLeft` names those that don't
+//    fit, which the unit panel's button sends later). <name> is the pack's name as its pack file's header gives it, kept
+//    exactly: the unit's list gives it for a file that stays (none when it wasn't read), and the bytes of the file sent
+//    give it for one the change sends (packFileName, when the page sends). A file picked on the computer brings none. The
+//    page builds each file when it sends (buildNotes, at most NOTES_TIME for each); one that can't be built is left out
+//    and named, and the change goes on without it. The
+//    same inputs give the same bytes, so the door's hash 02 tells whether the unit already holds it (the change skips
+//    those, door.mjs's changePacks). The unit panel's line and button (notesOnUnit, notesUnitWords, notesToSend) send the
+//    notes files of every listed pack on the unit that lacks its own or holds another, as a change of files alone.
 
-import { checkName, N1_LOADER, pathWords } from "./door.mjs";
+import { checkName, checkPath, N1_LOADER, pathWords } from "./door.mjs";
 import { fileName, withNeeds, neededBy, entryForFile, filesOf, changesSince, betaDay, buildDayWords } from "./catalog.mjs";
 
 export const MOST_PACKS = N1_LOADER.packsMost;     // the most pack files when the door does not say (the loader N1's 32)
@@ -636,6 +652,28 @@ function resolveWith(rows, choices, listing, base, picked, forceBase) {
     }
   }
   if (baseComes) send.push({ key: BASE, name: BASE, id: "base", version: base.version, kind: "base", entry: null, bytes: base.size, sha256: base.sha256, from: rows.base.unitVersion });
+  // rule 23: the notes files that ride, tied to their pack's file (it goes in their go), or, for a change that brings the
+  // first base that reads them, those of the other listed packs that stay (untied: they go with the base)
+  const notes = [];
+  const unitBase = rows.base.unitVersion;
+  const notesAfter = baseComes && base ? base.version : unitBase;
+  // only when the door that carries the change places files: an older door refuses a change with any (rule 11)
+  if (rows.canPlace && Number.isInteger(notesAfter) && notesAfter >= NOTES_BASE) {
+    // a pack file sent: its notes file's name is its header's, read from its bytes when the page sends (notesAtSending)
+    for (const s of send) {
+      if ((s.kind !== ACTION.add && s.kind !== ACTION.update) || !s.entry) continue;
+      const n = notesItem(s.entry, s.key, s.entry.id);
+      if (n) notes.push(Object.assign(n, { tied: true, fromFile: true }));
+    }
+    if (baseComes && !(Number.isInteger(unitBase) && unitBase >= NOTES_BASE)) {
+      for (const r of rows.listed) {
+        const v = view.get(r.key);
+        if (!r.unit || v.picked || v.action !== ACTION.keep || r.otherFirmware) continue;
+        const n = notesItem(offerOf(r), r.key, r.unit.headerName);
+        if (n) notes.push(Object.assign(n, { tied: false }));
+      }
+    }
+  }
   // rule 6: the pack files after the change
   const onUnit = [rows.base, ...rows.listed, ...rows.others].filter((r) => r.unit && r.unit.isPack).map((r) => r.unit.name.toLowerCase());
   const after = new Set(onUnit.filter((n) => !remove.some((x) => x.toLowerCase() === n)));
@@ -652,6 +690,7 @@ function resolveWith(rows, choices, listing, base, picked, forceBase) {
     bytes: send.reduce((n, s) => n + (s.bytes || 0), 0) + place.reduce((n, f) => n + (f.bytes || 0), 0),
     packsAfter: after.size,
     betas: send.filter((s) => s.beta).length,
+    notes: 0,
   };
   // rule 14: the change in the goes the door takes; rule 13's old names, each tied to the pack that takes its place
   const tied = new Map();
@@ -659,14 +698,16 @@ function resolveWith(rows, choices, listing, base, picked, forceBase) {
     const v = view.get(r.key);
     if (r.formerOf && v.action === ACTION.remove && v.locked && !v.picked) tied.set(key(r.formerOf), [...(tied.get(key(r.formerOf)) ?? []), r.unit.name]);
   }
-  const goes = splitGoes({ rows, listing, send, remove, place, forced, tied, pickedOf, most });
+  const goes = splitGoes({ rows, listing, send, remove, place, forced, tied, pickedOf, most, notes });
+  counts.notes = goes.first.notes.length + goes.next.notes.length;
   for (const s of goes.next.send) {
     if (view.has(s.key)) view.get(s.key).next = true;
     if (pickedOf.has(s)) placed.get(pickedOf.get(s)).next = true;
   }
   for (const n of goes.next.remove) if (view.has(key(n))) view.get(key(n)).next = true;
   for (const p of goes.next.place) { const r = rows.listed.find((x) => x.entry.id === p.id); if (r) view.get(r.key).next = true; }
-  return { view, plan: { send: goes.first.send, remove: goes.first.remove, place: goes.first.place, later, next: goes.next }, problems, counts, baseComes, placed, baseFor, filesNeedBase, stuck,
+  return { view, plan: { send: goes.first.send, remove: goes.first.remove, place: goes.first.place, notes: goes.first.notes, notesLeft: goes.notesLeft, later, next: goes.next },
+    problems, counts, baseComes, placed, baseFor, filesNeedBase, stuck,
     goes: countGoes(rows, goes.first, goes.next, base) };
 }
 
@@ -674,7 +715,11 @@ function resolveWith(rows, choices, listing, base, picked, forceBase) {
 // order (base.pack last). Removals that do not all fit make a first go of removals alone, the base and every file in the
 // rest. Otherwise a group is a pack file with its own folder files, or a listed pack's repairs alone; it goes in the
 // first go only whole, after the packs it needs that come in the same change, and after its old name's removal.
-function splitGoes({ rows, listing, send, remove, place, forced, tied, pickedOf, most }) {
+// Rule 23: a notes file tied to a pack file goes in that file's go and counts with it; the untied ones (a change that
+// brings the first base that reads them) fill what the first go leaves, and those that don't fit are `notesLeft`.
+// first.notes and next.notes: [{ key, id, name, path, entry }].
+function splitGoes({ rows, listing, send, remove, place, forced, tied, pickedOf, most, notes = [] }) {
+  const notesOf = new Map(notes.filter((n) => n.tied).map((n) => [n.key, n]));
   const maxWaiting = rows.maxWaiting ?? MOST_WAITING, maxRemovals = rows.maxRemovals ?? MOST_REMOVALS;
   // the removals: rule 13's old names first (their new pack waits for them), then the others
   const tiedNames = new Set([...tied.values()].flat().map(key));
@@ -682,12 +727,17 @@ function splitGoes({ rows, listing, send, remove, place, forced, tied, pickedOf,
   const removeFirst = new Set(byTie.slice(0, maxRemovals).map(key));
   const removalsOnly = remove.length > maxRemovals;
   // the groups: rule 3's moves, then the picked files, then the listed packs' other files and repairs in the list's order
-  const groups = [];
+  const groups = [], dropped = [];
   const needsOf = (s) => (s.entry ? s.entry.needs ?? [] : (pickedOf.get(s) || {}).needs ?? []).filter((n) => n !== "base").map(key);
   for (const r of rows.listed) {
     const s = send.find((x) => x.key === r.key && (x.kind === ACTION.add || x.kind === ACTION.update));
     const own = place.filter((p) => p.id === r.entry.id);
-    if (s) groups.push({ id: key(s.id), send: [s], place: own.filter((p) => !p.repair), needs: needsOf(s), tier: s.kind === ACTION.update && forced.has(r.key) ? 1 : 3 });
+    if (s) {
+      const g = { id: key(s.id), send: [s], place: own.filter((p) => !p.repair), notes: notesOf.has(s.key) ? [notesOf.get(s.key)] : [], needs: needsOf(s), tier: s.kind === ACTION.update && forced.has(r.key) ? 1 : 3 };
+      // a pack that fills a whole go by itself goes without its notes file: that waits for the unit panel's button
+      if (g.notes.length && g.send.length + g.place.length + g.notes.length > maxWaiting) { dropped.push(...g.notes); g.notes = []; }
+      groups.push(g);
+    }
     const repairs = own.filter((p) => p.repair);
     if (repairs.length) groups.push({ id: null, send: [], place: repairs, needs: [], tier: 3 });
   }
@@ -708,23 +758,31 @@ function splitGoes({ rows, listing, send, remove, place, forced, tied, pickedOf,
   const fits = (g) => {
     if ((tied.get(g.id) ?? []).some((n) => !removeFirst.has(key(n)))) return false;
     if (g.needs.some((n) => byId.has(n) && !takenIds.has(n))) return false;
-    if (files + g.send.length + g.place.length > maxWaiting) return false;
+    if (files + g.send.length + g.place.length + (g.notes || []).length > maxWaiting) return false;
     const grow = new Set(g.send.map((s) => key(s.name)).filter((n) => !packs.has(n))).size;
     return !grow || packs.size + grow <= most;
   };
-  const take = (g) => { taken.add(g); if (g.id) takenIds.add(g.id); files += g.send.length + g.place.length; for (const s of g.send) packs.add(key(s.name)); };
+  const take = (g) => { taken.add(g); if (g.id) takenIds.add(g.id); files += g.send.length + g.place.length + (g.notes || []).length; for (const s of g.send) packs.add(key(s.name)); };
   if (!removalsOnly) for (const g of order) if (fits(g)) take(g);
   // nothing fits at all (a door that says fewer files than one pack has): the first group goes, for the door to refuse
   if (!taken.size && !base && !removeFirst.size && order.length) take(order[0]);
+  // rule 23: the untied notes files go with the base, in what room the first go has left (a first go of removals alone
+  // has no base: the next go, which brings it, plans them afresh)
+  const untiedFirst = [], notesLeft = [...dropped];
+  if (!removalsOnly) for (const n of notes.filter((x) => !x.tied)) { if (files + 1 <= maxWaiting) { untiedFirst.push(n); files++; } else notesLeft.push(n); }
   const sendFirst = new Set([...taken].flatMap((g) => g.send)), placeFirst = new Set([...taken].flatMap((g) => g.place));
+  const notesFirst = new Set([...taken].flatMap((g) => g.notes || []));
+  const plain = (n) => ({ key: n.key, id: n.id, name: n.name, path: n.path, entry: n.entry, ...(n.fromFile ? { fromFile: true } : {}) });
   const baseFirst = (s) => s.kind === "base" && !removalsOnly;
-  const first = { send: send.filter((s) => baseFirst(s) || sendFirst.has(s)), remove: remove.filter((n) => removeFirst.has(key(n))), place: place.filter((p) => placeFirst.has(p)) };
-  const rest = { send: send.filter((s) => !baseFirst(s) && !sendFirst.has(s)), remove: remove.filter((n) => !removeFirst.has(key(n))), place: place.filter((p) => !placeFirst.has(p)) };
+  const first = { send: send.filter((s) => baseFirst(s) || sendFirst.has(s)), remove: remove.filter((n) => removeFirst.has(key(n))), place: place.filter((p) => placeFirst.has(p)),
+    notes: [...notes.filter((n) => notesFirst.has(n)), ...untiedFirst].map(plain) };
+  const rest = { send: send.filter((s) => !baseFirst(s) && !sendFirst.has(s)), remove: remove.filter((n) => !removeFirst.has(key(n))), place: place.filter((p) => !placeFirst.has(p)),
+    notes: notes.filter((n) => n.tied && !notesFirst.has(n) && !dropped.includes(n)).map(plain) };
   const ids = [...new Set([...rest.send.map((s) => s.id), ...rest.place.map((p) => p.id), ...rest.remove])];
   const isNew = (s) => s.kind === ACTION.add || (s.kind === ACTION.picked && !s.replaces);
   rest.ids = ids;
   rest.counts = { added: rest.send.filter(isNew).length, updated: rest.send.filter((s) => !isNew(s)).length, removed: rest.remove.length, files: rest.place.length };
-  return { first, next: rest };
+  return { first, next: rest, notesLeft: notesLeft.map(plain) };
 }
 
 // Rule 14: how many goes the whole change takes. The first as split; after it the caps of the door then on the unit: the
@@ -810,7 +868,8 @@ export function nextChoices(rows, next) {
 // Rule 14: the whole change, both goes, as one plan { send, remove, place } (the room after it, for one).
 export function wholePlan(plan) {
   const n = (plan && plan.next) || {};
-  return Object.assign({}, plan, { send: [...plan.send, ...(n.send || [])], remove: [...plan.remove, ...(n.remove || [])], place: [...(plan.place || []), ...(n.place || [])] });
+  return Object.assign({}, plan, { send: [...plan.send, ...(n.send || [])], remove: [...plan.remove, ...(n.remove || [])], place: [...(plan.place || []), ...(n.place || [])],
+    notes: [...(plan.notes || []), ...(n.notes || [])] });
 }
 
 // Rule 14: the line under a row whose part of the change goes in a later go, or "".
@@ -838,9 +897,9 @@ export function goesWords(rows, resolved) {
     if (off) bits.push(off + (off === 1 ? " pack taken off" : " packs taken off"));
     return bits.length > 1 ? bits.slice(0, -1).join(", ") + " and " + bits[bits.length - 1] : bits[0];
   };
-  const rest = part(n.send.length + n.place.length, n.remove.length, n.send.some((s) => s.kind === "base"));
+  const rest = part(n.send.length + n.place.length + (n.notes || []).length, n.remove.length, n.send.some((s) => s.kind === "base"));
   return "Your OP-1 takes " + rows.maxWaiting + " files and " + rows.maxRemovals + " removals in one change, so this goes in " + goesName(goes) + ": " +
-    part(plan.send.length + plan.place.length, plan.remove.length, plan.send.some((s) => s.kind === "base")) + " now, then " +
+    part(plan.send.length + plan.place.length + (plan.notes || []).length, plan.remove.length, plan.send.some((s) => s.kind === "base")) + " now, then " +
     (goes === 2 ? rest + " right after it restarts" : rest + " over the next " + goesName(goes - 1) + ", each right after a restart") + ". It asks for T1 each time.";
 }
 
@@ -1092,6 +1151,143 @@ export function newsWords(news) {
   if (base) return "open-field has an update out";
   if (packs) return packWords + (packs === 1 ? " has an update out" : " have updates out");
   return "";
+}
+
+// ---- rule 23: the packs' notes files for the unit -------------------------------------------------------------------
+
+// The first base that reads a pack's notes file (its PACKS page). Change it with that release if it is another.
+export const NOTES_BASE = 85;
+export const NOTES_FOLDER = "manuals";
+// The page's words, as it writes them.
+export const NOTES_WORDS = Object.freeze({
+  summary: "with their descriptions and manuals for the unit",
+  sendRest: "send the rest",
+  lookNewer: "look for newer manuals",
+  nothingNewer: "nothing newer: your OP-1 has them all",
+});
+export function notesLineWords(have, of) { return "descriptions and manuals on your OP-1: " + have + " of " + of + (of === 1 ? " pack" : " packs"); }
+export function notesReadingWords(n, of) { return "reading manuals… " + n + " of " + of; }          // building the files
+export function notesCheckingWords(n, of) { return "checking your OP-1… " + n + " of " + of; }     // holding them to the unit's
+
+// The unit panel's button's pass, one at a time: start() is true and marks it busy only when none runs; end() when the
+// whole pass has ended (sent, declined, failed or nothing newer). busy: the button is disabled meanwhile.
+export function notesPass() {
+  let busy = false;
+  return { get busy() { return busy; }, start() { if (busy) return false; busy = true; return true; }, end() { busy = false; } };
+}
+export function notesLeftOutWords(id) { return "no manual sent for " + id + ": it could not be read"; }
+
+// The path of a pack's notes file under user/pf/: `manuals/<name>.ofn`, name the pack's name on the unit as its pack
+// file's header gives it (bytes 40 to 55), kept exactly: the unit looks for that name.
+export function notesPath(name) { return NOTES_FOLDER + "/" + name + ".ofn"; }
+
+// The pack's name a pack file's header gives (bytes 40 to 55, its zeros at the end dropped), kept exactly; null for
+// bytes too short to hold it or a name that isn't printable ASCII.
+export function packFileName(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 56) return null;
+  let end = 56;
+  while (end > 40 && bytes[end - 1] === 0) end--;
+  const raw = bytes.subarray(40, end);
+  if (!raw.length || raw.some((b) => b < 0x20 || b > 0x7e)) return null;
+  return String.fromCharCode(...raw);
+}
+
+// A listed entry's notes item { key, id, name, path, entry } under the pack's name on the unit, or null when there is no
+// name or it makes no path the door takes.
+function notesItem(entry, rowKey, name) {
+  if (!entry || typeof entry.id !== "string" || typeof name !== "string" || !name) return null;
+  const path = notesPath(name);
+  return checkPath(path) ? null : { key: rowKey, id: entry.id, name, path, entry };
+}
+
+// Rule 23 when the page sends: the plan's notes items as they go. None when the door can't place files (canPlace: the
+// client's own word, door.mjs's canPlace()). An item tied to a pack file sent (`fromFile`) takes its name from that
+// file's header: sent, the pack files about to go [{ id, data }]. { items, leftOut: [{ id, why }] }: an item whose pack
+// file isn't there, whose header gives no name, or whose name makes no path the door takes is left out.
+export function notesAtSending(notes, { canPlace = false, sent = [] } = {}) {
+  const items = [], leftOut = [];
+  for (const n of notes || []) {
+    if (!canPlace) { leftOut.push({ id: n.id, why: "the open-field on your OP-1 can't put files in a pack's folder" }); continue; }
+    if (!n.fromFile) { items.push(n); continue; }
+    const file = (sent || []).find((s) => s.id === n.id && s.data instanceof Uint8Array);
+    const name = file ? packFileName(file.data) : null;
+    const item = name ? notesItem(n.entry, n.key, name) : null;
+    if (item) items.push(item);
+    else leftOut.push({ id: n.id, why: !file ? "its pack file isn't in this change" : !name ? "its pack file's header gives no name" : "its name " + JSON.stringify(name) + " makes no path the door takes" });
+  }
+  return { items, leftOut };
+}
+
+// Whether the unit's base reads notes files and its door places them: the unit panel's line is shown then. hello: door.mjs's.
+export function notesShown(hello) {
+  return !!hello && hello.canPlace === true && Number.isInteger(hello.baseVersion) && hello.baseVersion >= NOTES_BASE;
+}
+
+// The listed packs on the unit, each as its notes item under the name its file's header gives (the door's list): the
+// entry of the line its file is on (rule 16), none for a file made for another firmware (the loader leaves it out), for
+// a file whose header wasn't read, or for a pack the listing doesn't know. rows: readRows'.
+export function notesOnUnit(rows) {
+  const out = [];
+  for (const r of (rows && rows.listed) || []) {
+    if (!r.unit || r.otherFirmware) continue;
+    const n = notesItem(r.line === "beta" && betaLine(r.entry) ? betaLine(r.entry) : r.entry, r.key, r.unit.headerName);
+    if (n) out.push(n);
+  }
+  return out;
+}
+
+// The unit panel's line and button: { line, button, have, of }, or null when there is none (no listed pack on the unit).
+// found: hash 02's first answers for notesOnUnit's paths ({ path, size } or { path, missing } or { path, error }).
+export function notesUnitWords(rows, found) {
+  const items = notesOnUnit(rows);
+  if (!items.length) return null;
+  const byPath = new Map((found || []).map((h) => [key(h.path), h]));
+  const have = items.filter((n) => { const h = byPath.get(key(n.path)); return !!h && !h.missing && !h.error; }).length;
+  return { line: notesLineWords(have, items.length), button: have < items.length ? NOTES_WORDS.sendRest : NOTES_WORDS.lookNewer, have, of: items.length };
+}
+
+// The time one pack's notes file may take to be built, all its downloads included: past it, it is left out.
+export const NOTES_TIME = 8000;
+
+// Each item's notes file built (make(item) -> its bytes, digest(bytes) -> its SHA-256 in hex; onEach(n, of) before each):
+// { files: [{ key, id, path, data, sha256 }], leftOut: [{ id, why }] }. A file that can't be built, or not within `time`
+// ms (NOTES_TIME when not said: a download that never answers holds no change), is left out; the others go on.
+export async function buildNotes(items, { make, digest, onEach = () => {}, time = NOTES_TIME } = {}) {
+  const files = [], leftOut = [];
+  let n = 0;
+  for (const item of items || []) {
+    onEach(++n, items.length);
+    let timer = null;
+    try {
+      const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error("it took longer than " + time / 1000 + " seconds")), time); });
+      const making = Promise.resolve().then(() => make(item));
+      making.catch(() => {});                              // one that fails after its time is up is no error
+      const data = await Promise.race([making, late]);
+      if (!(data instanceof Uint8Array) || !data.length) throw new Error("no bytes");
+      files.push({ key: item.key, id: item.id, path: item.path, data, sha256: String(await digest(data)).toLowerCase() });
+    } catch (e) {
+      leftOut.push({ id: item.id, why: String((e && e.message) || e) });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return { files, leftOut };
+}
+
+// The unit panel's button: of the files built, those to send (the unit has none at that path, or another by hash 02's
+// whole SHA-256 and size), at most `most` of them (the door's files in one change; the rest the next press sends);
+// hashes: door.mjs's hashPlaced answers. { send, same, unread (ids whose file the unit couldn't read: left out), rest }.
+export function notesToSend(files, hashes, most = MOST_WAITING) {
+  const byPath = new Map((hashes || []).map((h) => [key(h.path), h]));
+  const differ = [], unread = [];
+  let same = 0;
+  for (const f of files || []) {
+    const h = byPath.get(key(f.path));
+    if (!h || h.error) { unread.push(f.id); continue; }
+    if (!h.missing && h.size === f.data.length && typeof h.sha256 === "string" && h.sha256.toLowerCase() === f.sha256) { same++; continue; }
+    differ.push(f);
+  }
+  return { send: differ.slice(0, most), same, unread, rest: differ.slice(most) };
 }
 
 export { entryForFile };

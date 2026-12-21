@@ -918,7 +918,7 @@ This creates `user/pf/grooves/` (shown as `grooves`) and `user/pf/groove-setting
 
 **Conflict resolution.** Conflicts are resolved in pack filename order, then folder list order, **case-insensitively** (since the host filesystem is case-insensitive):
 
-- **Duplicate `name`** matching a stock folder (`synth`, `drum`, `tapes`, `mixdown`), the loader folder (`packs`), the base folder (`logs`), or an earlier shown folder: the folder is hidden from disk mode and the conflict is logged, but the pack still owns its directory on disk.
+- **Duplicate `name`** matching a stock folder (`synth`, `drum`, `tapes`, `mixdown`), the loader folder (`packs`), the base folders (`logs`, and `manuals`, for the descriptions and manuals the install page sends), or an earlier shown folder: the folder is hidden from disk mode and the conflict is logged, but the pack still owns its directory on disk.
 - **Duplicate `place`** matching an earlier folder: the folder is rejected and logged; file helpers return `OP1F_NO_FOLDER` for that index.
 
 Conflicts within a single pack are rejected at build time.

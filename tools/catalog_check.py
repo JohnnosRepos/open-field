@@ -82,7 +82,9 @@ A listed entry, pinned or followed, may also name its `manual`, which the instal
 a .md file in the pack's own repository, read where its changes file is read (the head of the branch it follows, or of
 the default branch), so that its author changes it without a pull request here. That file, downloaded with the
 pack's, is held to 64 KB at most, text in UTF-8 with no NUL character, and at most twelve pictures, each a Markdown
-image alone on its line (outside a fenced block), which are counted and not downloaded. The base names none.
+image alone on its line (outside a fenced block), which are counted and not downloaded. The base names none. Beside
+its path it may name `unit`, a second such file laid out on the unit's own screen instead of the first: judged, read
+and held exactly as the path is. A `unit` with no path is refused.
 
 A listed entry may also name `files`, none to eight: extra files of its repository that the install page puts into the
 pack's own folders (`to`, under user/pf/, its first part one of the entry's folders' places). A pinned entry names each
@@ -207,6 +209,7 @@ PICTURE = "picture"                                             # a listed entry
 FILES = "files"                                                 # a listed entry's extra files, put into the pack's own folders on install
 CHANGES = "changes"                                             # a listed or bundled entry's notes of each version, newest first
 MANUAL = "manual"                                               # a listed entry's manual, a Markdown file in its own repository
+MANUAL_KEYS = ("path", "unit")                                  # its files: the page's manual, and the unit's when it differs
 FORMERLY = "formerly"                                           # a renamed pack's entry: the id of the retired entry it replaces
 FORMERLY_HOLDERS = ("listed", "retired")                        # the statuses whose entries may name one
 STAGE = "stage"                                                 # a listed pack still being worked on, a beta of its own
@@ -563,19 +566,31 @@ def changes_file_faults(entry, data, most_version=None):
     return ["its changes file: %s" % fault for fault in changes_list_faults(value["changes"], most_version, "the pack file's")]
 
 
+def manual_files(entry):
+    """The keys of a listed entry's manual that name a file, in the order they are read: `path`, the manual the install
+    page shows, and `unit` when it is there, the one laid out for the unit's own screen."""
+    manual = entry.get(MANUAL)
+    return [key for key in MANUAL_KEYS if isinstance(manual, dict) and isinstance(manual.get(key), str)]
+
+
 def manual_faults(entry, status):
-    """The form of a listed entry's manual, pinned or followed: a path alone, a .md file in the pack's own repository
-    (manual_link says where), judged as a changes path is."""
+    """The form of a listed entry's manual, pinned or followed: a path, a .md file in the pack's own repository
+    (manual_link says where), judged as a changes path is; and, when it is there, `unit`, a second such file made for
+    the unit's screen, judged exactly as the path is. A `unit` with no path is refused."""
     manual = entry[MANUAL]
     faults = [] if status == "listed" else ["only a listed entry has a manual"]
-    if not isinstance(manual, dict) or set(manual) != {"path"}:
-        return faults + ["its manual is not a path alone: a pack's manual is a .md file in its own repository, "
-                         "{\"path\": \"manual.md\"}"]
-    path = manual["path"]
-    if not plain(path, 200) or not path.lower().endswith(".md"):
-        faults.append("its manual's path is not one to two hundred plain characters ending in .md")
-    elif any(part in ("", ".", "..") or not PATH_PART.fullmatch(part) for part in path.split("/")):
-        faults.append("its manual's path is not a plain path inside the repository: parts of letters, digits, spaces and . _ ( ) + -, parted by /")
+    if not isinstance(manual, dict) or "path" not in manual or not set(manual) <= set(MANUAL_KEYS):
+        return faults + ["its manual is not a path alone, or a path and a unit: a pack's manual is a .md file in its own "
+                         "repository, {\"path\": \"manual.md\"}, and the unit's may be a second one, "
+                         "{\"path\": \"manual.md\", \"unit\": \"manual-unit.md\"}"]
+    for key in MANUAL_KEYS:
+        if key not in manual:
+            continue
+        path, what = manual[key], "its manual's path" if key == "path" else "its manual's unit path"
+        if not plain(path, 200) or not path.lower().endswith(".md"):
+            faults.append("%s is not one to two hundred plain characters ending in .md" % what)
+        elif any(part in ("", ".", "..") or not PATH_PART.fullmatch(part) for part in path.split("/")):
+            faults.append("%s is not a plain path inside the repository: parts of letters, digits, spaces and . _ ( ) + -, parted by /" % what)
     return faults
 
 
@@ -604,18 +619,19 @@ def manual_picture(line):
     return not said or (len(said) >= 2 and (said[0], said[-1]) in (('"', '"'), ("'", "'"), ("(", ")")))
 
 
-def manual_file_faults(data):
+def manual_file_faults(data, what="its manual"):
     """What is not in order with a listed entry's manual file, as texts: at most MANUAL_LARGEST bytes, text in UTF-8
     with no NUL character, and at most MANUAL_PICTURES_MOST pictures, each a Markdown image alone on its line outside a
-    fenced block. The pictures are counted, not downloaded: the install page holds each one when it shows it."""
+    fenced block. The pictures are counted, not downloaded: the install page holds each one when it shows it. `what`
+    names the file in the texts ("its unit manual" for the one made for the unit's screen, held to the same rules)."""
     if len(data) > MANUAL_LARGEST:
-        return ["its manual file has %d bytes, and a manual file has at most %d" % (len(data), MANUAL_LARGEST)]
+        return ["%s file has %d bytes, and a manual file has at most %d" % (what, len(data), MANUAL_LARGEST)]
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as problem:
-        return ["its manual file is not text in UTF-8: %s" % problem]
+        return ["%s file is not text in UTF-8: %s" % (what, problem)]
     if "\0" in text:
-        return ["its manual file holds a NUL character: a manual is text"]
+        return ["%s file holds a NUL character: a manual is text" % what]
     pictures, fenced = 0, False
     for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
         if FENCE.match(line):
@@ -623,7 +639,7 @@ def manual_file_faults(data):
         elif not fenced and manual_picture(line):
             pictures += 1
     if pictures > MANUAL_PICTURES_MOST:
-        return ["its manual file names %d pictures, and a manual names at most %d" % (pictures, MANUAL_PICTURES_MOST)]
+        return ["%s file names %d pictures, and a manual names at most %d" % (what, pictures, MANUAL_PICTURES_MOST)]
     return []
 
 
@@ -1414,12 +1430,13 @@ def changes_link(entry):
     return RAW % (owner, name, at, urllib.parse.quote(entry[CHANGES]["path"]))
 
 
-def manual_link(entry):
+def manual_link(entry, key="path"):
     """Where the install page reads a listed entry's manual, as its changes file (changes_link): the head of the branch
-    a followed entry follows, the head of the default branch (HEAD) for a pinned one, never its commit."""
+    a followed entry follows, the head of the default branch (HEAD) for a pinned one, never its commit. `key` "unit"
+    for the manual made for the unit's screen, read at the same place."""
     owner, name = REPOSITORY_FORM.fullmatch(entry["repository"]).groups()
     at = BRANCH_HEAD + entry[FOLLOW] if FOLLOW in entry else DEFAULT_HEAD
-    return RAW % (owner, name, at, urllib.parse.quote(entry[MANUAL]["path"]))
+    return RAW % (owner, name, at, urllib.parse.quote(entry[MANUAL][key]))
 
 
 def beta_line(entry):
@@ -1608,15 +1625,17 @@ def check(listing, known_firmwares, before=None, folders=(), download=False, get
                     held += ", its changes held"
             if (MANUAL in entry and isinstance(entry[MANUAL], dict) and isinstance(entry[MANUAL].get("path"), str)
                     and where is not None and where.startswith("https://")):   # downloaded: its manual too, from a branch head
-                link = manual_link(entry)
                 get_manual = (lambda link: fetch(link, MANUAL_LARGEST)) if get is fetch else get
-                try:
-                    manual = get_manual(link)
-                except Exception as problem:
-                    faults.append("its manual could not be downloaded from %s: %s" % (link, problem))
-                else:
-                    faults += manual_file_faults(manual)
-                    held += ", its manual held"
+                for key in manual_files(entry):                 # the page's manual, then the unit's when it names one
+                    what = "its manual" if key == "path" else "its unit manual"
+                    link = manual_link(entry, key)
+                    try:
+                        manual = get_manual(link)
+                    except Exception as problem:
+                        faults.append("%s could not be downloaded from %s: %s" % (what, link, problem))
+                    else:
+                        faults += manual_file_faults(manual, what)
+                        held += ", %s held" % what
             if FILES in entry and where is not None and where.startswith("https://"):   # downloaded: its files too, from the same place
                 get_file = (lambda link: fetch(link, FILES_LARGEST)) if get is fetch else get
                 shown = 0

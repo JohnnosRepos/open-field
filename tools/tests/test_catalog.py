@@ -861,6 +861,62 @@ class TheManual(unittest.TestCase):
         self.assertTrue(in_order, said)
         self.assertEqual(asked, [])
 
+    def test_a_manual_for_the_unit_beside_the_path_is_judged_as_the_path_is(self):
+        data = pack()
+        for made in (entry_for, followed_for):
+            with self.subTest(entry=made.__name__):
+                good = made(data, manual={"path": "manual.md", "unit": "help/the unit (1).MD"})
+                self.assertEqual(self.faults(good), "")
+                said, in_order = run(listing(good))
+                self.assertTrue(in_order, said)
+                for unit, words in (("a.txt", "its manual's unit path is not one to two hundred plain characters ending in .md"),
+                                    (5, "its manual's unit path is not one to two hundred plain characters ending in .md"),
+                                    ("x" * 198 + ".md", "its manual's unit path is not one to two hundred"),
+                                    ("../a.md", "its manual's unit path is not a plain path inside the repository"),
+                                    ("a//b.md", "its manual's unit path is not a plain path inside the repository")):
+                    with self.subTest(unit=unit):
+                        said, in_order = run(listing(made(data, manual={"path": "manual.md", "unit": unit})))
+                        self.assertFalse(in_order, said)
+                        self.assertIn(words, said)
+                for manual in ({"unit": "manual-unit.md"}, {"path": "manual.md", "unit": "u.md", "more": "x"}):
+                    with self.subTest(manual=manual):
+                        said, in_order = run(listing(made(data, manual=manual)))
+                        self.assertFalse(in_order, said)
+                        self.assertIn("its manual is not a path alone, or a path and a unit", said)
+
+    def test_a_manual_for_the_unit_is_read_where_the_path_is_and_held_to_the_same_rules(self):
+        data = pack(version=2)
+        entry = entry_for(data, manual={"path": "the manual.md", "unit": "docs/unit.md"})
+        asked = []
+
+        def get(url):
+            asked.append(url)
+            return MANUAL_TEXT if url.endswith(".md") else data
+        said, in_order = run(listing(entry), download=True, get=get)
+        self.assertTrue(in_order, said)
+        self.assertIn("its file held, its manual held, its unit manual held", said)
+        self.assertEqual(asked[1:], ["https://raw.githubusercontent.com/someone/some-pack/HEAD/the%20manual.md",
+                                     "https://raw.githubusercontent.com/someone/some-pack/HEAD/docs/unit.md"])
+        self.assertEqual(check.manual_link(entry, "unit"), asked[2])
+        too_many = b"".join(b"![%d](shots/%d.png)\n\n" % (n, n) for n in range(13))
+        for text, words in ((b"\xc3", "its unit manual file is not text in UTF-8"),
+                            (too_many, "its unit manual file names 13 pictures, and a manual names at most 12"),
+                            (b" " * (check.MANUAL_LARGEST + 1), "its unit manual file has 65537 bytes")):
+            with self.subTest(words=words):
+                said, in_order = run(listing(entry), download=True,
+                                     get=lambda url, t=text: t if url.endswith("unit.md") else MANUAL_TEXT if url.endswith(".md") else data)
+                self.assertFalse(in_order, said)
+                self.assertIn("REFUSED: tester: " + words, said)
+                self.assertNotIn("its manual file", said)
+
+        def lost(url):
+            if url.endswith("unit.md"):
+                raise OSError("nobody home")
+            return MANUAL_TEXT if url.endswith(".md") else data
+        said, in_order = run(listing(entry), download=True, get=lost)
+        self.assertFalse(in_order, said)
+        self.assertIn("its unit manual could not be downloaded from https://raw.githubusercontent.com/someone/some-pack/HEAD/docs/unit.md", said)
+
     def test_the_join_carries_it_unchanged(self):
         entry = entry_for(pack(), manual=dict(MANUAL))
         joined, faults = check.join(files_of(listing(entry)))
@@ -1689,11 +1745,20 @@ class TheListingAsAWhole(unittest.TestCase):
         self.assertIn("its folder's name 'Notes' is held by 'tester'", said)
 
     def test_a_folder_never_takes_a_name_the_disk_mode_shows_already(self):
-        for taken in ("synth", "Packs", "fx"):
+        for taken in ("synth", "Packs", "fx", "manuals", "Manuals"):
             with self.subTest(name=taken):
                 said, in_order = run(listing(entry_for(pack(), folders=[{"name": taken, "place": "mine"}])))
                 self.assertFalse(in_order)
                 self.assertIn("its folder's name %r is" % taken, said)
+
+    def test_a_folder_never_takes_manuals_as_its_name_or_its_place(self):
+        for part, other in (("name", "place"), ("place", "name")):
+            with self.subTest(part=part):
+                said, in_order = run(listing(entry_for(pack(), folders=[{part: "manuals", other: "mine"}])))
+                self.assertFalse(in_order)
+                self.assertIn("its folder's %s 'manuals' is the base's" % part, said)
+        with self.assertRaisesRegex(ValueError, "'manuals' is the base's"):
+            pb.folders_of_card("tester", [{"name": "manuals"}])
 
     def test_fx_and_lfo_are_kept_for_the_packs_fx_train_and_lfo(self):
         for kept, part, other in (("lfo", "name", "place"), ("LFO", "name", "place"), ("fx", "place", "name"), ("Fx", "place", "name")):

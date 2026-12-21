@@ -111,6 +111,9 @@
   dl.spec { margin: 18px 0 20px; display: grid; grid-template-columns: auto 1fr; font-size: 13px; border-bottom: 1px solid var(--line); }
   dl.spec dt { color: var(--mid); padding: 7px 16px 7px 0; border-top: 1px solid var(--line); }
   dl.spec dd { margin: 0; text-align: right; padding: 7px 0; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  /* the packs' descriptions and manuals on the unit (a base of 85 or later): one line and its button, under the spec */
+  .notesLine { margin: 10px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 13px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+  .notesLine .note:empty { display: none; }
   .btn { display: inline-flex; align-items: center; gap: 10px; height: 44px; padding: 0 24px; border-radius: 22px; background: var(--ink); color: var(--on-ink);
     font: 500 14px var(--sans); border: 1px solid var(--ink); text-decoration: none; cursor: pointer; white-space: nowrap; }
   .btn.line { background: transparent; color: var(--ink); }
@@ -503,6 +506,8 @@
   .bar .chg .chip { margin-left: 7px; color: #C9A271; border-color: #C9A271; }
   .bar .betas { margin-left: auto; color: #C9A271; font-size: 12px; }
   .bar .betas:empty { display: none; }
+  .bar .notes { color: var(--bar-ink); opacity: .7; font-size: 12px; }
+  .bar .notes:empty { display: none; }
   .bar .problem { margin-left: auto; color: var(--red); font-size: 12px; }
   .bar .betas:not(:empty) ~ .problem { margin-left: 0; }
   .bar .btn { background: var(--red); border-color: var(--red); color: var(--on-accent); height: 40px; }
@@ -839,6 +844,7 @@
           </div>
           <div>
             <dl class="spec"><dt>OS</dt><dd id="specOs">1.7.3</dd><dt>open-field</dt><dd><span id="specRelease"></span><button type="button" class="linkish hidden" id="specNew">what's new</button></dd><dt>packs</dt><dd id="specPacks"></dd><dt>at its last start</dt><dd id="specStart"></dd></dl>
+            <p class="notesLine hidden" id="notesLine" data-m="ours update packs"><span id="notesWords"></span><button type="button" class="btn line small" id="notesSend">send the rest</button><span class="note" id="notesSay"></span></p>
             <p class="note hidden" id="roomNote" data-m="ours update packs"></p>
             <button type="button" class="linkish note" id="reinstall">reinstall or go back to the original firmware</button>
           </div>
@@ -1050,6 +1056,7 @@
   <div class="in">
     <b id="barCount">no changes</b>
     <span class="chg" id="barLines"></span>
+    <span class="notes" id="barNotes"></span>
     <span class="betas" id="barBeta"></span>
     <span class="problem" id="barProblem"></span>
     <button type="button" class="btn line small" id="undoAll">cancel</button>
@@ -1827,6 +1834,7 @@
     LIKES_NOTE, likesAddress, likeCounts, sendLike, readLiked, likeAfter, likeWords, likeKey,
     isStage, betaTab, betaFrom, betaCountWords, betaMatches, betaMatchWords, betaFromHash, reportLink, entryForSha,
     bundleHash, bundleFromHash, tryHash, tryFromHash, bundleName, nameKept, inOrder, shareWords, suggestLink, MAKE_HASH, BUNDLE_NAME_MOST, BUNDLE_PACKS_MOST } from "./catalog.mjs";
+  import { notesForEntry } from "./unit-notes.mjs";
 
   const $ = (id) => document.getElementById(id);
   const FW = window.openFieldFirmware;               // the firmware this page is for, from the install's own script
@@ -1891,6 +1899,40 @@
   const feet = new Map();
   const feetAsked = new Set();             // the listed files asked for, by SHA-256: once each
   let feetComing = Promise.resolve();      // one download after the other
+
+  // ---------- the packs' notes files for the unit (packs-live.mjs rule 23) ----------
+  // The letters' widths (unit-letters.json), fetched once; and each listed entry's notes file, built once a visit (its
+  // manual, pictures and cover downloaded through catalog.mjs's own fetch, the one the manual panel uses): the Promise of
+  // its bytes, by the entry the listing gave (a later listing's entry is another). One that failed is asked again next time.
+  let lettersComing = null;
+  const notesBuilt = new Map();
+  const notesGate = P.notesPass();         // the unit panel's button: one pass at a time
+  function unitLetters() {
+    if (!lettersComing) {
+      lettersComing = fetch("./unit-letters.json", { cache: "no-cache" }).then((a) => { if (!a.ok) throw new Error("unit-letters.json answered " + a.status); return a.json(); });
+      lettersComing.catch(() => { lettersComing = null; });
+    }
+    return lettersComing;
+  }
+  function notesBytes(item) {
+    if (notesBuilt.has(item.entry)) return notesBuilt.get(item.entry);
+    const coming = (async () => {
+      const n = await notesForEntry(item.entry, { name: item.name, letters: await unitLetters() });
+      for (const p of n.pictures) if (p.error) say("the unit's manual of " + item.id + ": " + p.path + " left out (" + p.error + ")");
+      if (n.manual && n.manual.error) say("the unit's manual of " + item.id + ": its facts alone (" + n.manual.error + ")");
+      return n.bytes;
+    })();
+    notesBuilt.set(item.entry, coming);
+    coming.catch(() => { if (notesBuilt.get(item.entry) === coming) notesBuilt.delete(item.entry); });
+    return coming;
+  }
+  async function notesDigest(bytes) { return D.digestHex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))); }
+  // the notes files of `items` built (words of the reading in `sayTo`), each left out named quietly in the log
+  async function buildNotesFor(items, sayTo) {
+    const got = await P.buildNotes(items, { make: notesBytes, digest: notesDigest, onEach: (n, of) => { if (sayTo) $(sayTo).textContent = P.notesReadingWords(n, of); } });
+    for (const l of got.leftOut) say(P.notesLeftOutWords(l.id) + " (" + l.why + ")");
+    return got.files;
+  }
 
   function store() { try { return window.localStorage; } catch (e) { return null; } }
   // The install steps, once open, stay until the owner closes them: nothing the unit does takes them away (it goes away
@@ -2646,6 +2688,14 @@
     unit = { hello: client.hello, files: onUnit, placed };
     pressedB = null;      // a bundle's "add these" press is forgotten once the unit is read again: nothing left to undo
     rowsNow =listing ? P.readRows({ listing, base, unit, known }) : null;
+    // packs-live.mjs rule 23: on a base that reads them, whether each listed pack on the unit has its notes file, asked
+    // with hash 02's first answer (no download)
+    unit.notes = [];
+    if (rowsNow && P.notesShown(client.hello)) for (const n of P.notesOnUnit(rowsNow)) {
+      $(sayTo).textContent = "Looking for " + n.path + " on your OP-1…";
+      try { unit.notes.push(await client.sizePlaced(n.path)); }
+      catch (err) { if (err instanceof D.DoorError && ["name", "status"].includes(err.kind)) unit.notes.push({ path: n.path, error: err.message }); else throw err; }
+    }
     // packs-live.mjs rule 14: the rest of the last change, while it still waits (the unit went away during its go, say,
     // and the page connected again), comes ticked again, and is said
     const rest = D.loadRecord(store(), FW);
@@ -2889,7 +2939,7 @@
     renderRoom(fig);
     $("roomBox").classList.toggle("hidden", !fig || !roomOpen);    // shut until the storage line's "details" opens it
     renderRoomLine(live, fig);
-    if (live) renderHeader();
+    if (live) renderHeader(); else renderNotesLine();
     if (!leaving && live && !["asks", "back", "install"].includes(document.body.dataset.moment)) setMoment(momentFor());
     logsLink();
     $("listingNote").textContent = listingNote(files !== null, listing);   // files: null until the install's script has handed them over
@@ -4010,6 +4060,8 @@
     // caps, when it goes (packs-live.mjs rule 14); and when any beta goes the bar says one line more
     $("barLines").replaceChildren(...lines.map((l) => { const s = el("span"); s.append(el("i", "", l.sign), document.createTextNode(l.text)); if (l.mark) s.append(el("span", "chip", l.mark)); if (l.after) s.append(document.createTextNode(l.after)); return s; }));
     $("barBeta").textContent = live ? P.betaBarWords(resolved) : "";
+    // packs-live.mjs rule 23: the notes files that ride, in one quiet line
+    $("barNotes").textContent = live && resolved.counts.notes ? P.NOTES_WORDS.summary : "";
     // packs-live.mjs rule 14: a change over the door's caps is said to go in two goes or more before it is sent
     $("barCount").textContent = (lines.length === 1 ? "1 change" : lines.length + " changes") + (live && P.nextWaits(resolved.plan.next) ? ", in " + P.goesName(resolved.goes) : "");
     // too big for the room: said, not refused, as the unit itself refuses it and changes nothing
@@ -4162,9 +4214,21 @@
     // the moment "loader"'s line (the grey note above stays out of that moment)
     $("loaderLine").textContent = P.loaderLine(unit.hello, files && files.manifest) || "";
     $("oursHead").textContent = P.planWaits(resolved) ? "changes waiting" : "you're up to date";
+    renderNotesLine();
+  }
+
+  // packs-live.mjs rule 23: the unit panel's line of the packs' descriptions and manuals, and its button
+  function renderNotesLine() {
+    const w = unit && rowsNow && P.notesShown(unit.hello) ? P.notesUnitWords(rowsNow, unit.notes) : null;
+    $("notesLine").classList.toggle("hidden", !w);
+    if (!w) return;
+    $("notesWords").textContent = w.line;
+    $("notesSend").textContent = w.button;
+    $("notesSend").disabled = running || leaving || notesGate.busy;
   }
 
   function refreshButtons() {
+    $("notesSend").disabled = running || leaving || notesGate.busy;
     // one way at a time: neither connect while a talk runs or a Bluetooth connection is up
     $("connect").disabled = running || !!ble;
     $("connectBle").disabled = running || !!ble;
@@ -4239,6 +4303,42 @@
     }
   }); });
 
+  // ---------- packs-live.mjs rule 23: the unit panel's button, the notes files of every listed pack on the unit ----------
+  // Each built (or taken as built earlier in this visit), held to the unit's by hash 02's whole SHA-256, and those missing
+  // or different sent as one change of files alone: the unit's own page asks, T1 applies and it restarts, as any change.
+  // None different: said, nothing sent.
+  // One pass at a time (notesGate): from the press until it has ended, whatever the end, the button is disabled and a
+  // press does nothing.
+  $("notesSend").addEventListener("click", () => {
+    if (leaving || !rowsNow || running || !notesGate.start()) return;
+    $("notesSend").disabled = true;
+    guarded(notesPassNow).finally(() => { notesGate.end(); renderNotesLine(); refreshButtons(); });
+  });
+  async function notesPassNow() {
+    const items = P.notesOnUnit(rowsNow);
+    $("notesSay").textContent = "";
+    const built = await buildNotesFor(items, "notesSay");
+    if (ble) { if (!ble.connected) throw new D.DoorError("gone", "Your OP-1 isn't connected over Bluetooth any more."); }
+    else {
+      await midiAccess();
+      if (!takePorts()) throw new D.DoorError("gone", "Your OP-1 isn't on USB any more.");
+    }
+    stopFlag = false;
+    const hashes = [];
+    let n = 0;
+    for (const f of built) {
+      $("notesSay").textContent = P.notesCheckingWords(++n, built.length);
+      try { hashes.push(await client.hashPlaced(f.path)); }
+      catch (err) { if (err instanceof D.DoorError && ["name", "status"].includes(err.kind)) hashes.push({ path: f.path, error: err.message }); else throw err; }
+    }
+    const pick = P.notesToSend(built, hashes, rowsNow.maxWaiting);
+    for (const id of pick.unread) say(P.notesLeftOutWords(id));
+    if (!pick.send.length) { $("notesSay").textContent = P.NOTES_WORDS.nothingNewer; return; }
+    if (pick.rest.length) say(pick.rest.length + " notes files wait for the next press: your OP-1 takes " + rowsNow.maxWaiting + " files in one change");
+    $("notesSay").textContent = "";
+    await sendChange({ only: pick.send });
+  }
+
   $("updateBase").addEventListener("click", () => { if (rowsNow && P.updateOffered(rowsNow.base)) choose(() => choices.updates.add(P.BASE)); });
   $("undoAll").addEventListener("click", () => { if (rowsNow) choose(() => { choices = P.initialChoices(rowsNow); picked = []; $("pickSay").textContent = ""; }); });
 
@@ -4276,10 +4376,14 @@
   // The change: from the send button, or by itself for the rest of a change over the door's caps once the page is back
   // after the restart (packs-live.mjs rule 14, opts.rest; opts.go: which go it is; opts.lost: the picked files of the
   // rest this page no longer holds). One path, inside a guarded talk either way.
+  // opts.only: a change of files of packs' folders alone, built here (the unit panel's notes button, packs-live.mjs rule
+  // 23: [{ path, data, sha256 (hex), id }]), outside the list's plan.
   async function sendChange(opts = {}) {
-    if (!resolved || resolved.problems.length) return;
+    const only = opts.only || null;
+    if (!only && (!resolved || resolved.problems.length)) return;
     endWatch();
-    const now = resolved, plan = now.plan;
+    const now = only ? null : resolved;
+    const plan = only ? { send: [], remove: [], place: [], notes: [], notesLeft: [], later: [], next: null } : now.plan;
     cancelAsked = false;
     midiLoss = false; $("midiHint").textContent = "";
     $("changeSay").textContent = "";                 // the last change's words: this one says its own
@@ -4315,6 +4419,7 @@
         say((p.entry.followed ? "took " + p.to + " as the page checked it when it opened, from " : "downloaded " + p.to + " from ") + got.from + (p.entry.followed ? "" : ": its size and SHA-256 are the listing's"), "ok");
         placeFiles.push({ path: p.to, data: got.bytes, sha256: D.hexBytes(got.sha256), id: p.id });
       }
+      for (const f of only || []) placeFiles.push({ path: f.path, data: f.data, sha256: D.hexBytes(f.sha256), id: f.id });
       for (const s of plan.send) {
         let bytes;
         if (s.kind === "base") bytes = files.basePack.bytes;
@@ -4330,6 +4435,15 @@
         }
         // a picked file's record names no id: the page knows no listing entry for it, so it never names it as one later
         sent.push({ name: s.name, data: bytes, sha256: D.hexBytes(s.sha256), id: s.kind === P.ACTION.picked ? null : s.id, version: s.version });
+      }
+      // rule 23: the notes files that ride, built here, once the pack files are here (a pack sent names its notes file
+      // by its own header), and only when the door places files; one that can't be built is left out, named in the log,
+      // and the change goes on. Those the first go had no room for wait for the unit panel's button
+      for (const n of plan.notesLeft || []) say("no room in this change for the notes file of " + n.id + ": the line under your OP-1's details sends it afterwards");
+      if ((plan.notes || []).length) {
+        const named = P.notesAtSending(plan.notes, { canPlace: client.canPlace(), sent });
+        for (const l of named.leftOut) say(P.notesLeftOutWords(l.id) + " (" + l.why + ")");
+        if (named.items.length) for (const f of await buildNotesFor(named.items, "asksSay")) placeFiles.push({ path: f.path, data: f.data, sha256: D.hexBytes(f.sha256), id: f.id });
       }
     } catch (e) { $("asksSay").textContent = ""; setMoment(momentFor()); $("barProblem").textContent = (e.message || e) + ". Nothing was sent."; return; }
     // the record keeps the rest by its ids (rule 14): a page reloaded across the restart still sends it; and the line each
