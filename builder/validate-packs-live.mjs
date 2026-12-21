@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { readListing, knownVersions, unitManualPath as unitManualPathOf } from "./catalog.mjs";
 import * as P from "./packs-live.mjs";
+import { pathWords } from "./door.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 let passed = 0, failed = 0;
@@ -1791,6 +1792,71 @@ const row = (rows, key) => [rows.base, ...rows.listed, ...rows.others].find((r) 
     check("readingWords: a notes file read back is its pack's manual", P.readingWords("manuals/fx train.ofn") === "Reading fx train's manual on your OP-1…" && P.readingWords("lfo.pack") === "Reading lfo.pack on your OP-1…");
     check("the log: a check that failed is not a manual left out of a send", P.notesNotCheckedWords("lfo", "your OP-1 couldn't say") === "the manual of lfo was not checked: your OP-1 couldn't say" &&
       P.notesLeftOutWords("lfo") === "no manual sent for lfo: it could not be read");
+  }
+
+  // the reading of the unit, counted in messages through scanUnit: a first connect with 10 listed packs on base 85, the
+  // reading right after a change that updated two of them (the check after the restart read their fingerprints), and a
+  // later plain connect after a reload; release 0.56 (before the notes went to the background) asked 10 more each time
+  {
+    const extra = [];
+    for (let i = 1; i <= 10; i++) extra.push({ id: "ten" + i, author: "someone", status: "listed", categories: ["tools"], description: "made up", repository: "https://github.com/someone/ten" + i,
+      commit: LATER, path: "ten" + i + ".pack", sha256: sha(i < 10 ? "a" + i : "b0"), bytes: 40000 + i, version: 2, firmware: OS, places: 1, needs: ["base"], folders: [] });
+    const listing = readListing(listingOf(R2, LATER, extra), OS);
+    const list = { entries: [{ name: "base.pack", size: page85.size, isPack: true, headerRead: true, version: 85, packName: "base", osId: 7 },
+      ...extra.map((e) => ({ name: e.path, size: e.bytes, isPack: true, headerRead: true, version: 2, packName: e.id, osId: 7 }))] };
+    const count = async (reuse) => {
+      let messages = 0;
+      const client = { hello: Object.assign(hello(85), { osId: 7 }), canHeader: () => true, canPlace: () => true,
+        listPacks: async () => { messages++; return list; },
+        hashPack: async (name) => { const e = list.entries.find((x) => x.name === name); messages += Math.max(1, Math.ceil(e.size / 16384)); return { name, size: e.size, sha256: sha("ff") }; },
+        sizePlaced: async (path) => { messages++; return { path, missing: true }; } };
+      const got = await P.scanUnit(client, { listing, base: page85, reuse });
+      return { messages, files: got.files };
+    };
+    const firstConnect = await count([]);
+    const afterChange = await count(extra.slice(0, 2).map((e) => ({ name: e.path, size: e.bytes, sha256: e.sha256 })));
+    const reload = await count([]);
+    const notesBefore = P.notesOnUnit(P.readRows({ listing, base: page85, unit: { hello: Object.assign(hello(85), { osId: 7 }), files: firstConnect.files, placed: [] } })).length;
+    check("scanUnit: a first connect, the reading after a change that updated two, a plain connect after a reload: one message each (the list), no pack file hashed",
+      firstConnect.messages === 1 && afterChange.messages === 1 && reload.messages === 1 && notesBefore === 10, JSON.stringify([firstConnect.messages, afterChange.messages, reload.messages, notesBefore]));
+    console.log("the reading of a unit with 10 listed packs on base 85, in messages: first connect " + firstConnect.messages + ", after a change " + afterChange.messages + ", after a reload " +
+      reload.messages + " (release 0.56 asked " + notesBefore + " more each time, a hash 02 for each pack's notes file)");
+  }
+
+  // a change that sent two notes files: found on the unit after the restart, they are settled with their marks, and the
+  // check right after asks the unit nothing about them
+  {
+    const digest = (b) => createHash("sha256").update(b).digest("hex");
+    const now = 1000000;
+    const items = ["one", "two"].map((n) => ({ key: n + ".pack", id: n, name: n, path: "manuals/" + n + ".ofn", entry: { id: n, version: 1, author: "someone", categories: ["tools"], description: "made up " + n, status: "listed" } }));
+    const fileOf = (it) => new TextEncoder().encode("OFN1 made up " + it.id + " ".repeat(40000));
+    const made = {};
+    for (const it of items) made[it.name] = { mark: await P.notesMark(it.entry, { name: it.name, manual: null, letters: 1, layout: 1, digest }), sha256: digest(fileOf(it)), size: fileOf(it).length };
+    const records = P.notesPlacedRecords({}, items.map((it) => ({ path: it.path, sha256: digest(fileOf(it)), verdict: "installed", id: it.id })), now, { before: "L", after: "L2", made });
+    const runs = [];
+    const next = await P.notesCheckAll(items, { records, now: now + 5000, list: "L2", manual: async () => null, letters: 1, layout: 1, digest, make: async (it) => fileOf(it),
+      door: { sizes: async (p) => { runs.push("sizes " + p.length); return p.map((x) => ({ path: x, missing: true })); }, whole: async (p) => { runs.push("whole " + p.length); return []; } } });
+    check("notesPlacedRecords with the change's marks: the check after the restart asks the unit nothing", next.asked === 0 && runs.length === 0 &&
+      [...next.results.values()].every((x) => x.verdict === "same") && records.one.mark === made.one.mark, runs.join());
+  }
+
+  // the words of a change with notes files: each said as its pack's manual (or description), never as a file
+  {
+    const notes = [{ path: "manuals/fx train.ofn", id: "fx train" }, { path: "manuals/lfo.ofn", id: "lfo" }, { path: "manuals/dub.ofn", id: "dub" }];
+    const hasManual = (id) => id !== "dub";
+    const lines = [
+      P.notesNamed("Sending " + pathWords("manuals/fx train.ofn"), notes, hasManual),
+      P.notesNamed("Reading manuals/lfo.ofn on your OP-1", notes, hasManual),
+      "Sending " + P.notesNamed("manuals/fx train.ofn", notes, hasManual) + ", 100%",
+      "Your OP-1 checks " + P.notesNamed("manuals/dub.ofn", notes, hasManual) + ", 63%",
+      P.notesNamed("Checking 5 of 9, manuals/lfo.ofn", notes, hasManual),
+      P.notesNamed("Changing 2 of 9, manuals/tape recall.ofn"),
+      P.readingWords("manuals/tape recall.ofn", notes, hasManual),
+      ...P.placedReport([{ path: "manuals/lfo.ofn", id: "lfo", verdict: "installed", words: "on your OP-1, byte for byte" }], [], hasManual).map((l) => l.name + " " + l.words),
+    ];
+    check("notesNamed: no progress, reading or report line of a change with notes names a file or the manuals folder",
+      lines.every((l) => !/\.ofn|manuals/.test(l)) && lines[0] === "Sending fx train's manual" && lines[2] === "Sending fx train's manual, 100%" && lines[3] === "Your OP-1 checks dub's description, 63%" &&
+      lines[4] === "Checking 5 of 9, lfo's manual" && lines[6] === "Reading tape recall's manual on your OP-1…" && P.notesFileWords("lfo.pack") === null, JSON.stringify(lines));
   }
 
   // building: a file that can't be built is left out, the others go on

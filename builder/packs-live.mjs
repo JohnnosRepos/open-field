@@ -1493,9 +1493,29 @@ export function notesNotCheckedWords(id, why) { return "the manual of " + id + "
 
 // The words while the page reads a file back after the restart: a notes file is said as its pack's manual, never as a
 // file of a folder.
-export function readingWords(name) {
-  const m = /^manuals\/(.+)\.ofn$/i.exec(String(name));
-  return m ? "Reading " + m[1] + "'s manual on your OP-1…" : "Reading " + name + " on your OP-1…";
+export function readingWords(name, notes = [], hasManual = () => true) {
+  return "Reading " + notesNamed(name, notes, hasManual) + " on your OP-1…";
+}
+
+// The one name the owner reads for a notes file: "<pack>'s manual", or "<pack>'s description" for a pack whose entry
+// names no manual (hasManual(id)); id: the pack's id when known, else the name in the path. null for any other path.
+export function notesFileWords(path, { id = null, hasManual = () => true } = {}) {
+  const m = /^manuals\/(.+)\.ofn$/i.exec(String(path));
+  if (!m) return null;
+  const who = id || m[1];
+  return who + "'s " + (hasManual(who) ? "manual" : "description");
+}
+
+// A line of words about files (the door's steps, a file's progress, the unit's own check, a reading back) with each
+// notes file in it said by notesFileWords: notes [{ path, id }] the notes files of the change, named as the door names
+// them (pathWords' "x.ofn in the manuals folder", or the path); any other "manuals/x.ofn" in it too (by its path's name).
+export function notesNamed(text, notes = [], hasManual = () => true) {
+  let out = String(text);
+  for (const n of notes || []) {
+    const w = n && notesFileWords(n.path, { id: n.id || null, hasManual });
+    if (w) out = out.split(pathWords(n.path)).join(w).split(n.path).join(w);
+  }
+  return out.replace(/manuals\/([^,…]+?)\.ofn/gi, (all) => notesFileWords(all, { hasManual }) || all);
 }
 
 // The report after a change, for the files of packs' folders (door.mjs's holdToRecord placed, each with the pack's id):
@@ -1520,14 +1540,18 @@ export function placedReport(placed, sentIds = [], hasManual = () => true) {
 // The browser's records after a change the page applied, once the unit is read after the restart: each notes file it
 // placed and found on the unit then (door.mjs's holdToRecord: placed [{ path, sha256, verdict }]) is the one on the unit
 // now; and a record made with the unit's list before the change (before: unitListMark's) holds on with the list after it
-// (after), the page having changed that list itself. records: name -> record.
-export function notesPlacedRecords(records, placed, now, { before = null, after = null } = {}) {
+// (after), the page having changed that list itself. made: name -> { mark, sha256, size }, the mark of each notes file
+// the change sent and the file built for it: a placed file found to be that one is settled with its mark, so the next
+// check asks the door nothing about it. records: name -> record.
+export function notesPlacedRecords(records, placed, now, { before = null, after = null, made = {} } = {}) {
   const out = {};
   for (const [name, r] of Object.entries(records || {})) out[name] = r && before !== null && after !== null && r.list === before ? Object.assign({}, r, { list: after }) : r;
   for (const f of placed || []) {
     const m = /^manuals\/(.+)\.ofn$/.exec(String(f.path || ""));
     if (!m || f.verdict !== "installed" || typeof f.sha256 !== "string") continue;
-    out[m[1]] = Object.assign({}, out[m[1]] || {}, { onUnit: f.sha256.toLowerCase(), at: now, list: after });
+    const sha = f.sha256.toLowerCase(), was = made && made[m[1]];
+    const file = was && typeof was.mark === "string" && String(was.sha256).toLowerCase() === sha && Number.isInteger(was.size) ? { mark: was.mark, sha256: sha, size: was.size } : {};
+    out[m[1]] = Object.assign({}, out[m[1]] || {}, file, { onUnit: sha, at: now, list: after });
   }
   return out;
 }

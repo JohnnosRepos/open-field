@@ -1928,6 +1928,11 @@
   }
   // the notes files of a change that couldn't be had: their packs offered no notes update for the rest of this visit
   const notesFailedNow = new Set();
+  // the notes files of the change being sent or checked ([{ path, id }]): every line of words about files names each as
+  // its pack's manual (packs-live.mjs notesNamed), never as a file
+  let notesInWords = [];
+  function hasManualId(id) { const e = listing && listing.offered.get(id); return !e || !!unitManualPath(e); }
+  function fileSay(text) { return P.notesNamed(text, notesInWords, hasManualId); }
 
   // The quiet check (packs-live.mjs notesCheckAll), once the unit is shown: each listed pack on the unit held to the file
   // the page would send, its verdict put in unit.notesSaid and the rows read again as each comes, so a notes file missing
@@ -1944,6 +1949,7 @@
   let quietGaveWay = false;                // a talk of the owner's stopped the check's: it is taken up again afterwards
   let notesListBefore = null;              // the unit's list of packs when a change was sent (P.notesPlacedRecords)
   let notesPlacedPending = null;           // the notes files a change placed, found on the unit after the restart
+  let notesSentMade = {};                  // the mark and file of each notes file the change sent, by its name
   function notesRecords() {
     try { const s = store(); const o = s ? JSON.parse(s.getItem(NOTES_RECORD_KEY) || "{}") : {}; return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch (e) { return {}; }
   }
@@ -2743,7 +2749,7 @@
     // packs-live.mjs rule 23: the notes files the last change placed, found on the unit by the check after the restart,
     // are the unit's now; the records of the list before that change go on with the list read now
     if (notesPlacedPending) {
-      keepNotesRecords(P.notesPlacedRecords(notesRecords(), notesPlacedPending, Date.now(), { before: notesListBefore, after: unit.listMark }));
+      keepNotesRecords(P.notesPlacedRecords(notesRecords(), notesPlacedPending, Date.now(), { before: notesListBefore, after: unit.listMark, made: notesSentMade }));
       notesPlacedPending = null;
     }
     pressedB = null;      // a bundle's "add these" press is forgotten once the unit is read again: nothing left to undo
@@ -2843,7 +2849,7 @@
       setMoment("asks");
       $("asksHead").textContent = "your OP-1 is on it";
       $("asksWords").textContent = "It's changing its packs, or finishing a change that was cut short. It restarts by itself when it's done.";
-      await client.followApply({ onState: (s) => { $("asksSay").textContent = D.applyProgressWords(s); } });
+      await client.followApply({ onState: (s) => { $("asksSay").textContent = fileSay(D.applyProgressWords(s)); } });
       return;
     }
     $("changeSay").textContent = "";                 // an earlier talk's error (the unit gone mid-send): the list read now is what's on it
@@ -4456,6 +4462,16 @@
         for (const l of named.leftOut) say(P.notesLeftOutWords(l.id) + " (" + l.why + ")");
         const got = named.items.length ? await buildNotesFor(named.items) : { files: [], leftOut: [] };
         for (const f of got.files) placeFiles.push({ path: f.path, data: f.data, sha256: D.hexBytes(f.sha256), id: f.id });
+        // the mark of each one sent, so that once it is found on the unit the next check asks the door nothing about it
+        notesSentMade = {};
+        const letters = got.files.length ? await unitLetters().catch(() => null) : null;
+        if (letters) for (const f of got.files) {
+          const it = named.items.find((i) => i.path === f.path);
+          try {
+            const manual = unitManualPath(it.entry) ? (await downloadUnitManual(it.entry)).bytes : null;
+            notesSentMade[it.name] = { mark: await P.notesMark(it.entry, { name: it.name, manual, letters: letters.version, layout: UNIT_MANUAL_LAYOUT, digest: notesDigest }), sha256: f.sha256, size: f.data.length };
+          } catch (e) { /* its mark not known: the next check asks the door once */ }
+        }
         // those left out: no notes update for their packs this visit; a change left with nothing ends here, nothing sent
         const out = P.notesFailed(unit.notesSaid, plan, [...named.leftOut, ...got.leftOut], { sent, place: placeFiles });
         for (const p of out.failed) notesFailedNow.add(p.toLowerCase());
@@ -4467,6 +4483,7 @@
         if (out.empty) { $("asksSay").textContent = ""; setMoment(momentFor()); render(); return; }
       }
     } catch (e) { $("asksSay").textContent = ""; setMoment(momentFor()); $("barProblem").textContent = (e.message || e) + ". Nothing was sent."; return; }
+    notesInWords = placeFiles.map((f) => ({ path: f.path, id: f.id || null }));
     // the record keeps the rest by its ids (rule 14): a page reloaded across the restart still sends it; and the line each
     // pack of the rest goes on (rule 17: nextRecord's lines, which door.mjs's record doesn't keep, so the page puts them in)
     const restLines = (P.nextRecord(now) || {}).lines || null;
@@ -4474,8 +4491,8 @@
       firmware: FW,
       // the way the change went is kept with it: a page reloaded before the check asks for Bluetooth again, not USB
       saveRecord: (r) => { if (ble) r.way = "bluetooth"; else delete r.way; if (r.next && restLines) r.next.lines = restLines; return D.saveRecord(store(), FW, r); },
-      onStep: (stage, words) => { $("asksSay").textContent = words + "…"; if (stage === "commit") strip(3); },
-      onFile: (name, x) => { $("asksSay").textContent = (x.phase === "check" ? "Your OP-1 checks " : "Sending ") + name + ", " + Math.floor((100 * (x.phase === "check" ? x.checked : x.received)) / Math.max(1, x.size)) + "%"; },
+      onStep: (stage, words) => { $("asksSay").textContent = fileSay(words) + "…"; if (stage === "commit") strip(3); },
+      onFile: (name, x) => { $("asksSay").textContent = (x.phase === "check" ? "Your OP-1 checks " : "Sending ") + fileSay(name) + ", " + Math.floor((100 * (x.phase === "check" ? x.checked : x.received)) / Math.max(1, x.size)) + "%"; },
       onTape: (moving) => { if (moving) $("asksSay").textContent = "The tape is moving. Stop it on your OP-1 and the page goes on."; },
       onAsked: (c) => {
         lastCounts = c;
@@ -4494,7 +4511,7 @@
           const all = (s.aToMove || 0) * 2 + (s.aRemovals || 0), done = (s.aCheckedFiles || 0) + (s.aRemoved || 0) + (s.aMoved || 0);
           const q = s.aState === 2 ? "checking " + Math.min(s.aToMove, (s.aCheckedFiles || 0) + 1) + " of " + s.aToMove : s.aState === 3 ? "changing " + Math.min((s.aRemovals || 0) + s.aToMove, done - s.aToMove + 1) + " of " + ((s.aRemovals || 0) + s.aToMove) : "restarting";
           card(q, "", "", done, Math.max(1, all));
-          $("asksSay").textContent = D.applyProgressWords(s);
+          $("asksSay").textContent = fileSay(D.applyProgressWords(s));
         }
       },
       wantsCancel: () => cancelAsked,
@@ -4601,11 +4618,12 @@
       let readBack = [];                               // the fingerprints the check read, not read again (packs-live.mjs rule 22)
       if (!resting) {
         $("backSay").textContent = "Your OP-1 is back. Checking what's on it…";
-        const c = await client.checkAfterRestart(rec, { onHash: (name) => { $("backSay").textContent = P.readingWords(name); } });
+        notesInWords = (rec.placed || []).map((f) => ({ path: f.path, id: f.id || null }));
+        const c = await client.checkAfterRestart(rec, { onHash: (name) => { $("backSay").textContent = P.readingWords(name, notesInWords, hasManualId); } });
         if (c.restarting || leaving) return;
         if (c.applying) {
           $("backSay").textContent = "Your OP-1 finishes the last change as it starts. It restarts once more by itself, and the page follows it.";
-          const f = await client.followApply({ onState: (s) => { $("backSay").textContent = D.applyProgressWords(s) || "Your OP-1 is changing its packs."; } });
+          const f = await client.followApply({ onState: (s) => { $("backSay").textContent = fileSay(D.applyProgressWords(s)) || "Your OP-1 is changing its packs."; } });
           if (f.restarting || f.notFinished || leaving) return;
           $("backSay").textContent = f.words;
           return;
