@@ -179,6 +179,7 @@
 #include "build_b70_lost.h"                            // Base 76: a pack's effect switched off, named in the red box
 #include "build_b76_guard.h"                           // Base 76: the guard of the unit's whole sound, a part in each Budget
 #include "build_b82_label.h"                           // Base 82: a label in the unit's lists
+#include "build_b85_back.h"                            // Base 85: a part switched off, brought back from PERFS (op1f_effects_back)
 #ifdef __GNUC__
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"     // the gate's half for the power popup: this unit is handed no frame to see it by
@@ -567,6 +568,11 @@ static volatile u32 told;                              // the values unit told a
 static volatile u32 told_load;                         // R6d: the loads among them, whose apply may come after the tell
 static volatile u32 back;                              // R11: a pick of a layer's row, or of the row ridden: the on byte put back at the frame
 static u32 back_on[PLACES];                            // R11: that switch
+// Base 85 (module/build_b85_back.h): 1 where the base put a place's on byte to off at the off line of its effect, the
+// unit's own way (put_down_at), so that switching the effect on again by its key gives it another go (frame_work) and
+// PERFS puts the byte back (op1f_effects_back). The display thread sets it and clears it; a pick's re-arm clears it
+// too, inside the pick's mask (place_rearm). A byte a place: no write of one place touches another's.
+static volatile u8 put_down[PLACES];
 // Base 65 (the display thread's): the places whose member was read since the more unit was last told (read_member: a
 // load, the start), and the table each place's ride was last told to it with (more_rides).
 static u32 more_read;
@@ -843,6 +849,13 @@ static u32 more_nest;
 static u32 usage_running;
 // Base 76: with it, the Budget of that call, 0 for none: the guard's part a run inside it is taken off (op1f_guard_sub).
 static Budget* guard_running;
+// Base 85: the cycles of the runs inside a pack (op1f_rack_run) made while no effect's `process` ran, added up since the
+// stages unit last put it to 0: the runs from a pack's sound stage (fx train's train at the master's input runs a pack's
+// effect on a wagon so). The stages unit puts it to 0 before each stage's call and takes it off that call's cycles
+// (module/build_r5_stages.cpp), so that the guard and PERFS count a hosted effect once, to its own pack, and the guard
+// switches off the wagon that grew rather than the whole stage around it. The sound's thread only.
+extern "C" volatile u32 op1f_rack_inner OP1F_NAMED("op1f_rack_inner");
+volatile u32 op1f_rack_inner;
 // Base 75: the cycles of the call, so that a run inside a pack (op1f_rack_run) takes them off the pack that ran it.
 static u32 run(Effect* e, u32 place, int* left, int* right, const int* values, u32 on, u32 fresh, void* state, Budget* b, u32 more, u32 tick) {
     u32 mono = (e->flags & (u32)OP1F_EFFECT_MONO) != 0;
@@ -1198,7 +1211,8 @@ extern "C" void* op1f_fx_make(unsigned type, unsigned index) {
 // place dry while `off` is set; op1f_rack_run answers OP1F_NOT_HERE before it), and account() and guard_off(), its only
 // writers there, set `off` last, so nothing counts under the reset. Base 76: the guard's part re-armed too (`tripped`
 // cleared, its measures begun anew) before `off` is; the red box is told at the next frame (lost_backs: `off_said`
-// cleared here is the mark).
+// cleared here is the mark). Base 85: also on the display thread while `off` is set (place_back, rack_back: a part the
+// guard marked is switched off first, guard_seen), as op1f_rack_ready re-arms a run.
 static EFFECTS_APART void budget_rearm(Budget* b) {                             // apart: inlined, the compiler walked its stores with an index register in layer_pick and op1f_rack_ready
     b->off_cycles = b->off_from = b->off_guard = 0;
     b->off_said = 0;
@@ -1215,6 +1229,7 @@ static EFFECTS_APART void budget_rearm(Budget* b) {                             
 static EFFECTS_APART void place_rearm(u32 place) {                             // apart: inlined, it left layer_pick short of registers
     Budget* b = &places[place].budget;
     if (b->off || b->guard.tripped != 0) budget_rearm(b);
+    put_down[place] = 0;                                                            // Base 85: the on byte is the pick's now
 }
 
 static void clear_entry(u32 pair) {
@@ -1987,6 +2002,7 @@ static void end_ride(u32 place, u32 load) {
     places[place].ride = 0;
     picked &= ~(1u << place);
     back &= ~(1u << place);
+    put_down[place] = 0;                                                            // Base 85 (the review): the switch is no longer the base's
     MASK_ON(mask);
     if (layer) {
         write_member(place);
@@ -2015,6 +2031,7 @@ static EFFECTS_APART void plain_ride_yields(u32 place, u32 load) {
     places[place].ride = 0;
     picked &= ~(1u << place);
     back &= ~(1u << place);
+    put_down[place] = 0;                                                            // Base 85 (the review): the switch is no longer the base's
     MASK_ON(mask);
     if (place >= (u32)MASTER) return;                                               // the master's switch is the base's at its save (W8)
     if (load) {
@@ -2030,6 +2047,7 @@ static EFFECTS_APART void plain_ride_yields(u32 place, u32 load) {
 // at the first frame and once at each tell of the values unit, never in a loop: OP1F_NO_FILE (none, or the values unit
 // not at its first frame yet: its OP1F_KEPT_START tell brings it) and OP1F_BAD_NAME are read as no member.
 static void read_member(u32 place, u32 load) {
+    put_down[place] = 0;                                                            // Base 85 (the review): a start or a load: the switch is the sound's
     more_read |= 1u << place;                                                       // base 65: told as OP1F_MORE_LOADED at the frame's end
     char text[MEMBER_ROOM];
     int got = op1f_keeps_base_get(keep_where(place), keep_which(place), text, (u32)MEMBER_ROOM);
@@ -2244,14 +2262,14 @@ static void call_reset(const Effect* e, u32 place, void* state) {
 // by the pack's new pick at its place after another, op1f_rack_ready). Base 76: the widest line, a run's line 11 (the
 // guard's) with its numbers at their widest, is 222 characters: 258 with the logger's prefix of 36 (base 81: a place
 // of two digits).
-static const char UNTIL_PLACE[] = "an effect is picked there again";
-static const char UNTIL_RUN[] = "it is picked there again";
+static const char UNTIL_PLACE[] = "it is switched on again";             // Base 85: by its key, a pick there or PERFS
+static const char UNTIL_RUN[] = "it is given another go";               // Base 85: by its host (op1f_rack_again, a new pick) or PERFS
 
 // Line 10, one call over the limit, as before; Base 76: line 11, the guard's (in place of the rule of calls over twice
 // the declared cost), and after either the red box told which pack lost a part (op1f_lost_add: OP1F_LOST_SLOW_PICK for
-// one call, the part being back at a pick), kept for lost_backs.
-static void say_off(const Effect* e, const char* where, const char* until, Budget* b, u32 host) {
-    if (!b->off || b->off_said) return;
+// one call, the part being back at a pick), kept for lost_backs. Base 85: answers 1 when it said the line now.
+static int say_off(const Effect* e, const char* where, const char* until, Budget* b, u32 host) {
+    if (!b->off || b->off_said) return 0;
     b->off_said = 1;
     u32 guard = b->off_guard;
     if (!guard)
@@ -2263,6 +2281,7 @@ static void say_off(const Effect* e, const char* where, const char* until, Budge
     b->lost = (u8)why;
     b->lost_slot = (u8)e->slot;
     op1f_lost_add(e->slot, op1f_cards_2.slots[e->slot].card->name, why, host);     // Base 76: the red box names the pack
+    return 1;
 }
 
 // Base 76: a part whose off line named its pack in the red box and that has had another go since (a re-arm clears
@@ -2762,6 +2781,104 @@ static EFFECTS_APART void instances_leave() {
         }
 }
 
+// ---------------------------------------------------------------- Base 85: a part switched off, brought back (module/build_b85_back.h)
+
+// Until base 84 an effect switched off at a place came back only at a pick in its list, and a run inside a pack only at
+// a new pick at its place or a pause in its place's asks. From base 85 the base switches a place's effect off the
+// unit's own way too: at its off line its on byte goes to 0 (put_down_at; the on byte alone, set_place_on, as R11's
+// put-back sets it: never the file's switch from the frame, which stopped the unit at base 78, issue 314), and the
+// base's member follows it at the next frame as it follows the owner's switch. Then:
+//   - by its key: a place whose effect is off, its line said, and whose on byte reads 1 (the owner switched it on
+//     again, or a sound was loaded there with it on) is given another go at the frame (frame_work, place_back);
+//   - by PERFS: op1f_effects_back gives every part of a pack another go, the on byte put back where the base put it
+//     down;
+//   - by its host: a pack that runs another pack's effect at a place of its own reads op1f_rack_off and calls
+//     op1f_rack_again (the effect's pick after another, or a pause in its asks, still do it too).
+// Each re-arm is budget_rearm's, here while `off` is set, and the red box is told at the next frame (lost_backs); one
+// line says the part is back (say_back). All on the display thread.
+static const char BACK_KEY[] = "it was switched on again";
+static const char BACK_PERFS[] = "brought back from PERFS";
+static const char BACK_HOST[] = "its host brought it back";
+
+// The line (16): the widest, a run's with names of 15 and BACK_HOST, is 92 characters: 128 with the logger's prefix.
+static void say_back(const Effect* e, const char* where, const char* how) {
+    op1f_log(3, LOG_FILE, 16, "effect: '%s' at %s is back: %s", e->name, where, how);
+}
+
+// At the off line of a place's effect: its on byte to 0 where it reads 1 and the part is still off (a pick on the key
+// thread may have re-armed it since the line), marked as the base's.
+// Masked (the review): a pick on the key thread between the test and the write would re-arm the place and leave the
+// newly picked effect off, marked.
+static EFFECTS_APART void put_down_at(u32 p) {
+    u32 mask;
+    MASK_OFF(mask);
+    if (places[p].budget.off && place_on(p) != 0) {
+        put_down[p] = 1;
+        set_place_on(p, 0);
+    }
+    MASK_ON(mask);
+}
+
+// A place's part given another go, its line said when it rides an effect (`e`); `perfs` 1: the on byte put back to 1
+// first where the base put it down (by its key the owner has put it back himself). A part the guard marked that has
+// not gone off yet is switched off first. Answers 1 when it was off.
+static EFFECTS_APART u32 place_back(u32 p, const Effect* e, u32 perfs, const char* how) {
+    Budget* b = &places[p].budget;
+    u32 mask;
+    MASK_OFF(mask);                                                                 // the review: no pick between the test and the re-arm
+    guard_seen(b);
+    u32 off = b->off;
+    if (off) {
+        if (perfs && put_down[p] && place_on(p) == 0) set_place_on(p, 1);
+        put_down[p] = 0;
+        budget_rearm(b);
+    }
+    MASK_ON(mask);
+    if (!off) return 0;
+    if (e != 0) {
+        char words[12];
+        say_back(e, place_words_for_log(p, words), how);
+    }
+    return 1;
+}
+
+// Record i given another go, as a pause in its place's asks gives it (op1f_rack_ready): while its place runs it, its
+// `reset` told at its place and its next run `fresh`, all while `off` keeps the audio thread out; then the re-arm, and
+// its line. A part the guard marked that has not gone off yet is switched off first. Answers 1 when it was off.
+static EFFECTS_APART u32 rack_back(u32 i, const char* how) {
+    Rack* k = &racks[i];
+    guard_seen(&k->budget);
+    if (!k->budget.off) return 0;
+    const Effect* e = &effects[k->effect];
+    if (rack_live(i) && k->in.status == (u32)READY) {
+        u32 at = run_place(i);
+        if (e->table->reset) call_reset(e, at, k->in.state);
+        rack_at[i] = (u8)at;                                                        // the place its runs are told
+        k->fresh = 1;
+        BARRIER();                                                                  // then the go
+    }
+    budget_rearm(&k->budget);
+    say_back(e, k->whose, how);
+    return 1;
+}
+
+// PERFS's call (module/build_b85_back.h): every place whose part belongs to the pack in card slot `slot` (the effect
+// it rides, or the pack its off line named) and every run of that pack's effects, in any pack's rack. The display
+// thread.
+extern "C" unsigned op1f_effects_back(unsigned slot) {
+    u32 n = op1f_effects_registered, count = 0;
+    if (n == 0 || slot >= (u32)CARDS) return 0;
+    for (u32 p = 0; p < (u32)PLACES; ++p) {
+        const Effect* e = riding(p);
+        const Budget* b = &places[p].budget;
+        if (e != 0 && e->slot != slot) e = 0;                                       // a line only for this pack's effect
+        if (e != 0 || (b->lost != 0 && b->lost_slot == slot)) count += place_back(p, e, 1u, BACK_PERFS);
+    }
+    for (u32 i = 0; i < rack_count && i < (u32)RACKS; ++i)
+        if (racks[i].effect < n && effects[racks[i].effect].slot == slot) count += rack_back(i, BACK_PERFS);
+    return count;
+}
+
 static void frame_work() {
     if (!unit.first_done) {
         unit.first_done = 1;
@@ -2850,8 +2967,10 @@ static void frame_work() {
         if (places[p].member_dirty) write_member(p);
         u32 index = p == (u32)MASTER ? 1u : 0u;
         make_ready(&instances[e->number][index], e, index ? "the master" : "the instrument");
+        const Budget* b = &places[p].budget;
+        if (on && b->off && b->off_said) place_back(p, e, 0u, BACK_KEY);           // Base 85: switched on again, by its key or a load
         char words[12];
-        say_off(e, place_words_for_log(p, words), UNTIL_PLACE, &places[p].budget, 0xffu);
+        if (say_off(e, place_words_for_log(p, words), UNTIL_PLACE, &places[p].budget, 0xffu)) put_down_at(p);   // Base 85: off the unit's own way
     }
     for (u32 p = 0; p < (u32)PLACES; ++p)                                           // a member refused with OP1F_NOT_NOW, of a place that rides no more
         if (places[p].member_dirty && riding(p) == 0) write_member(p);
@@ -3302,6 +3421,31 @@ extern "C" int op1f_rack_run(const Op1fCard* card, unsigned which, const Op1fRac
     if (usage_running == (u32)slot + 1u) USAGE_SUB((u32)slot, took);               // base 75: the effect's pack's, not the one whose effect ran it
     if (usage_running == (u32)slot + 1u && guard_running != 0)                      // Base 76: and off the guard's part of the effect that ran it,
         op1f_guard_sub(&guard_running->guard, took);                                // within the same block
+    if (usage_running == 0) op1f_rack_inner = op1f_rack_inner + took;               // Base 85: a run from a stage's call, which the stages unit takes off the stage
+    return 0;
+}
+
+// Base 85: is the effect prepared at the host's place `which` switched off by the base (or marked by the guard, to be
+// at its next run)? A few reads, nothing written: not an ask (rack_asked) nor a try (rack_tried), so the pause rule
+// counts it for nothing. Any thread.
+extern "C" int op1f_rack_off(const Op1fCard* card, unsigned which) {
+    int slot = slot_of(card);
+    if (slot < 0 || which >= (u32)RACK_PLACES_MOST) return OP1F_BAD_NAME;
+    u32 record = rack_cur((u32)slot, which);
+    if (record == 0 || record > rack_count) return 0;
+    const Budget* b = &racks[record - 1u].budget;
+    return b->off || b->guard.tripped != 0 ? 1 : 0;
+}
+
+// Base 85: the effect prepared at the host's place `which` given another go now (rack_back), from the host's frame
+// function: 0 when done or nothing was off.
+extern "C" int op1f_rack_again(const Op1fCard* card, unsigned which) {
+    int slot = slot_of(card);
+    if (slot < 0 || which >= (u32)RACK_PLACES_MOST) return OP1F_BAD_NAME;
+    if (!from_frame(slot)) return OP1F_NOT_NOW;
+    u32 record = rack_cur((u32)slot, which);
+    if (record == 0 || record > rack_count) return OP1F_NOT_HERE;
+    rack_back(record - 1u, BACK_HOST);
     return 0;
 }
 
@@ -3425,6 +3569,8 @@ const u32 op1f_hosted_1 = 1;
 const u32 op1f_hosted_2 = 1;
 // Base 81: the most places of its own a pack may run effects at (places past 7 for the first four packs that ask).
 const u32 op1f_rack_places = RACK_PLACES_MOST;
+// Base 85: the mark of a base that carries out op1f_rack_off and op1f_rack_again.
+const u32 op1f_rack_back_1 = 1;
 
 // JSON texts of the kinds level 7 keeps, for the kept texts: whole numbers of 32 bits, true, false, null, texts, and
 // lists and objects of these, at most DEPTH_MOST deep. The end of the value at `at` (spaces before it passed), or 0.

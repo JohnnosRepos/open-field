@@ -41,6 +41,8 @@ RACK_CALLS = (
     'extern "C" int op1f_rack_kept(',
     'extern "C" int op1f_rack_page(',
     'extern "C" int op1f_rack_page_show(',
+    'extern "C" int op1f_rack_off(',                                      # base 85
+    'extern "C" int op1f_rack_again(',
 )
 
 
@@ -114,6 +116,77 @@ class RackPlaces(unittest.TestCase):
         b = body(self.effects, "static EFFECTS_APART void rack_name(")
         self.assertNotIn("/", b)
         self.assertNotIn("%", b)
+
+    def test_base_85_rack_back_declared_and_exported(self):
+        header = read("module", "build_r6e_card.h")
+        for line in ('extern "C" int op1f_rack_off(const Op1fCard* card, unsigned which) OP1F_NAMED("op1f_rack_off");',
+                     'extern "C" int op1f_rack_again(const Op1fCard* card, unsigned which) OP1F_NAMED("op1f_rack_again");',
+                     'extern "C" const unsigned op1f_rack_back_1 OP1F_NAMED("op1f_rack_back_1");'):
+            self.assertEqual(header.count(line), 1, line)
+            self.assertLess(header.index('extern "C" int op1f_rack_run('), header.index(line))
+        exports = json.loads(read("packs", "base.json"))["exports"]
+        for name in ("op1f_rack_off", "op1f_rack_again", "op1f_rack_back_1"):
+            self.assertEqual(exports.count(name), 1, name)
+        self.assertNotIn("op1f_effects_back", exports)                   # the base's own, PERFS's (module/build_b85_back.h)
+        self.assertRegex(self.effects, r"const u32 op1f_rack_back_1 = 1;")
+
+    def test_base_85_rack_off_writes_nothing(self):
+        off = body(self.effects, 'extern "C" int op1f_rack_off(')
+        self.assertIn("RACK_PLACES_MOST", off)
+        reads = off
+        for local in ("int slot = slot_of(card);", "u32 record = rack_cur((u32)slot, which);", "const Budget* b = &racks[record - 1u].budget;"):
+            self.assertIn(local, reads)
+            reads = reads.replace(local, "")
+        self.assertIsNone(re.search(r"(?<![=!<>])=(?!=)", reads), off)  # no store: its locals alone are set
+        for word in ("rack_asked", "rack_tried", "budget_rearm", "guard_seen", "guard_off"):
+            self.assertNotIn(word, off, word)
+        again = body(self.effects, 'extern "C" int op1f_rack_again(')
+        self.assertIn("RACK_PLACES_MOST", again)
+        self.assertIn("if (!from_frame(slot)) return OP1F_NOT_NOW;", again)
+        self.assertIn("return OP1F_NOT_HERE;", again)
+        self.assertIn("rack_back(record - 1u, BACK_HOST);", again)
+
+    def test_base_85_backs_switch_off_first_and_rearm_last(self):
+        for sig in ("static EFFECTS_APART u32 place_back(", "static EFFECTS_APART u32 rack_back("):
+            b = body(self.effects, sig)
+            self.assertLess(b.index("guard_seen("), b.index("budget_rearm("), sig)
+            self.assertNotIn("STOCK_SET_ACTIVE", b, sig)
+            self.assertNotIn("/", b.replace("//", ""), sig)
+        place = body(self.effects, "static EFFECTS_APART u32 place_back(")
+        # the review: the test of `off`, the on byte and the re-arm in one masked section, the line after it
+        self.assertLess(place.index("MASK_OFF(mask);"), place.index("guard_seen("))
+        self.assertLess(place.index("if (off) {"), place.index("budget_rearm("))
+        self.assertLess(place.index("set_place_on(p, 1);"), place.index("budget_rearm("))
+        self.assertLess(place.index("budget_rearm("), place.index("MASK_ON(mask);"))
+        self.assertLess(place.index("MASK_ON(mask);"), place.index("say_back("))
+        down = body(self.effects, "static EFFECTS_APART void put_down_at(")
+        self.assertLess(down.index("MASK_OFF(mask);"), down.index("place_on(p)"))
+        self.assertLess(down.index("set_place_on(p, 0);"), down.index("MASK_ON(mask);"))
+        # the review: the base's mark on the switch forgotten when the ride ends or yields, and at a start or a load
+        for sig in ("static void end_ride(", "static EFFECTS_APART void plain_ride_yields(", "static void read_member("):
+            self.assertIn("put_down[place] = 0;", body(self.effects, sig), sig)
+        rack = body(self.effects, "static EFFECTS_APART u32 rack_back(")
+        self.assertLess(rack.index("if (!"), rack.index("budget_rearm("))
+        self.assertLess(rack.index("k->fresh = 1;"), rack.index("budget_rearm("))
+        self.assertIn("rack_live(i)", rack)
+        back = body(self.effects, 'extern "C" unsigned op1f_effects_back(unsigned slot) {')
+        self.assertIn("place_back(p, e, 1u, BACK_PERFS)", back)
+        self.assertIn("rack_back(i, BACK_PERFS)", back)
+        self.assertIn('#include "build_b85_back.h"', read("module", "build_r6d_effects.cpp"))
+
+    def test_base_85_the_on_byte_alone_from_the_frame(self):
+        down = body(self.effects, "static EFFECTS_APART void put_down_at(")
+        self.assertIn("set_place_on(p, 0);", down)
+        self.assertNotIn("STOCK_SET_ACTIVE", down)
+        self.assertLess(down.index("put_down[p] = 1;"), down.index("set_place_on(p, 0);"))
+        frame = body(self.effects, "static void frame_work() {")
+        key = frame.index("if (on && b->off && b->off_said) place_back(p, e, 0u, BACK_KEY);")
+        off = frame.index("if (say_off(e, place_words_for_log(p, words), UNTIL_PLACE, &places[p].budget, 0xffu)) put_down_at(p);")
+        self.assertLess(frame.index("u32 on = place_on(p) ? 1u : 0u;"), key)
+        self.assertLess(key, off)                                         # the line said this frame is not undone in it
+        rearm = body(self.effects, "static EFFECTS_APART void place_rearm(u32 place) {")
+        self.assertIn("put_down[place] = 0;", rearm)
+        self.assertIn('"effect: \'%s\' at %s is back: %s"', self.effects)
 
     def test_docs_name_it(self):
         level8 = read("docs", "level-8.md")

@@ -13,6 +13,14 @@
 // no undoing until the factory makes it again. An input engine's working memory is one voice's. A sound that names an
 // input engine whose pack is away plays as the unit's amp (no swap); its member is kept. No extra sound (base 59) plays
 // an input engine. With no input engine registered nothing of this runs.
+// Base 85: an engine switched off, by one render or by the guard, may be given another go from PERFS
+// (op1f_engines_back, module/build_b85_back.h): "until the next start" below means until then or until that go. Its
+// measures and its guard's part are begun anew, the voices of every slot that rides it (the live set's and the extras';
+// an input engine's one voice on the amp path, in_amp) are owed a `reset` and handed over fresh, as a swap hands them,
+// so that it resumes on nothing it held when it went
+// off, and `off` is cleared last. The engine keeps the reason its off line told the red box (`lost`), and the box is
+// told it is back (op1f_lost_back) once for each engine that comes back after its off line was said. Its line says it
+// is back.
 // Base 76: nothing is switched off for what a pack declares (the owner's rule, 2026-12-13). An engine is switched off
 // until the next start for one of two things only: one render that takes more than OP1F_ENGINE_OFF, at once, as
 // before; or the guard of the unit's whole sound (module/build_b76_guard.h) choosing it, when the sound's blocks run out
@@ -22,8 +30,8 @@
 // and before (OP1F_STAGE_OVER_CALLS renders in a second over twice the cost declared and over it and
 // OP1F_STAGE_CYCLES_SPARE) is gone: the declared cost is said in the registration's line and the period's lines count
 // the renders over it, nothing more. The display thread's line of each engine switched off names its pack in the red
-// box too (op1f_lost_add: OP1F_LOST_BUDGET for the guard's, OP1F_LOST_SLOW for one render's). No engine is given
-// another go before the next start.
+// box too (op1f_lost_add: OP1F_LOST_BUDGET for the guard's, OP1F_LOST_SLOW for one render's). No engine was given
+// another go before the next start until base 85 (above).
 // Base 65: more values (module/build_r6e_card.h, "Base 65: more values"; the unit module/build_b64_more.cpp). An
 // engine's table may be OP1F_ENGINE_MORE_BYTES long: its tail is the more values unit's to judge. A slot's ride is told
 // to that unit on the display thread, where this unit writes or reads its member: OP1F_MORE_PICKED with the engine's
@@ -131,6 +139,7 @@
 #include "build_b76_guard.h"                            // Base 76: the guard of the unit's whole sound: an engine's part (stand-ins on the PC)
 #include "build_b70_lost.h"                             // Base 76: the red box's reasons, for an engine switched off
 #include "build_b82_label.h"                            // Base 82: a label in the unit's lists
+#include "build_b85_back.h"                             // Base 85: op1f_engines_back, an engine switched off given another go
 #ifdef __GNUC__
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"     // the gate's half for the power popup: this unit is handed no frame to see it by
@@ -405,10 +414,11 @@ volatile unsigned op1f_engines_registered;
 // ---------------------------------------------------------------- the registry
 
 struct Budget {                                        // an engine's: the audio thread writes, the display thread reads
-    volatile u32 off;                                  // switched off until the next start
+    volatile u32 off;                                  // switched off until the next start (Base 85: or its next go)
     volatile u32 off_cycles;                           // the one render that took more than OP1F_ENGINE_OFF
     volatile u32 off_guard;                            // Base 76: 1 when the guard switched it off (its figures in `guard`)
     u32 off_said;
+    u32 lost;                                          // Base 85: the red box's reason told at the off line (0 none): the display thread's
     Op1fGuardPart guard;                               // Base 76: the engine's part of the guard, its extras' renders in it too
 };
 
@@ -701,10 +711,15 @@ static void account(Engine* e, u32 took) {
 #define USAGE_SUB(slot, took) ((void)0)
 #endif
 // Base 76: the red box told of an engine switched off, on the display thread (module/build_b70_lost.cpp); on the PC, nothing.
+// Base 85: and told that one is back; on the PC, the harness's LOST_BACK when it names one, else nothing.
 #ifndef OP1F_HOST
 #define LOST_ADD(slot, pack, why) op1f_lost_add(slot, pack, why)
+#define LOST_BACK(slot, why) op1f_lost_back(slot, why)
 #else
 #define LOST_ADD(slot, pack, why) ((void)0)
+#ifndef LOST_BACK
+#define LOST_BACK(slot, why) ((void)(slot), (void)(why))
+#endif
 #endif
 
 // Base 75: how many of a slot's engines are registered, and the bytes of their voices' memory held now (the extras'
@@ -793,7 +808,7 @@ static u32 voice_render(Voice* self, int* out, const u32* words) {
     u32 x = self->set;                                                              // Base 59: an extra's set uses that extra's block
     u32 w = x ? x - 1u : 0u;                                                        // which extra
     if (e != 0 && e->budget.guard.tripped != 0 && !e->budget.off) {                 // Base 76: the guard chose it: switched off
-        e->budget.off_guard = 1;                                                    // until the next start, the mark first
+        e->budget.off_guard = 1;                                                    // until the next start (Base 85: or its next go), the mark first
         e->budget.off = 1;
     }
     if (e == 0 || e->budget.off || is_input(e) || w >= (u32)OP1F_EXTRAS
@@ -2040,11 +2055,84 @@ static void say_off(const Engine* e) {
     if (!b->off || b->off_said) return;
     ((Budget*)b)->off_said = 1;
     if (b->off_guard == 0)
-        op1f_log(1, LOG_FILE, 12, "engine: '%s' is switched off until the next start: %u cycles in one voice's render, %u declared", e->name, b->off_cycles, e->cycles);
+        op1f_log(1, LOG_FILE, 12, "engine: '%s' is switched off until PERFS brings it back: %u cycles in one voice's render, %u declared", e->name, b->off_cycles, e->cycles);
     else                                                                            // Base 76: the guard's
-        op1f_log(1, LOG_FILE, 13, "engine: '%s' is switched off until the next start: the sound ran out of time and it grew or took the most, %u cycles a block in the blocks over, %u before",
+        op1f_log(1, LOG_FILE, 13, "engine: '%s' is switched off until PERFS brings it back: the sound ran out of time and it grew or took the most, %u cycles a block in the blocks over, %u before",
                  e->name, b->guard.tripped, b->guard.from);
-    LOST_ADD(e->slot, op1f_cards_2.slots[e->slot].card->name, b->off_guard ? (u32)OP1F_LOST_BUDGET : (u32)OP1F_LOST_SLOW);   // Base 76: the red box names its pack
+    u32 why = b->off_guard ? (u32)OP1F_LOST_BUDGET : (u32)OP1F_LOST_SLOW;
+    ((Budget*)b)->lost = why;                                                       // Base 85: kept for its next go
+    LOST_ADD(e->slot, op1f_cards_2.slots[e->slot].card->name, why);                 // Base 76: the red box names its pack
+}
+
+// Base 85: a voice of the live set or of an extra's that stands for a slot riding engine ride `ride`, handed over fresh
+// as a swap hands it: owed a reset when the engine has one, its notes' counts taken as seen. Inside the caller's mask.
+static void fresh_again(Voice* o, u32 ride, u32 due) {
+    if (o->table == 0 || rides[o->slot & 7u] != ride) return;                       // never swapped in, or another slot's
+    o->seen_begins = o->begins;
+    o->seen_ends = o->ends;
+    o->fresh = 1;
+    o->due = due;
+}
+
+// Base 85: an input engine's one voice, on the amp path, handed over fresh as its swap hands it (swap_in_input): owed a
+// reset when the engine has one (reset_input, at a frame before its next render) and OP1F_VOICE_FRESH at its next
+// render. Only when the slot the last swap was for rides it; a later swap hands it over fresh anyway. No voice of the
+// live set or of an extra's renders an input engine (voice_render, op1f_engines_extra_may), so none is handed over for
+// it: resets() would reset such a voice on the engine's one voice's memory. Inside the caller's mask.
+static void fresh_input(u32 ride, u32 due) {
+    u32 slot = in_amp.slot;
+    if (slot >= (u32)SLOTS || rides[slot] != ride) return;
+    in_amp.fresh = 1;
+    in_amp.due = due;
+}
+
+// Base 85: each engine of the pack in card slot `slot` that is switched off is given another go, from PERFS
+// (module/build_b85_back.h), on the display thread. One the guard marked and that has not gone off yet is switched off
+// first, the audio thread's own way, masked, as that thread may come to it meanwhile. Inside the same mask the voices of
+// every slot that rides it are handed over fresh (fresh_again; an input engine's one voice on the amp path, fresh_input):
+// no voice resumes on what it held when the engine went off (its `reset` made at a frame before its next render, as
+// after a swap), and no note begun or let go meanwhile comes as an event. While `off` is set the audio thread renders
+// none of the engine's voices and only reads its budget (voice_render, input_render, op1f_engines_wave_in,
+// op1f_engines_extra_may), and the guard writes the engine's part only for the
+// block of its last render, which the re-arm's first word moves it out of, `tripped` last; so its figures and its
+// guard's part are begun anew outside a mask, and `off` is written last. The red box is told once for an engine whose
+// off line named its pack, with that line's reason; one whose line was not said yet was not named, and its line is not
+// said now. A line for each. How many came back.
+extern "C" unsigned op1f_engines_back(unsigned slot) {
+    u32 back = 0, n = op1f_engines_registered;
+    for (u32 k = 0; k < n && k < (u32)ENGINES; ++k) {
+        Engine* e = &engines[k];
+        if (e->slot != slot) continue;
+        Budget* b = &e->budget;
+        u32 due = e->table->reset != 0 ? 1u : 0u, ride = k + 1u, mask;
+        MASK_OFF(mask);
+        if (!b->off && b->guard.tripped != 0) {                                     // marked, not rendered since
+            b->off_guard = 1;
+            b->off = 1;
+        }
+        u32 off = b->off;
+        if (off && is_input(e)) fresh_input(ride, due);
+        else if (off) {
+            for (u32 v = 0; v < (u32)VOICES; ++v) fresh_again(&voices[v], ride, due);
+            for (u32 w = 0; w < (u32)OP1F_EXTRAS; ++w)
+                for (u32 v = 0; v < (u32)VOICES; ++v) fresh_again(&voices_x[w][v], ride, due);
+        }
+        MASK_ON(mask);
+        if (!off) continue;
+        u32 guard = b->off_guard, why = b->off_said ? b->lost : 0u;
+        b->off_cycles = 0;
+        b->off_guard = 0;
+        b->off_said = 0;
+        b->lost = 0;
+        op1f_guard_rearm(&b->guard);                                                // `tripped` cleared, its measures begun anew
+        BARRIER();
+        b->off = 0;                                                                 // last: the audio thread renders it from here
+        if (why != 0) LOST_BACK(e->slot, why);
+        op1f_log(3, LOG_FILE, 28, "engine: '%s' is back: given another go after it was switched off %s", e->name,
+                 guard ? "when the sound ran out of time" : "for one voice's render over its limit");
+        ++back;
+    }
+    return back;
 }
 
 static void period() {

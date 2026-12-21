@@ -266,7 +266,7 @@ Synth slots are formatted as `synth 1`–`synth 8`. The log tag is `op1f_engines
 | `engine: synth <n> rides nothing now: ...` | Engine detached: another engine was selected, a patch without it was loaded, or the firmware initialized a different engine |
 | `engine: synth <n> names '<name>', which is not on this unit: it is silent` | Saved patch references an uninstalled engine pack |
 | `engine: '<name>' this period: ...` | Periodic timing summary (rate-limited): render count, peak cycles, average cycles, and overrun count |
-| `engine: '<name>' is switched off until the next start: ...` | One render over 120,000 cycles, or (base 76) the guard chose it when the unit's sound ran out of time (bases 75 and earlier: overruns in one second) |
+| `engine: '<name>' is switched off until PERFS brings it back: ...` | One render over 120,000 cycles, or (base 76) the guard chose it when the unit's sound ran out of time (bases 75 and earlier: overruns in one second) |
 | `engine: the unit holds <n> user sound(s) of the <m> it takes, synth and drum together` | Current user preset count at boot when at least one engine is registered |
 | `engine: '<name>' writes its <n> sound(s): the unit holds ...` | Sufficient preset slots available; installing bundled presets |
 | `engine: '<name>' writes no sounds: the unit holds ...` | Warning: installing bundled presets would leave fewer than 20 spare slots; rechecked at next boot |

@@ -250,7 +250,7 @@ static void put_u32(Writer* w, u32 v) {
 }
 
 static const char* const WHY[OP1F_LOST_SLOW_PICK + 1] = { "", "the sound budget was full", "too many sound packs", "no memory left",
-                                                         "its file is not in order", "too slow, until the next start",
+                                                         "its file is not in order", "too slow",                    // Base 85: back from PERFS, no restart
                                                          "its memory was refused", "too slow" };   // base 76: SLOW_PICK, back at a pick
 
 // The slots of the SHOWN costliest records that cost anything, in `out`, the costliest first; how many.

@@ -19,17 +19,18 @@
 //                                               one more, each back one less); a reason stands while its count is above 0
 // The reasons:
 //   OP1F_LOST_BUDGET      a part switched off by the guard of the unit's whole sound (module/build_b76_guard.h): the sound
-//                         ran out of time while it played and this part grew or took the most; a stage, an engine or a
-//                         drum engine until the next start, an effect or an LFO wave until it is picked again
+//                         ran out of time while it played and this part grew or took the most. Base 85: any such part comes
+//                         back from PERFS (module/build_b75_perfs.cpp, module/build_b85_back.h), an effect also by its own
+//                         on/off key; an effect or an LFO wave also when it is picked again
 //   OP1F_LOST_TOO_MANY    a stage left aside: it would be the seventeenth
 //   OP1F_LOST_MEMORY      a memory ask at the start refused: for room, too large, or the sixty-fifth
 //   OP1F_LOST_FORM        a stage or a memory ask left aside for its form: its name, its table, a stage's cost
-//   OP1F_LOST_SLOW        a stage, an engine or a drum engine switched off until the next start: one call (an engine's
-//                         render) over its one-call limit
+//   OP1F_LOST_SLOW        a stage, an engine or a drum engine switched off: one call (an engine's render) over its one-call
+//                         limit. Base 85: it comes back from PERFS, no longer only at the next start
 //   OP1F_LOST_ITS_MEMORY  a stage left aside because its memory was refused: the memory unit has said why already, so
 //                         this names the pack and says nothing of what ran out
-//   OP1F_LOST_SLOW_PICK   base 76: an effect or an LFO wave switched off until it is picked again: one call over the
-//                         one-call limit
+//   OP1F_LOST_SLOW_PICK   base 76: an effect or an LFO wave switched off: one call over the one-call limit. It comes back
+//                         when it is picked again, and (base 85) from PERFS, an effect also by its own on/off key
 
 //
 // Base 77: op1f_lost_add is the unit's call op1f_lost_told with the kind of the unit that tells, taken from that unit's
@@ -67,5 +68,9 @@ static inline void op1f_lost_add(unsigned slot, const char* pack, unsigned why, 
 extern "C" void op1f_lost_hold(unsigned slot, const char* pack, unsigned cycles, unsigned bytes) OP1F_NAMED("op1f_lost_hold");
 extern "C" void op1f_lost_cycles(unsigned slot, const char* pack, unsigned cycles) OP1F_NAMED("op1f_lost_cycles");   // base 76
 extern "C" void op1f_lost_back(unsigned slot, unsigned why) OP1F_NAMED("op1f_lost_back");                              // base 76
+// Base 85: for PERFS (module/build_b75_perfs.cpp), on the display thread: 1 when the pack in `slot` has at least one part
+// switched off that can come back (its count for OP1F_LOST_BUDGET, OP1F_LOST_SLOW or OP1F_LOST_SLOW_PICK above 0), else
+// 0. An ask left aside at the start (TOO_MANY, MEMORY, FORM, ITS_MEMORY) does not count: it needs a start.
+extern "C" unsigned op1f_lost_can_back(unsigned slot) OP1F_NAMED("op1f_lost_can_back");
 
 #endif
