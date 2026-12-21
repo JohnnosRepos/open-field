@@ -308,6 +308,27 @@ int main() {
     expect(op1f_engines_back(5) == 0, "nothing more to bring back");
     voices[0].table = 0;
 
+    begin("records owing a reset for a slot that now rides an input engine: no reset on its one voice's memory");
+    rides[2] = 1;                                      // synth 3 picked an input engine while a keyed engine's reset waited
+    tables[0].reset = line_reset;                      // the input engine has a reset: without the mend it would run on voices 0 to 5
+    for (unsigned v = 0; v < (unsigned)VOICES; ++v) {
+        words[(unsigned)SIX_WORDS + 4u * v] = (unsigned)(size_t)&voices[v];
+        voices[v].slot = 2;
+        voices[v].due = 1;
+        voices_x[0][v].slot = 2;
+        voices_x[0][v].due = 1;
+    }
+    resets();                                          // the harness stops at any reset call (op1f_cards_call_in)
+    resets_x();
+    int none_owed = 1;
+    for (unsigned v = 0; v < (unsigned)VOICES; ++v) none_owed &= voices[v].due == 0 && voices_x[0][v].due == 0;
+    expect(none_owed, "none owed, none made");
+    for (unsigned v = 0; v < (unsigned)VOICES; ++v) {
+        words[(unsigned)SIX_WORDS + 4u * v] = (unsigned)(size_t)&objects[v][0];
+        voices[v].slot = voices_x[0][v].slot = 0;
+    }
+    tables[0].reset = 0;
+
     begin("amp built for a slot riding a keyed engine, or an engine away: no swap");
     rides[2] = 2;
     op1f_engine_built(14, (unsigned)SIX_WORDS);

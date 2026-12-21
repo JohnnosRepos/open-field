@@ -1995,10 +1995,10 @@ static void resets() {
         if (!o->due) continue;
         u32 slot = o->slot & 7u;
         const Engine* e = engine_of_ride(rides[slot]);
-        if (e == 0 || e->table->reset == 0) {                                       // nothing to reset with: the voice may sound
-            o->due = 0;
-            continue;
-        }
+        if (e == 0 || e->table->reset == 0 || is_input(e)) {                        // nothing to reset with: the voice may sound;
+            o->due = 0;                                                             // base 85: a slot that rides an input engine
+            continue;                                                               // since this record was owed (its one voice's
+        }                                                                           // memory: reset_input's, never voices 1 to 5)
         if (e->memory != (u32)READY) continue;
         u32 swap = o->swap;
         call_reset(e, slot, v, e->voice_bytes ? (void*)(e->state + e->stride * v) : 0);
@@ -2036,7 +2036,7 @@ static void resets_x() {
         if (!o->due) continue;
         u32 slot = o->slot & 7u;
         const Engine* e = engine_of_ride(rides[slot]);
-        if (e == 0 || e->table->reset == 0) {
+        if (e == 0 || e->table->reset == 0 || is_input(e)) {                        // base 85: never an input engine's, as resets()
             o->due = 0;
             continue;
         }
