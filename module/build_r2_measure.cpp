@@ -52,6 +52,7 @@ extern "C" void op1f_cards_frame() asm("op1f_cards_frame");                     
 // that unit links as before but for line 13.
 extern "C" void __attribute__((weak)) op1f_heap_line() asm("op1f_heap_line");
 extern "C" void __attribute__((weak)) op1f_heap_frame(u16* fb) asm("op1f_heap_frame");
+extern "C" void __attribute__((weak)) op1f_map_frame() asm("op1f_map_frame");
 extern "C" void __attribute__((weak)) op1f_perfs_frame(u16* fb) asm("op1f_perfs_frame");
 // Base 70, the lost-place unit (module/build_b70_lost.cpp): once a frame after the heap's frame work, the box that names
 // the packs whose stage or memory lost its place, over everything but the heap's notice. Weak, so that a base without
@@ -249,6 +250,7 @@ extern "C" void op1f_on_frame(u16* fb) {
     if (elapsed >= CORE_CLOCK_DEFAULT) end_of_window(now, elapsed);
     op1f_cards_frame();                                           // Step M1: each card's frame function, in the order of the packs' file names
     if (&op1f_perfs_frame != 0) op1f_perfs_frame(fb);             // base 75: the PERFS page, under the heap's notice and the lost box
+    if (&op1f_map_frame != 0) op1f_map_frame();                   // base 84: a tape not saved, its words for the notice
     if (&op1f_heap_frame != 0) op1f_heap_frame(fb);               // after it, so that the heap's notice lies over everything
     if (&op1f_lost_frame != 0) op1f_lost_frame(fb);               // base 70: after the heap's, its box under the heap's notice
     if (&op1f_usage_frame != 0) op1f_usage_frame();               // base 75: paints nothing
