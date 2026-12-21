@@ -35,7 +35,8 @@ extern "C" void op1f_packs_ask_open(unsigned from_settings) OP1F_NAMED("op1f_pac
 // packs_mark (a mark for removal put on or taken off) and packs_remove_marked (the marked files handed to the door,
 // op1f_door_ask_remove of module/build_r4c_door.h) are build_b85_packs.cpp's; packs_pin is build_b85_state.cpp's.
 extern "C" void packs_open_manual(unsigned index) OP1F_NAMED("packs_open_manual");
-extern "C" void packs_pin(unsigned index) OP1F_NAMED("packs_pin");
+// packs_pin answers as op1f_manuals_pin.
+extern "C" int packs_pin(unsigned index) OP1F_NAMED("packs_pin");
 extern "C" void packs_mark(unsigned index) OP1F_NAMED("packs_mark");
 extern "C" void packs_remove_marked() OP1F_NAMED("packs_remove_marked");
 
@@ -43,6 +44,9 @@ extern "C" void packs_remove_marked() OP1F_NAMED("packs_remove_marked");
 // press. Whether PACKS is up. The display thread.
 extern "C" void op1f_packs_back() OP1F_NAMED("op1f_packs_back");
 extern "C" int op1f_packs_is_open() OP1F_NAMED("op1f_packs_is_open");
+// 1 when the list is read whole, each pack known by its header's name; 0 while it is read again (or never was: a
+// listing is then asked). The display thread.
+extern "C" int op1f_packs_list_whole() OP1F_NAMED("op1f_packs_list_whole");
 
 // The manual reader (module/build_b85_reader.cpp), for the shortcut, the pins and the state file. Display thread, from
 // frame work.
@@ -81,10 +85,12 @@ extern "C" int op1f_packs_has(const char* name) OP1F_NAMED("op1f_packs_has");
 //   op1f_manuals_frame      its frame work, from op1f_packs_frame, before the reader's.
 //   op1f_manuals_setting    the setting MANUAL KEY (OP1F_MANUALS_ values); _set changes it (the options unit's frame work).
 //   op1f_manuals_pinned     1 when the manual of `name` is pinned; op1f_manuals_pins the count.
-//   op1f_manuals_pin        pins or unpins the manual of `name` (its place): 1 pinned now, 0 not any more, -1 refused.
+//   op1f_manuals_pin        pins or unpins the manual of `name` (its place): 1 pinned now, 0 not any more, -1 refused
+//                           (sixteen pins of packs that are there), OP1F_MANUALS_LIST_READING a seventeenth asked
+//                           while the list is read again (nothing changed: a pin is judged gone from a whole list only).
 //   op1f_manuals_pin_step   the grey turn: the pin `by` on from the manual `from` (the first pin from one not pinned),
 //                           passing over pins gone; its name, place, rank from 1 and the count there; 0 when none.
-enum { OP1F_MANUALS_PINS = 16, OP1F_MANUALS_SHIFT_TWICE = 0, OP1F_MANUALS_HELP_COM = 1, OP1F_MANUALS_OFF = 2 };
+enum { OP1F_MANUALS_PINS = 16, OP1F_MANUALS_LIST_READING = -2, OP1F_MANUALS_SHIFT_TWICE = 0, OP1F_MANUALS_HELP_COM = 1, OP1F_MANUALS_OFF = 2 };
 extern "C" int op1f_manuals_key(unsigned what, unsigned key, unsigned ms, unsigned top_up) OP1F_NAMED("op1f_manuals_key");
 extern "C" void op1f_manuals_frame() OP1F_NAMED("op1f_manuals_frame");
 extern "C" unsigned op1f_manuals_setting() OP1F_NAMED("op1f_manuals_setting");
@@ -122,6 +128,10 @@ typedef int (*Op1fB85DirCloseFn)(void* handle);
 // The door's word (module/build_r4c_door.cpp): not 0 from a file's begin through a commit, its question (its own top
 // page) and its apply. PACKS, the reader and the shortcut open no page meanwhile, so that none comes up over the door's.
 extern "C" volatile unsigned op1f_door_installing OP1F_NAMED("op1f_door_installing");
+// The firmware's power popup byte, 1 while the unit's own switch-off notice is up: the door's POWER_POPUP_SHOWN
+// (module/build_r4c_door.cpp, also the cards unit's and the cost unit's; the door's header holds no addresses). The
+// manuals' state is written once when it comes up with a place not yet written.
+#define B85_POWER_POPUP (*(volatile unsigned char*)0x84c9b3e4u)
 #endif
 
 #endif

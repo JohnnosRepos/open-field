@@ -200,6 +200,14 @@ class TheRefusals(unittest.TestCase):
         many = notes_tool.write(ops=[rule] * 32768, height=1000, chapters=[(0, "x")])
         self.assertEqual(len(notes_tool.parse(many)["ops"]), 32768)
         self.refused(notes_tool.write(ops=[rule] * 32769, height=1000, chapters=[(0, "x")]), "more than 32768 ops")
+        pic = (240, 1, [0x1234] * 240)
+        notes_tool.parse(notes_tool.write(ops=[("picture", 0, 10, 0)], height=1000, chapters=[(0, "x")], pictures=[pic]))
+        self.refused(notes_tool.write(ops=[("picture", 0, 10, 0)] * 2, height=1000, chapters=[(0, "x")], pictures=[pic]),
+                     "second op")
+        texts = [("text", 0, 100, 0, 1, "W" * 200)] * 655 + [("text", 0, 100, 0, 1, "W" * 72)]
+        notes_tool.parse(notes_tool.write(ops=texts, height=1000, chapters=[(0, "x")]))                # 131072 codes
+        texts[-1] = ("text", 0, 100, 0, 1, "W" * 73)
+        self.refused(notes_tool.write(ops=texts, height=1000, chapters=[(0, "x")]), "131072 codes")
 
 
 class TheWindow(unittest.TestCase):

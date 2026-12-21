@@ -165,6 +165,10 @@ int main() {
     equal("asked while the door's page is asked for or up: gives up", (unsigned)may_open(1, 1), 0);
     equal("back after the door declined, its word still set: opens", (unsigned)may_open(OPEN_AFTER_DOOR, 1), 1);
     equal("not asked: nothing", (unsigned)may_open(0, 0), 0);
+    // a blue press while the door is busy: said, as a refused removal
+    same("the blue press while the door is busy", manual_words(1), "BUSY WITH THE INSTALL PAGE: TRY AGAIN");
+    equal("the door idle: the manual opens", manual_words(0) == 0, 1);
+    same("a seventeenth pin while the list is read", LIST_READING, "THE LIST IS STILL READING");
     // the description wrapped
     char lines[7][LINE_MOST + 1];
     unsigned k = wrap("A chain of effects on every sound and on the master, with its presets kept as files.", lines, 7);

@@ -49,10 +49,11 @@ typedef unsigned char u8;
 enum { WIDE = 480, TALL = 224, LAST_X = WIDE - 1, COLUMN = 256, HEAD = 256, CHAPTER = 32, MOST = 1048576, CHAPTERS_MOST = 25,
        PICTURES_MOST = 12, FORMAT = 1, NAME_ROOM = 17, STEP_PX = 19, PAGE_PX = 190, COVER_W = 160, COVER_H = 96,
        CACHE_BYTES = WIDE * TALL * 2, MARK_X = 472, MARK_W = 3, FIRST_SCREEN = -1, HEIGHT_MOST = 0x40000000 };
-// The ops' measures (the contract's section 4, the model's MEASURES): a layout at most LAYOUT_MOST px tall, a bar at most
-// BAR_W_MOST px wide, a frame at most FRAME_H_MOST px tall, a frame's or a dot's radius at most RADIUS_MOST. A glyph's box
+// The ops' measures (the contract's section 4, the model's MEASURES): a layout at most LAYOUT_MOST px tall, at most
+// OPS_MOST ops, texts of at most CODES_MOST codes in all, each picture drawn by one op at most, a bar at most BAR_W_MOST
+// px wide and BAR_H_MOST tall, a frame at most FRAME_H_MOST px tall, a frame's or a dot's radius at most RADIUS_MOST. A glyph's box
 // stands at most 128 px left of its pen (its `left` is a signed byte).
-enum { LAYOUT_MOST = 262144, BAR_W_MOST = 32, BAR_H_MOST = 4096, FRAME_H_MOST = 4096, OPS_MOST = 32768, RADIUS_MOST = 16, GLYPH_LEFT_MOST = 128 };
+enum { LAYOUT_MOST = 262144, BAR_W_MOST = 32, BAR_H_MOST = 4096, FRAME_H_MOST = 4096, OPS_MOST = 32768, CODES_MOST = 131072, RADIUS_MOST = 16, GLYPH_LEFT_MOST = 128 };
 
 // ---------------------------------------------------------------- pure: numbers, the file
 
@@ -207,7 +208,7 @@ static const char* refused(const u8* d, u32 size) {
         const char* why = picture_refused(d, w, h, where, psize);
         if (why) return why;
     }
-    u32 p = ops_at, stop = ops_at + ops_size, count = 0;
+    u32 p = ops_at, stop = ops_at + ops_size, count = 0, codes = 0, drawn = 0;   // drawn: the pictures an op draws, a bit each
     while (p < stop) {
         if (p + 2u > stop) return "an op's head runs past the ops";
         if (++count > (u32)OPS_MOST) return "more than 32768 ops";
@@ -221,6 +222,11 @@ static const char* refused(const u8* d, u32 size) {
         if (kind == 6u && body[6] >= pictures) return "a picture op names a picture not there";
         const char* why = out_of_measure(d, kind, body, height, table_at);
         if (why) return why;
+        if (kind == 1u && (codes += n - 9u) > (u32)CODES_MOST) return "the texts hold more than 131072 codes";
+        if (kind == 6u) {
+            if (drawn & (1u << body[6])) return "a picture drawn by a second op";
+            drawn |= 1u << body[6];
+        }
     }
     return 0;
 }
@@ -461,6 +467,11 @@ static int reading_goes_on(u32 others_up, u32 keys_then, u32 keys_now, u32 from_
     return 1;
 }
 
+// The ochre press: the page handed to PACKS only when PACKS will open (not while the door is busy); else it closes.
+static int back_now(u32 others_up) { return others_up ? 0 : 1; }
+// A frame after the page was handed to PACKS: 1 when it is still the top page (PACKS did not open), to be closed.
+static int left_up(u32 handed, u32 still_ours) { return handed && still_ours ? 1 : 0; }
+
 // The scroll mark: the thumb's first row and its rows for a window at `place` of a layout `height` tall.
 static void thumb(i32 place, u32 height, u32* from, u32* rows) {
     if (height <= (u32)TALL || place < 0) { *from = 0; *rows = (u32)TALL; return; }
@@ -536,7 +547,7 @@ static struct {
     // the reading
     u32 state, from_packs, index, size, got;
     i32 start_place;
-    int fd, handle;
+    int handle;
     u32 room;
     u8* block;                       // the window (CACHE_BYTES), then the file
     char name[NAME_ROOM];
@@ -555,7 +566,7 @@ static struct {
     Kept kept[PLACES_KEPT];
     u32 switching;                   // another manual asked over this one: the top page stays up meanwhile
     u32 keys_then;                   // the shortcut's count of screen keys when the reading began
-    int fd_left;                     // a descriptor left open by a reading dropped in the disk mode, + 1; closed after it
+    u32 handed;                      // the page was handed to PACKS at the last frame work
     char flash[40];                  // the small line at the top right (a pin, the grey turn), until flash_until
     u32 flash_until, flash_waits;    // flash_waits: shown from the next manual's opening
 } r;
@@ -755,14 +766,8 @@ static void paint_first(u16* fb) {
 // ---------------------------------------------------------------- the reading (the display thread)
 
 static void note_for(const char* name, const char* note) { copy_name(r.note_name, name); r.note = note; }
-static void stop_reading() {
-    if (r.state == (u32)R_READING && r.fd >= 0) {
-        if (B85_DISK_OPEN == 0) B85_FILE_CLOSE(r.fd);
-        else r.fd_left = r.fd + 1;                               // no file work in the disk mode: closed after it
-    }
-    r.fd = -1;
-    r.state = R_IDLE;
-}
+// No descriptor is held from one frame to the next (each slice opens, seeks, reads and closes): nothing to close here.
+static void stop_reading() { r.state = R_IDLE; }
 // A reading under way dropped without a note: another page took the top place, or a screen key was pressed.
 static void drop_reading(const char* why) {
     op1f_log(3, LOG_FILE, 7, "reader: the reading of the manual of '%s' is dropped: %s", r.name, why);
@@ -829,19 +834,20 @@ static void go_on_reading() {
     if (r.state == (u32)R_BLOCK) {
         r.block = (u8*)op1f_memory_block(r.handle);
         if (!r.block) return;                                    // cleared over the frames
-        r.fd = B85_FILE_OPEN(r.path, B85_READ_MODE);
-        if (r.fd < 0) { refuse(CANNOT, "the file does not open"); return; }
         r.cache_ok = 0;
         r.state = R_READING;
         return;
     }
+    // a slice a frame: the file opened, the place sought, the slice read and the file closed in this frame's work
     u32 want = r.size - r.got > (u32)SLICE ? (u32)SLICE : r.size - r.got;
-    int got = B85_FILE_READ(file_bytes() + r.got, 1, (int)want, r.fd);
-    if (got <= 0) { refuse(CANNOT, "the file ends before its size"); return; }
+    int fd = B85_FILE_OPEN(r.path, B85_READ_MODE);
+    if (fd < 0) { refuse(CANNOT, "the file does not open"); return; }
+    int at = r.got ? B85_FILE_SEEK(fd, r.got, 0u, 0) : 0;
+    int got = at == (int)r.got ? B85_FILE_READ(file_bytes() + r.got, 1, (int)want, fd) : -1;
+    B85_FILE_CLOSE(fd);
+    if (got <= 0) { refuse(CANNOT, at == (int)r.got ? "the file ends before its size" : "its place could not be sought"); return; }
     r.got += (u32)got;
     if (r.got < r.size) return;
-    B85_FILE_CLOSE(r.fd);
-    r.fd = -1;
     r.state = R_IDLE;
     const u8* d = file_bytes();
     const char* why = refused(d, r.size);
@@ -887,14 +893,21 @@ static void close_page(int back_to_packs) {
     r.open = 0;
     keep_place(r.name, r.place);
     say_none();
-    if (back_to_packs) op1f_packs_back();                        // PACKS takes the top page in this same frame
+    // PACKS takes the top page in this same frame; while the door is busy it will not open, and this page goes itself
+    if (back_to_packs && back_now(op1f_door_installing != 0 ? 1u : 0u)) { op1f_packs_back(); r.handed = 1; }
     else op1f_top_close_of(r.document);
     op1f_log(3, LOG_FILE, 5, "reader: the manual of '%s' closes at %d%s", r.name, r.place, back_to_packs ? ", back to PACKS" : "");
 }
 
 // Once a frame, from PACKS's frame work (op1f_packs_frame), before it.
 extern "C" void op1f_reader_frame(u16* fb) {
-    if (r.fd_left && B85_DISK_OPEN == 0) { B85_FILE_CLOSE(r.fd_left - 1); r.fd_left = 0; }
+    if (r.handed) {                                              // handed to PACKS: when PACKS did not take the top page
+        r.handed = 0;                                            // after all, this page is not left up unpainted
+        if (left_up(1u, op1f_top_is(r.document) != 0 ? 1u : 0u)) {
+            op1f_top_close_of(r.document);
+            op1f_log(2, LOG_FILE, 8, "reader: PACKS did not open: the manual's page closes");
+        }
+    }
     if (r.asked) start_reading();
     if (r.state != (u32)R_IDLE) go_on_reading();
     if (!r.open) return;

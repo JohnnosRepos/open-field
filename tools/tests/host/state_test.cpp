@@ -135,11 +135,11 @@ int main() {
         n = write_state(&st, 0, out, sizeof out); out[n] = 0;
         unsigned lines = 0; for (unsigned i = 0; i < n; ++i) lines += out[i] == '\n';
         equal("written: 16 pins and two lines", lines, 18);
-        equal("a seventeenth pin refused", pin_toggle(&st, "another", 0, 0), -1);
-        equal("a pin taken off", pin_toggle(&st, "pack 3", 0, 0), 0);
+        equal("a seventeenth pin refused", pin_toggle(&st, "another", 0, 0, 1), -1);
+        equal("a pin taken off", pin_toggle(&st, "pack 3", 0, 0, 1), 0);
         equal("fifteen", st.pins, 15);
         same("the order kept", st.pin[3].name, "pack 4");
-        equal("pinned again: at the end", pin_toggle(&st, "PACK_3", 57, 0), 1);
+        equal("pinned again: at the end", pin_toggle(&st, "PACK_3", 57, 0, 1), 1);
         same("the last", st.pin[15].name, "PACK_3");
     }
     // pins gone left out of the write
@@ -200,36 +200,36 @@ int main() {
         State s2; state_empty(&s2);
         Follow f; memset(&f, 0, sizeof f);
         unsigned writes = 0;
-        writes += follow(&f, &s2, "fx train", -1);
+        writes += follow(&f, &s2, "fx train", -1, 0);
         equal("a manual opened becomes the last read: written", writes, 1);
         writes = 0;
-        for (int p = 0; p < 2000; p += 19) writes += follow(&f, &s2, "fx train", p);   // a long scroll, frame by frame
+        for (int p = 0; p < 2000; p += 19) writes += follow(&f, &s2, "fx train", p, 0);   // a long scroll, frame by frame
         equal("scrolling alone: never written", writes, 0);
         equal("its place followed in memory", s2.last.place, 1995);
-        writes += follow(&f, &s2, 0, -1);
+        writes += follow(&f, &s2, 0, -1, 0);
         equal("the manual left with a new place: written once", writes, 1);
-        writes += follow(&f, &s2, 0, -1);
+        writes += follow(&f, &s2, 0, -1, 0);
         equal("nothing shown: nothing more", writes, 1);
         writes = 0;
-        writes += follow(&f, &s2, "fx train", 1995);
-        writes += follow(&f, &s2, 0, -1);
+        writes += follow(&f, &s2, "fx train", 1995, 0);
+        writes += follow(&f, &s2, 0, -1, 0);
         equal("opened again and left where it was: not written", writes, 0);
-        writes += follow(&f, &s2, "fx train", 1995);
-        writes += follow(&f, &s2, "fx train", 2014);
+        writes += follow(&f, &s2, "fx train", 1995, 0);
+        writes += follow(&f, &s2, "fx train", 2014, 0);
         f.moved = 0;                                                    // a pin's write meanwhile took the place (write_file)
-        writes += follow(&f, &s2, 0, -1);
+        writes += follow(&f, &s2, 0, -1, 0);
         equal("left after a write took its place: not written again", writes, 0);
-        writes += follow(&f, &s2, "fx train", 2014);
-        writes += follow(&f, &s2, "fx train", 2033);
-        writes += follow(&f, &s2, "maestro", -1);                       // the grey turn: another manual
+        writes += follow(&f, &s2, "fx train", 2014, 0);
+        writes += follow(&f, &s2, "fx train", 2033, 0);
+        writes += follow(&f, &s2, "maestro", -1, 0);                       // the grey turn: another manual
         equal("switched to another manual: the place left and the new last read, written", writes > 0, 1);
         same("the last read now", s2.last.name, "maestro");
-        pin_toggle(&s2, "maestro", -1, 0);
+        pin_toggle(&s2, "maestro", -1, 0, 1);
         writes = 0;
-        for (int p = 0; p < 400; p += 19) writes += follow(&f, &s2, "maestro", p);
+        for (int p = 0; p < 400; p += 19) writes += follow(&f, &s2, "maestro", p, 0);
         equal("a pinned manual scrolled: not written", writes, 0);
         equal("its pin's place followed", s2.pin[0].place, 399);
-        writes += follow(&f, &s2, 0, -1);
+        writes += follow(&f, &s2, 0, -1, 0);
         equal("left: written", writes, 1);
     }
     // ---- pins never dropped because their pack is not found
@@ -251,15 +251,54 @@ int main() {
         parse_state(many, at, &st);
         u8 ok16[16];
         memset(ok16, 1, sizeof ok16);
-        equal("sixteen, all there: a seventeenth refused", pin_toggle(&st, "new", 0, ok16), -1);
+        equal("sixteen, all there: a seventeenth refused", pin_toggle(&st, "new", 0, ok16, 1), -1);
         ok16[5] = 0; ok16[9] = 0;
-        equal("two gone: a seventeenth pinned", pin_toggle(&st, "new", 7, ok16), 1);
+        equal("two gone: a seventeenth pinned", pin_toggle(&st, "new", 7, ok16, 1), 1);
         equal("still sixteen", st.pins, 16);
         same("the oldest gone gave its place: pack 5 out", pin_of(&st, "pack 5") < 0 ? "out" : "in", "out");
         same("pack 9 kept", pin_of(&st, "pack 9") >= 0 ? "in" : "out", "in");
         same("the new one last", st.pin[15].name, "new");
         equal("its look moved with it", ok16[15], 1);
         equal("pack 9's look moved with it", ok16[8], 0);
+    }
+
+    // ---- a seventeenth pin waits for a whole list; the switch-off notice; a failed write tried again
+    {
+        char many[1024]; unsigned at = 0;
+        at += (unsigned)snprintf(many + at, sizeof many - at, "VERSION 1\n");
+        for (unsigned i = 0; i < 16; ++i) at += (unsigned)snprintf(many + at, sizeof many - at, "PIN pack %u %u\n", i, i);
+        parse_state(many, at, &st);
+        u8 ok16[16];
+        memset(ok16, 0, sizeof ok16);                                    // a list read again: every pack by its file
+        equal("sixteen, the list still read: a seventeenth waits", pin_toggle(&st, "new", 0, ok16, 0), OP1F_MANUALS_LIST_READING);
+        equal("nothing given up", st.pins == 16 && pin_of(&st, "pack 0") == 0 && pin_of(&st, "new") < 0, 1);
+        equal("a pin taken off while it is read: done", pin_toggle(&st, "pack 15", 0, ok16, 0), 0);
+        equal("fifteen: a new pin while it is read, done", pin_toggle(&st, "pack 15", 15, ok16, 0), 1);
+        equal("the list whole: the oldest gone gives its place", pin_toggle(&st, "new", 0, ok16, 1), 1);
+        equal("pack 0 out", pin_of(&st, "pack 0") < 0, 1);
+        // the switch-off notice
+        State s3; state_empty(&s3);
+        Follow f; memset(&f, 0, sizeof f);
+        unsigned w = follow(&f, &s3, "lfo", -1, 0);
+        w = 0;
+        for (int p = 0; p < 300; p += 19) w += follow(&f, &s3, "lfo", p, 0);
+        equal("scrolled: nothing written", w, 0);
+        w += follow(&f, &s3, "lfo", 285, 1);
+        equal("the switch-off notice comes up with a place not written: written once", w, 1);
+        w += follow(&f, &s3, "lfo", 285, 1);
+        f.moved = 0;
+        w += follow(&f, &s3, "lfo", 285, 1);
+        equal("the notice stays: not again", w, 1);
+        w += follow(&f, &s3, "lfo", 285, 0);
+        w += follow(&f, &s3, "lfo", 285, 1);
+        equal("the notice again, the place written already: nothing", w, 1);
+        // the retries: a write failed is tried again 2 s later, three times at most
+        equal("nothing to write", write_due(0, 0, 0, 100), 0);
+        equal("a change: written at once", write_due(1, 0, 0, 100), 1);
+        equal("failed once: not before 2 s", write_due(1, 1, 100, 2099), 0);
+        equal("failed once: again at 2 s", write_due(1, 1, 100, 2100), 1);
+        equal("failed three times: a third try again", write_due(1, 3, 100, 2100), 1);
+        equal("failed four times (three tries again): given up", write_due(1, 4, 100, 9000), 0);
     }
 
     if (failed) { printf("state host test: %d FAILED\n", failed); return 1; }

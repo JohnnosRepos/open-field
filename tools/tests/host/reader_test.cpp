@@ -159,6 +159,41 @@ static void measures() {
     put16(pic + 2, 0);
     equal("a layout of 262144 px read", verdict_of(pic, 9, 262144, 1) == 0, 1);
     equal("a layout of 262145 px refused", verdict_of(pic, 9, 262145, 1) != 0, 1);
+    // a picture drawn by one op at most; the texts' codes, 131072 in all at most
+    {
+        unsigned size;
+        unsigned char two[18];
+        memcpy(two, pic, 9); memcpy(two + 9, pic, 9);
+        unsigned char* d = hostile_file(two, 18, 1, 1000, 1, &size);
+        equal("a picture drawn by a second op: refused", refused(d, size) != 0, 1);
+        free(d);
+        d = hostile_file(pic, 9, 32768, 1000, 1, &size);
+        equal("the review's 32768 ops of one picture: refused", refused(d, size) != 0, 1);
+        free(d);
+        static unsigned char t200[2 + 9 + 200];
+        t200[0] = 1; t200[1] = 9 + 200; t200[4] = 100; t200[9] = t200[10] = 0xff;
+        for (unsigned i = 0; i < 200; ++i) t200[11 + i] = 'W';
+        d = hostile_file(t200, sizeof t200, 655, 1000, 0, &size);                       // 131000 codes
+        equal("texts of 131000 codes: read", refused(d, size) == 0, 1);
+        free(d);
+        d = hostile_file(t200, sizeof t200, 656, 1000, 0, &size);                       // 131200 codes
+        equal("texts of 131200 codes: refused", refused(d, size) != 0, 1);
+        free(d);
+        unsigned char t72[2 + 9 + 72];
+        memcpy(t72, t200, 11); t72[1] = 9 + 72; memset(t72 + 11, 'W', 72);
+        static unsigned char exact[655 * sizeof t200 + sizeof t72];
+        for (unsigned i = 0; i < 655; ++i) memcpy(exact + i * sizeof t200, t200, sizeof t200);
+        memcpy(exact + 655 * sizeof t200, t72, sizeof t72);                              // 131072 codes exactly
+        d = hostile_file(exact, sizeof exact, 1, 1000, 0, &size);
+        equal("texts of 131072 codes exactly: read", refused(d, size) == 0, 1);
+        free(d);
+    }
+    // the ochre press: handed to PACKS only when PACKS opens; a page left up a frame later closes
+    equal("the door idle: back to PACKS", back_now(0), 1);
+    equal("the door busy: the page closes itself", back_now(1), 0);
+    equal("handed, still the top page a frame later: closed", left_up(1, 1), 1);
+    equal("handed, PACKS took it: nothing", left_up(1, 0), 0);
+    equal("not handed: nothing", left_up(0, 1), 0);
     // the review's worst files (its probe): refused now
     unsigned char wide_frames[17] = { 4, 15, 0,0, 0,0,0,0, 0xff,0xff, 0xe8,3,0,0, 0, 0xff,0xff };
     equal("the review's frames from x 0 to 65535: refused", verdict_of(wide_frames, 17, 100000, 0) != 0, 1);
@@ -175,7 +210,7 @@ static void measures() {
     unsigned spoilt = 0;
     for (unsigned k = 0; k < 5; ++k) {
         unsigned size;
-        unsigned char* d = hostile_file(worst[k], lens[k], 500, 262144, k == 3, &size);
+        unsigned char* d = hostile_file(worst[k], lens[k], k == 3 ? 1u : 500u, 262144, k == 3, &size);
         if (refused(d, size)) { ++spoilt; printf("worst %u refused: %s\n", k, refused(d, size)); }
         for (unsigned i = WIDE * TALL; i < WIDE * TALL + 64; ++i) win[i] = 0xbeef;
         draw_window(win, d, 0); draw_window(win, d, 50); draw_window(win, d, 262144 - 224);

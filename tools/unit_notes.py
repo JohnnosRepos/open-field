@@ -15,8 +15,8 @@ held against:
     out of measure (`_measure`: a text's x below 480; a rule's x0 below x1 and x1 at most 480; a bar's x below 480,
     its width at most 32, y0 below y1, its height at most 4,096; a frame's x0 below x1, x1 at most 480, y0 below
     y1, its height at most 4,096, its radius at most 16; a dot's x below 480, its radius at most 16; a picture's x
-    and width within 480; every op's top below the layout's height), more than 32,768 ops, or a layout taller than
-    262,144 px;
+    and width within 480; every op's top below the layout's height), more than 32,768 ops, a picture drawn by a
+    second op, texts of more than 131,072 codes in all, or a layout taller than 262,144 px;
   - `draw(notes, top)` gives the window whose top is `top` px down the layout, as a picture on black: texts with the
     glyphs of module/build_b85_letters.h (read from the header itself), rules, bars, frames, dots and pictures;
   - `write(...)` builds a notes file from Python values, for tests.
@@ -77,6 +77,7 @@ FACTS = (("author", 64, 32), ("kind", 96, 16), ("description", 112, 144))
 # radius, at most.
 LAYOUT_MOST, BAR_W_MOST, FRAME_H_MOST, RADIUS_MOST = 262144, 32, 4096, 16
 BAR_H_MOST, OPS_MOST = 4096, 32768      # a bar's height, the ops a file holds, at most
+CODES_MOST = 131072                     # the codes of all the text ops of a file, at most
 
 
 def _letters_module():
@@ -218,6 +219,7 @@ def parse(data):
         notes["pictures"].append(_picture(data, w, h, where, psize, n))
 
     notes["ops"] = []
+    codes, drawn = 0, set()
     p, stop = ops_at, ops_at + ops_size
     while p < stop:
         if len(notes["ops"]) >= OPS_MOST:
@@ -244,6 +246,14 @@ def parse(data):
         if name == "picture" and values[2] >= pictures:
             raise Refused("a picture op names picture %d of %d" % (values[2], pictures))
         _measure(name, values, height, notes["pictures"])
+        if name == "text":
+            codes += len(values[-1])
+            if codes > CODES_MOST:
+                raise Refused("the texts hold more than %d codes" % CODES_MOST)
+        if name == "picture":
+            if values[2] in drawn:
+                raise Refused("picture %d is drawn by a second op" % values[2])
+            drawn.add(values[2])
         notes["ops"].append((name,) + values)
     return notes
 

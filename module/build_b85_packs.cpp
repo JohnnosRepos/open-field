@@ -157,6 +157,10 @@ static char* off_words(char* at, u32 off) {
     at = put_s(at, "OFF: ");
     return put_s(at, off < 8u ? WHY[off] : "");
 }
+// The blue press's words while the door is busy with the install page (a manual would not open): the removal's own;
+// 0 when the manual opens.
+static const char* manual_words(u32 door_busy) { return door_busy ? "BUSY WITH THE INSTALL PAGE: TRY AGAIN" : 0; }
+static const char LIST_READING[] = "THE LIST IS STILL READING";
 // The words for the door's answer to a removal asked on the unit (module/build_r4c_door.h), shown about three seconds
 // where the marks are counted: 0 for none (taken: the door's page comes; 8: the unit is being switched off).
 static const char* ask_words(int answer) {
@@ -479,6 +483,11 @@ extern "C" void op1f_packs_back() {
     s.open_asked = 1;
 }
 extern "C" int op1f_packs_is_open() { return s.open ? 1 : 0; }
+// The list read whole (each pack by its header's name): 1; 0 while it is read (a listing is asked when never made).
+extern "C" int op1f_packs_list_whole() {
+    if (!s.listed) { s.list_asked = 1; return 0; }
+    return s.listing == L_DONE ? 1 : 0;
+}
 
 extern "C" void op1f_packs_close() { s.close_asked = 1; }
 // A pack of the name among those listed: by its header's name, or its file's name less .pack.
@@ -726,6 +735,11 @@ static inline u32 cycles() {
 // door's page replaces this one and the frame work waits for its answer; refused: the reason shown about three seconds.
 // Nothing of this unit deletes a file.
 enum { TOLD_MS = 3000 };
+// A small line at the top right in red, about three seconds.
+static void tell(const char* words) {
+    s.told = words;
+    s.told_until = op1f_ms() + (u32)TOLD_MS;
+}
 extern "C" void packs_remove_marked() {
     static const char* names[MOST];
     u32 k = 0, n = s.count;
@@ -737,8 +751,7 @@ extern "C" void packs_remove_marked() {
     op1f_log(answer == OP1F_DOOR_ASK_TAKEN ? 3 : 2, LOG_FILE, 5, "packs: T4, %u marked pack(s) handed to the door, the first %s: its answer %d%s (%u cycles)",
              k, names[0], answer, answer == OP1F_DOOR_ASK_TAKEN ? ", its page asks" : "", spent);
     if (answer == OP1F_DOOR_ASK_TAKEN) { s.asked = 1; s.told = 0; return; }
-    s.told = ask_words(answer);
-    s.told_until = op1f_ms() + (u32)TOLD_MS;
+    tell(ask_words(answer));
 }
 
 static void scroll(u32 lines, u32 chosen) {
@@ -928,8 +941,17 @@ extern "C" void op1f_packs_frame(u16* fb) {
     int o = steps(&s.ochre_raw, s.k.ochre, &s.ochre_t);
     if (n && o) chosen = letter_jump(entry, order, n, chosen, o);
     if (n) s.chosen_id = order[chosen];
-    if (s.k.blue_click != s.blue_click_t) { s.blue_click_t = s.k.blue_click; if (n && entry[s.chosen_id].manual) packs_open_manual(chosen); }
-    if (s.k.grey_click != s.grey_click_t) { s.grey_click_t = s.k.grey_click; if (n && entry[s.chosen_id].manual) packs_pin(chosen); }
+    if (s.k.blue_click != s.blue_click_t) {             // no manual opens while the door is busy: said, as a refused removal
+        s.blue_click_t = s.k.blue_click;
+        if (n && entry[s.chosen_id].manual) {
+            const char* busy = manual_words(op1f_door_installing != 0 ? 1u : 0u);
+            if (busy) tell(busy); else packs_open_manual(chosen);
+        }
+    }
+    if (s.k.grey_click != s.grey_click_t) {             // a seventeenth pin waits for a whole list: said
+        s.grey_click_t = s.k.grey_click;
+        if (n && entry[s.chosen_id].manual && packs_pin(chosen) == OP1F_MANUALS_LIST_READING) tell(LIST_READING);
+    }
     if (s.k.red_click != s.red_click_t) { s.red_click_t = s.k.red_click; if (n) packs_mark(chosen); }
     if (s.k.t4 != s.t4_t) { s.t4_t = s.k.t4; packs_remove_marked(); }
     // the chosen pack's facts, read when it changed (a file, the display thread)
