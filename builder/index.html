@@ -1884,7 +1884,7 @@
   import * as R from "./room.mjs";
   import { readListing, listingNote, LISTING_MISSING, knownVersions, fileName, download, downloadFile, filesOf, pictureOf, pictureLink, downloadPicture, checkPickedFile,
     listedWords, searchWords, matchesSearch, readSeen, seenNow, marksSince, changesOf, changesPath, downloadChanges, changesSince, changeDate,
-    manualPath, downloadManual, downloadManualPicture, unitManualPath, downloadUnitManual,
+    manualPath, downloadManual, downloadManualPicture, fetchInTime, MANUAL_LATE, unitManualPath, downloadUnitManual,
     LIKES_NOTE, likesAddress, likeCounts, sendLike, readLiked, likeAfter, likeWords, likeKey,
     isStage, betaTab, betaFrom, betaCountWords, betaMatches, betaMatchWords, betaFromHash, reportLink, entryForSha,
     bundleHash, bundleFromHash, tryHash, tryFromHash, bundleName, nameKept, inOrder, shareWords, suggestLink, MAKE_HASH, BUNDLE_NAME_MOST, BUNDLE_PACKS_MOST } from "./catalog.mjs";
@@ -3616,10 +3616,7 @@
 
   // A pack's manual file (manualPath: its branch's head, or its default branch's for a pinned pack), downloaded once
   // when its panel opens; the panel drawn again when it has come. A download that failed is held as its Error, said
-  // once in the log. One that has not come after MANUAL_LATE counts as failed, a manual's picture too: nothing waits for
-  // it without end.
-  const MANUAL_LATE = 40000;
-  const getManual = (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(MANUAL_LATE) });
+  // once in the log. One that has not come in time counts as failed, a manual's picture too (fetchInTime).
   function wantManual(key) {
     const entry = noteEntry(key);
     if (!entry || manualPath(entry) === null) return;
@@ -3627,7 +3624,7 @@
     if (held && held.entry === entry) return;
     const asked = { entry, tree: null, coming: null };
     manualsHeld.set(key, asked);
-    asked.coming = downloadManual(entry, getManual).then((tree) => { asked.tree = tree; }, (e) => {
+    asked.coming = downloadManual(entry, fetchInTime).then((tree) => { asked.tree = tree; }, (e) => {
       asked.tree = e instanceof Error ? e : new Error(String(e));
       say("no manual for " + entry.id + ": " + asked.tree.message, "warn");
     }).then(() => { if (manualsHeld.get(key) === asked && manualKey === key && $("manual").open) fillManual(key); });
@@ -3797,7 +3794,7 @@
   function manualPictureUrl(entry, path) {
     const key = manualPictureKey(entry, path);
     if (!manualPictures.has(key)) {
-      const coming = downloadManualPicture(entry, path, getManual).then((bytes) => URL.createObjectURL(new Blob([bytes], { type: "image/png" })));
+      const coming = downloadManualPicture(entry, path, fetchInTime).then((bytes) => URL.createObjectURL(new Blob([bytes], { type: "image/png" })));
       coming.catch(() => { manualFailed.add(key); });   // a failed picture stays failed until a manual is opened again
       manualPictures.set(key, coming);
     }

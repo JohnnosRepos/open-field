@@ -30,7 +30,7 @@ import { analyzeListing, fileTnodes, placement, recommendPad, mountEndFor, plain
 import { RAW, NOTICE, readListing, listingNote, LISTING_READING, LISTING_MISSING, rawLink, fileName, withNeeds, neededBy, download, knownVersions, packFacts, checkFollowed, resolveFollowed, pictureOf, pictureLink, downloadPicture, checkPickedFile,
   CHANGES_MOST, CHANGE_ITEMS_MOST, CHANGE_ITEM_LONGEST, CHANGES_LARGEST, readChanges, changesOf, changesPath, changesLink, downloadChanges, changesSince, changeDate,
   readManual, MANUAL_LARGEST, MANUAL_CARDS_MOST, MANUAL_BLOCKS_MOST, MANUAL_PICTURES_MOST, MANUAL_PICTURE_LARGEST, MANUAL_PICTURE_SIDE_MOST,
-  MANUAL_TABLE_COLUMNS_MOST, MANUAL_TABLE_ROWS_MOST, manualPath, manualLink, downloadManual, manualPictureLink, downloadManualPicture,
+  MANUAL_TABLE_COLUMNS_MOST, MANUAL_TABLE_ROWS_MOST, manualPath, manualLink, downloadManual, manualPictureLink, downloadManualPicture, fetchInTime, MANUAL_LATE,
   unitManualPath, unitManualLink, downloadUnitManual,
   listedDate, listedWords, searchWords, matchesSearch, readSeen, seenNow, marksSince,
   LIKES, LIKES_NOTE, likesAddress, readCounts, likeWords, readLiked, readLikeAnswer, likeAfter, likeCounts, sendLike, likeKey,
@@ -749,6 +749,14 @@ async function selfChecks() {
   check("the base's entry and a reserved one have no manual", manualPath({ ...baseNoted, manual: { path: "m.md" } }) === null &&
     manualPath({ ...entry("one", { manual: { path: "m.md" } }), status: "reserved" }) === null);
   throws("a manual's link needs one in form", () => manualLink(followed()), /^veff: no manual in form$/);
+  // what the page downloads a manual with ends by itself: the browser's fetch, asked as any other, with a signal of its
+  // own (its timer a made-up one here, for a real one keeps this program waiting)
+  const asBefore = globalThis.fetch, timeout = AbortSignal.timeout, asked = [], ends = [], signal = new AbortController().signal;
+  AbortSignal.timeout = (ms) => { ends.push(ms); return signal; };
+  globalThis.fetch = async (url, options) => { asked.push([url, options]); return answer(json("# T\n\nx"))(url, options); };
+  await downloadManual(manualed, fetchInTime).finally(() => { globalThis.fetch = asBefore; AbortSignal.timeout = timeout; });
+  check("a manual that never comes is given up: its download has an end", asked.length === 1 && asked[0][0] === manualLink(manualed) && asked[0][1].signal === signal && J(ends) === J([MANUAL_LATE]) &&
+    asked[0][1].credentials === "omit" && asked[0][1].redirect === "error");
   const gotManual = await downloadManual(manualed, answer(json("# Train\n\n![a](manual/train.png)")));
   check("a manual is downloaded from its branch and read against its folder", gotManual.title === "Train" && J(gotManual.pictures) === J(["fx train/manual/train.png"]) &&
     answer.asked?.url === manualLink(manualed) && answer.asked?.options?.redirect === "error" && answer.asked?.options?.credentials === "omit", J(gotManual));
