@@ -2534,7 +2534,7 @@ static Kept* kept_of(const char* name) {
     return k;
 }
 
-// The store written whole: answers 1 when it landed.
+// The store written whole: answers the write's answer, below 0 when it did not land.
 static int store_write() {
     u32 at = 0;
     for (u32 i = 0; i < kept_count; ++i) {
@@ -2551,9 +2551,8 @@ static int store_write() {
         at = put(file_text, at, STORE_MOST + 1u, "\n");
     }
     int answer = op1f_folders_write_base(STORE_PATH, file_text, at);
-    if (answer < 0) return 0;
-    store_dirty = 0;
-    return 1;
+    if (answer >= 0) store_dirty = 0;
+    return answer;
 }
 
 // A sound's text held to what the unit's own synth sounds hold (module/build_r6_card.h, Op1fSound): 0 when it is one the
@@ -3256,6 +3255,62 @@ static void record_step() {
     record_end(k);
 }
 
+// Base 86 (#307): the store's write tried three times, then no more this start, with a line, so that it holds up no other
+// engine; the next start tries again. What the store could not say is not acted on:
+//   - a folder the base has not made (none there, an empty one, the owner's) gets nothing before a write of the store
+//     has landed in this start, its mark in it (store_first). When none lands the mark is taken back, its room given
+//     back, and the engine waits for the next start: no folder of the base's without its mark, and no sound written
+//     that a store which never lands would bring back at each start
+//   - a folder the base made goes on without the store: its record holds the version once its sounds are there, and the
+//     next start takes the version from it (version_from_record), so that a sound deleted since does not come back
+enum { STORE_TRIES = 3 };
+static u32 store_failures;                             // the failed tries of the write at hand; STORE_TRIES: given up for this start
+static u32 store_waits, store_room;                    // the engine's number + 1 that waits for the write, 0 for none, and its room
+
+static void store_leave(u32 k, u32 taken) {
+    room_taken -= taken;
+    settled[k] = 1;
+}
+
+static void store_step() {
+    int answer = store_write();
+    if (answer >= 0) {
+        store_failures = 0;
+        store_waits = 0;
+        return;
+    }
+    if (answer == OP1F_NOT_NOW || ++store_failures < (u32)STORE_TRIES) return;      // the disk mode came: no try
+    if (store_waits) {
+        Kept* st = kept_of(engines[store_waits - 1u].name);
+        if (st) st->made = 0;
+        store_leave(store_waits - 1u, store_room);
+        store_waits = 0;
+    }
+    op1f_log(2, LOG_FILE, 29, "engine: %s could not be written (%d): tried again at the next start, and an engine whose folder the base has not made writes no sounds until then",
+             STORE_PATH, answer);
+}
+
+// Engine `k`, whose folder the base has not made and which was given the room of `taken` sounds, waits for the store.
+static void store_first(u32 k, Kept* st, int ours, u32 taken) {
+    if (store_failures >= (u32)STORE_TRIES) {
+        store_leave(k, taken);
+        return;
+    }
+    if (ours) st->made = 1;
+    store_waits = k + 1u;
+    store_room = taken;
+    store_dirty = 1;
+}
+
+// A folder the base made, the store at another version and the record at the pack's: this version's sounds were all
+// there once and the store could not be written then. Looked at once a start, one file read.
+static void version_from_record(const Engine* e, Kept* st) {
+    u32 version = 0, first = 0;
+    if (!st->made || st->version == e->version || !record_read(e, &version, &first) || version != e->version) return;
+    st->version = version;
+    store_dirty = 1;
+}
+
 // At most one file a frame, after the first frame, never while the disk mode is open: for the next engine whose pack's
 // version has not all its sounds in its folder, the folder made, or one missing sound written; R36: once they are all
 // there and the base made the folder, a step of its record, the record's steps alone until it ends. The version is in the
@@ -3264,8 +3319,8 @@ static void record_step() {
 static void sounds_frame() {
     u32 n = op1f_engines_registered;
     if (n == 0 || RD32(DISK_OPEN) != 0) return;
-    if (store_dirty) {
-        store_write();
+    if (store_dirty && store_failures < (u32)STORE_TRIES) {
+        store_step();
         return;
     }
     if (record.engine) {                                                            // R36: a record being made goes on, a step a frame
@@ -3283,7 +3338,9 @@ static void sounds_frame() {
         if (e->table->sounds == 0 || sound_failures[k] >= 3u || room[k] == (u32)ROOM_REFUSED) { settled[k] = 1; continue; }
         if (e->sounds_checked == 0) {                                               // base 46: one engine's sounds checked a frame
             check_sounds(e);
-            if (e->sounds_checked != 1u) settled[k] = 1;
+            Kept* line = e->sounds_checked == 1u ? kept_of(e->name) : 0;
+            if (line == 0) settled[k] = 1;
+            else version_from_record(e, line);
             return;
         }
         if (e->sounds_checked != 1u) { settled[k] = 1; continue; }
@@ -3300,21 +3357,16 @@ static void sounds_frame() {
         int there = STOCK_IS_FOLDER(folder);
         // Base 86 (#307): a folder the base did not make (an older pack's, the owner's) stays unmarked, so never hidden
         // from the sound list, and gets only the sounds it is missing, the room weighed for those alone. One with nothing
-        // in it counts as gone, the base's: looked at once, in the frame that gives the room, before the first sound.
+        // in it counts as gone, the base's: looked at once, in the frame that gives the room, before the first sound. The
+        // store says so before the folder is made or a sound is written.
         if (room[k] == 0) {                                                         // R6d: the room weighed first, once a start, a frame of its own
-            if (weigh_room(k, there) && room[k] == (u32)ROOM_GIVEN && there && !st->made && folder_empty(folder)) {
-                st->made = 1;
-                store_dirty = 1;
-            }
+            u32 before = room_taken;
+            if (weigh_room(k, there) && room[k] == (u32)ROOM_GIVEN && !st->made) store_first(k, st, !there || folder_empty(folder), room_taken - before);
             return;
         }
         if (room[k] != (u32)ROOM_GIVEN) continue;                                   // no room: nothing of this engine's this start
         if (!there) {
-            if (!st->made) {                                                        // the store says the folder is the base's before it is made
-                st->made = 1;
-                store_dirty = 1;
-                return;
-            }
+            if (!st->made) { settled[k] = 1; continue; }                            // taken away since the room was given: the next start's
             char made[PATH];
             folder_path(made, e, 1);
             if (!STOCK_MAKE_FOLDERS(made) || !STOCK_IS_FOLDER(folder)) {

@@ -114,6 +114,14 @@ CHECKS = [
     "bad line: with more lines than the store holds, the walk reads the last",
     "bad line: a store past the most read ends there, its first lines count",
     "bad line: at most one file opened a frame, every one closed",
+    # a store that cannot be written
+    "store fails: tried three times in a start, told once",
+    "store fails: the sounds of the engine whose folder the base made go on, its record too",
+    "store fails: no folder made or written into without its line, the room given back",
+    "store fails: a deleted sound stays gone at the next start, the store failing still",
+    "store fails: at the next start that lands every line is right and the others get their sounds",
+    "store fails: twice, then it lands: all as with no failure, nothing told",
+    "store fails: after the marks landed, none is lost and a deleted sound comes back once at the most",
 ]
 
 
