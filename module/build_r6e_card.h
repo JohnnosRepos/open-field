@@ -4052,7 +4052,7 @@ static_assert(sizeof(Op1fSequencerMore) == OP1F_SEQUENCER_MORE_BYTES && OP1F_PLA
 //      Or it is OP1F_TAPE_END_TAKE alone, or OP1F_TAPE_STOP alone.
 //   3. OP1F_TAPE_GO: the tape goes to frame `place`, 0 to OP1F_TAPE_FRAMES, stopped or playing; one that plays plays on
 //      from there. Its sound dips for about 4 ms where the unit still has the new place's sound in memory (it was played
-//      a moment ago). Else it is cut off, which may click, and silent until that sound is read: 35 to 65 ms measured on
+//      a moment ago). Else it is cut off, which may click, and silent until that sound is read: 35 to 80 ms measured on
 //      an emulated unit. So a GO is no way to repeat a part in time: use the loop, whose return has no gap. While the
 //      loop is on, a place inside its ends stays in the loop; from a place outside them the tape plays on, and into the
 //      loop where it comes to it.
