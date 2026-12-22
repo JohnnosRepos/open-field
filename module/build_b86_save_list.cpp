@@ -29,13 +29,15 @@
 // anew when it begins:
 //   - the worker, for as long as a save takes. It alone runs below the display thread, so it is seen resting or not, and
 //     while it rests it holds nothing of the list;
-//   - what joins the list, and what leaves it. Those run on this thread or on threads above it, which do not hand back to it
-//     in the middle: they wait for nothing on the way but the heap's lock, and are the first to go on when it is free.
-// What can come between is a joining or a leaving that is over, or a job for the worker, while this thread waits for
-// the heap. So the block is taken first, and then, with the interrupts off, everything is looked at again: the disk mode,
-// the worker, and the list's three words, which must be those the block was made for. Only then are the entries copied and
-// the words set, in the same stretch: about a hundred words after a start, LIST_MOST at the most. Anything else: the new
-// block is given back and it is tried again at a later quiet frame.
+//   - what joins the list, and what leaves it. Those run on this thread or on threads above it, and wait for nothing on the
+//     way but the heap's lock, which a joining of a full list asks for in its middle.
+// What can come between, while this thread asks for its block: a joining or a leaving that is over, a job for the worker,
+// and a joining that is not over: a thread above that waited for the lock this thread held is ready once the lock is given,
+// but does not cut in at once, so this thread runs on with that joining half done and the list's words still the old
+// ones. So the block is taken first, and then, with the interrupts off, everything is looked at again: the disk mode, the
+// worker, the list's three words, which must be those the block was made for, and that no thread above this one is ready
+// to run. Only then are the entries copied and the words set, in the same stretch: about a hundred words after a start,
+// LIST_MOST at the most. Anything else: the new block is given back and it is tried again at a later quiet frame.
 //
 // What it may wait for: the heap's lock, for as long as another thread's call of the heap takes, as every other
 // request of the display thread for memory. No division, no runtime. Compiled for the PC with OP1F_HOST defined, by a
@@ -67,8 +69,10 @@ static const u32 WORKER = 0x849350d0u;                       // the background w
 static const u32 WORKER_NAME = 0x6f576742u;                  // "BgWo", the name's first four letters
 static const u32 RESTS_IN = 0x8c04fea2u;                     // the address a task that waits goes on from
 static const u32 RESTS_FOR = 0x8d4eadfeu;                    // and the one the worker's own wait for a job answers to
+static const u32 READY = 0x11802f34u;                        // a bit for each priority that has a thread ready to run
+enum { ABOVE = 3 };                                          // the first priority above the display thread's
 enum { KEPT_PC = 0xac, KEPT_FP = 0x18, MEMORY = 0x84000000, MEMORY_END = 0x90000000 };
-enum { RESTED = 30, TRIES = 3600 };                          // half a second; a minute
+enum { RESTED = 30, TRIES = 36000 };                         // half a second; ten minutes, for an owner who plays from the start on
 enum { ROOM_ENOUGH = 16, ROOM_MADE = 48, LIST_MOST = 256 };  // places; places; entries
 enum { HEAP_KEPT = 1 << 20 };                                // what the heap's largest free piece keeps, as for the cards' tables
 
@@ -88,6 +92,9 @@ static int worker_rests() {
     u32 frame = RD32(kept + (u32)KEPT_FP);
     return in_memory(frame) && RD32(frame + 4u) == RESTS_FOR;
 }
+
+// 1 while no thread above the display thread is ready: none of them is in the middle of a joining.
+static int none_above_ready() { return (RD32(READY) >> (u32)ABOVE) == 0; }
 
 extern "C" void op1f_save_list_frame() asm("op1f_save_list_frame");
 extern "C" void op1f_save_list_frame() {
@@ -120,7 +127,8 @@ extern "C" void op1f_save_list_frame() {
     u32 back = block;                                        // the block that is given back: the new one, or the old one after the move
     u32 mask;
     MASK_OFF(mask);
-    if (RD32(DISK_OPEN) == 0 && worker_rests() && RD32(LIST + 4u) == first && RD32(LIST + 8u) == end && RD32(LIST + 12u) == top) {
+    if (RD32(DISK_OPEN) == 0 && worker_rests() && none_above_ready() && RD32(LIST + 4u) == first && RD32(LIST + 8u) == end
+        && RD32(LIST + 12u) == top) {
         for (u32 i = 0; i < end - first; i += 4u) WR32(block + i, RD32(first + i));
         WR32(LIST + 4u, block);
         WR32(LIST + 8u, block + (end - first));
