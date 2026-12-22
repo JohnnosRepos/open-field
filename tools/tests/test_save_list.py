@@ -19,25 +19,31 @@ HOST = os.path.join(ROOT, "tools", "tests", "host")
 MODULE = os.path.join(ROOT, "module")
 HARNESS = os.path.join(HOST, "save_list_test.cpp")
 VSWHERE = os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), "Microsoft Visual Studio", "Installer", "vswhere.exe")
-# The harness's checks, by name. STOPS: the two that are the stop itself, which the unit without the part must fail.
+# The harness's checks, by name. STOPS: the three that hold the stop itself, which the unit without the part must fail.
 CHECKS = [
-    "a start with 92 of 94: both sequencers ready within a second, 96 of 141, one line",
-    "one piece of the work a frame",
+    "a start with 92 of 94: 92 of 140 within a second, the same entries in the same order, the old block given back, one line",
     "a full list, a long save, and the finger sequencer's first use: the unit goes on",
     "both sequencers' first use in one long save: the unit goes on",
+    "79 to 94 entries of 94: each list gets 48 free places, and takes 48 more without a move",
+    "16 places free or more, or a pack that made the room: left as it is",
+    "a list too long for a short stretch: left as it is",
     "a busy worker: nothing until it rested in thirty frames in a row",
     "a worker that rests twenty-nine frames at a time: nothing yet",
     "a worker that never rests: given up after 3600 frames with one line, and nothing later",
     "the disk mode open: nothing and no frame counted; closed again: done after thirty frames",
-    "a disk mode opened, then a save begun between two pieces: the rest waits for both",
+    "an entry joins while the block is asked for: that block is given back, and the next quiet moment moves all 93",
+    "an entry leaves while the block is asked for: the same, with 91",
+    "the list moves by itself while the block is asked for: the block is given back, the list has its room",
+    "one leaves and one joins meanwhile, the three words the same: the entries of that moment are the ones moved",
+    "the worker wakes while the block is asked for: that block is given back, and the save has its list to the end",
+    "the disk mode opens while the block is asked for: that block is given back, done once it is closed",
+    "a list that changes every time: every block given back, and given up after 3600 frames",
+    "no room in the heap: no block is asked for, the list is left as it is, one line",
     "a list the start has not made yet: waited for",
-    "a firmware whose worker is not the one known (its name, where it rests, where its registers are kept): nothing is called",
-    "settings without one of the four sections: that sequencer is left to its first use, and the unit does not stop at the start",
-    "the finger sequencer used already: it joins nothing again",
-    "both used already, or a pack made the room: left alone",
+    "a firmware whose worker is not the one known (its name, where it rests, where its registers are kept): nothing is touched",
     "once a start",
 ]
-STOPS = (2, 3)
+STOPS = (1, 2, 3)
 
 
 def vcvarsall():

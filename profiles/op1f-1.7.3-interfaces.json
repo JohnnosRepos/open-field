@@ -537,13 +537,13 @@
    "name": "new",
    "group": "memory",
    "what": "A block of `bytes` from the firmware's heap: the C++ `new` of the firmware. As `alloc`, it never gives back 0: with no room the firmware writes an error into the log and stops. Give the block back with `free` at `0x8d4e63cc`.",
-   "thread": "Not the audio thread. Ours: the main thread at the start, the disk mode's thread, the display thread (the tables of a pack picture's named parts, only while the heap keeps 1 MiB beyond the block)."
+   "thread": "Not the audio thread. Ours: the main thread at the start, the disk mode's thread, the display thread (the tables of a pack picture's named parts, and once a start the longer block for the list of what the unit saves in the background; both only while the heap keeps 1 MiB beyond the block)."
   },
   "0x8d4e63cc": {
    "name": "free",
    "group": "memory",
    "what": "Gives back a block of the firmware's heap: one from `new`, or the text of a firmware text object that holds sixteen characters or more.",
-   "thread": "Ours: the disk mode's thread, the display thread (a table of a pack picture's named parts made larger or refused)."
+   "thread": "Ours: the disk mode's thread, the display thread (a table of a pack picture's named parts made larger or refused; once a start, the block the list of what the unit saves in the background was in)."
   },
   "0x8fc261fc": {
    "name": "screens",
@@ -1156,24 +1156,6 @@
    "group": "files",
    "what": "The disk's own open, under both families: the folder the path is counted from, the path, the flags and the rights, the fourth argument on the stack. A handle, from 0 on, or -1. Our code stands where the firmware calls it for a tape's map and hands the four arguments on as they came. The handle 0 is a good one, though some callers in the firmware take it for a failure.",
    "thread": "Ours: the threads that load and write a tape's map."
-  },
-  "0x8d4f1b64": {
-   "name": "settings_read",
-   "group": "json",
-   "what": "A section of one of the firmware's own settings files, as it holds it in memory: `file` 0 is `user/op1.json`; `group` and `name` are the names of the member and of the member in it; the section is copied into `value`, a null the caller made. It gives back 0 when the section is not there.",
-   "thread": "The display thread, once a start (base 86)."
-  },
-  "0x8fc9bed8": {
-   "name": "finger_data",
-   "group": "notes",
-   "what": "The finger sequencer's data, made ready at the first call: a reference. Our code calls it only when the settings hold both its sections, `ok_synth` and `ok_drum` in `sequencers`: the unit stops at the first call when one is missing.",
-   "thread": "The display thread, once a start (base 86)."
-  },
-  "0x8fc9d988": {
-   "name": "pattern_data",
-   "group": "notes",
-   "what": "The pattern sequencer's data, as `finger_data`; its sections are `drumseq_synth` and `drumseq_drum`.",
-   "thread": "The display thread, once a start (base 86)."
   }
  }
 }
