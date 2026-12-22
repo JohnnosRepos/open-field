@@ -137,7 +137,7 @@ Tables shared across all voices (such as wavetables) do not belong in per-voice 
 
 ## Your engine's own sounds
 
-An engine can bundle up to 32 presets, each stored as a JSON file next to the recipe and identified by `name` (1 to 23 characters using the same character set as engine names, unique within the engine). The base writes them into the device's sound library at `user/synth_presets/<engine>/<sound>.json`, and **the folder appears after the next reboot**.
+An engine can bundle up to 32 presets, each stored as a JSON file next to the recipe and identified by `name` (1 to 23 characters using the same character set as engine names, unique within the engine). The base writes them into the device's sound library at `user/synth_presets/<engine>/<sound>.json`, and **the folder appears after the next reboot**. A file already there is never written over. A folder the base did not make (an older pack's, or the owner's) gets the presets it is missing, and is never left out of the sound browser.
 
 Each preset is a single JSON object matching the firmware's synth preset format, with `"type": "dsynth"`, `"knobs"` containing eight integers from `0` to `32767`, and only standard preset fields, at most 2,048 bytes in size. If `"op1f_engine"` is missing, the base inserts it with your engine's name at the top level. Here is `pluck`'s `nylon`:
 
@@ -273,7 +273,7 @@ Synth slots are formatted as `synth 1`–`synth 8`. The log tag is `op1f_engines
 | `engine: the unit holds <n> user sound(s), synth and drum together, and the check before a sound is added is a pack's` | Base 48: current user preset count at boot when a pack has replaced the firmware's check |
 | `engine: '<name>' writes its <n> sound(s): ... the check before a sound is added is a pack's, which takes more` | Base 48: that check accepts one more; installing bundled presets |
 | `engine: '<name>' writes no sounds: ... the check before a sound is added is a pack's, which takes no more` | Base 48: warning: that check refuses; rechecked at next boot |
-| `engine: '<name>' writes no sounds: ...` | Preset installation skipped for another reason (pre-existing user folder, invalid preset file, or write error) |
+| `engine: '<name>' writes no sounds: ...` | Preset installation skipped for another reason (invalid preset file, or write error) |
 | `engine: '<name>' wrote <n> sound(s) into synth_presets/<name>` | Preset installation complete for this pack version (`0` if all files were already present) |
 | `engine: '<name>' recorded <n> sound(s) the base wrote into synth_presets/<name>` | From base 53: the record of the presets the base wrote, made or brought up to this pack version (once per version). At the first record, `, <m> of them found there naming it` when presets already in the folder named the engine |
 | `engine: '<name>' keeps no record of the sounds the base wrote into synth_presets/<name> this start: ...` | From base 53: the record could not be written after three tries; the folder stays in the sound browser while the pack is off; tried again at the next boot |

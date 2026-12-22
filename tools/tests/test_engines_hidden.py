@@ -88,7 +88,8 @@ CHECKS = [
     "line: the widest under 260 with the logger's prefix",
     # an owner's folder (#307)
     "empty folder: an owner's folder with nothing in it gets every sound",
-    "empty folder: an owner's folder with a file in it stays untouched, line 17 said",
+    "not made: a folder the base did not make gets the missing sounds",
+    "not made: what is there is never written over",
 ]
 
 

@@ -3260,15 +3260,12 @@ static void sounds_frame() {
         char folder[PATH];
         folder_path(folder, e, 0);
         int there = STOCK_IS_FOLDER(folder);
-        if (there && !st->made) {                                                   // a folder of the owner's: never touched
-            if (folder_empty(folder)) {                                             // base 76h (#307): one with nothing in it counts as gone
-                st->made = 1;
-                store_dirty = 1;
-                return;
-            }
-            settled[k] = 1;                                                         // base 46: said once, then passed by for the start
-            op1f_log(2, LOG_FILE, 17, "engine: '%s' writes no sounds: the folder synth_presets/%s is not one the base made", e->name, e->name);
-            return;                                                                 // the folder listed: this frame's one
+        // Base 76h (#307): a folder the base did not make (an older pack's, the owner's) stays unmarked, so never hidden
+        // from the sound list, and gets only the sounds it is missing. One with nothing in it counts as gone: the base's.
+        if (there && !st->made && room[k] == 0 && folder_empty(folder)) {
+            st->made = 1;
+            store_dirty = 1;
+            return;
         }
         if (room[k] == 0) {                                                         // R6d: the room weighed first, once a start, a frame of its own
             weigh_room(k, there);
