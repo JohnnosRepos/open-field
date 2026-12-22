@@ -3,7 +3,8 @@
 // nothing to read), the list in one of them (what joins a full list moves it to a bigger block, as the firmware does), the
 // background worker (at rest, or in the middle of a save, when it goes on through the block it began with) and the disk
 // mode. A worker that reads a block given back is the stop the part is there against. What another thread does while the
-// part waits for the heap is a case's `meanwhile`. An address the part has no business with, a block given back twice, or
+// part waits for the heap is a case's `meanwhile`; one of them is a joining that is only half done when the part goes on:
+// the firmware reads the list's end before it asks the heap for the bigger block, and its first entry after. An address the part has no business with, a block given back twice, or
 // a call with the interrupts off ends the test. Built with OP1F_BEFORE it is the unit without the part. For a 32-bit target:
 //   em++ -std=c++17 -DOP1F_HOST -I module tools/tests/host/save_list_test.cpp -o <out>.js && node <out>.js
 // or Visual Studio's compiler for x86. tools/tests/test_save_list.py runs it.
@@ -15,13 +16,15 @@
 typedef unsigned int u32;
 
 enum { AT_REST = 0, IN_A_SAVE = 1 };
-enum { KEPT = 0x84934f7c, FRAME = 0x84934fa0, BLOCKS = 0x8c200000, APART = 0x10000, BLOCKS_MOST = 256, WORDS = 1024 };
+enum { KEPT = 0x84934f7c, FRAME = 0x84934fa0, BLOCKS = 0x8c200000, APART = 0x4000, BLOCKS_MOST = 1280, WORDS = 1024 };
 struct Unit {
     u32 first, end, top, made;               // the list's three words, and whether it is there
     int worker;                              // AT_REST, IN_A_SAVE
     u32 walks, walks_to;                     // where the worker is in the block it began with
     u32 name, rests_in, rests_for, kept;     // what the worker's task shows
     u32 disk;                                // the disk mode
+    u32 ready;                               // a bit for each priority that has a thread ready to run
+    int blind;                               // the part sees no thread ready
     unsigned largest;                        // the heap's largest free piece
     int taken, given;                        // the part's blocks
     int masked;                              // the interrupts are off
@@ -58,15 +61,24 @@ static void give(u32 a) {
 // The firmware's side of the list.
 static u32 entries_now() { return (u.end - u.first) >> 2; }
 static u32 places_now() { return (u.top - u.first) >> 2; }
-static void join() {
-    if (u.end == u.top) {
-        u32 n = entries_now(), more = n + (n >> 1), to = take(more << 2);
-        for (u32 i = 0; i < n; ++i) *word_at(to + 4u * i) = *word_at(u.first + 4u * i);
-        give(u.first);
-        u.first = to;
-        u.end = to + 4u * n;
-        u.top = to + 4u * more;
+static u32 joins_end;                        // what a joining in its middle keeps: the list's end as it was
+static void join_begins() { joins_end = u.end; }
+static void join_ends() {                                        // a full list's joining from where it has its block
+    u32 n = (joins_end - u.first) >> 2, more = places_now() + (places_now() >> 1), to = take(more << 2);
+    if (n > more) { u.stopped = 1; return; }                      // the list went elsewhere: from its new start to its old end
+    for (u32 i = 0; i < n; ++i) {
+        u32* w = word_at(u.first + 4u * i);
+        if (!w) { u.stopped = 1; return; }
+        *word_at(to + 4u * i) = *w;
     }
+    *word_at(to + 4u * n) = ++joined;
+    give(u.first);
+    u.first = to;
+    u.end = to + 4u * n + 4u;
+    u.top = to + 4u * more;
+}
+static void join() {
+    if (u.end == u.top) { join_begins(); join_ends(); return; }
     *word_at(u.end) = ++joined;
     u.end += 4u;
 }
@@ -89,6 +101,7 @@ static u32 read_word(u32 a) {
     case 0x84d210a0u: return u.end;
     case 0x84d210a4u: return u.top;
     case 0x84d25bccu: return u.disk;
+    case 0x11802f34u: return u.blind ? 1u << 2 : u.ready;
     case 0x849350d0u: return u.kept;
     case 0x849350d0u + 52u: return u.name;
     case KEPT + 0xacu: return u.worker == AT_REST ? u.rests_in : 0x8c0a1234u;
@@ -164,6 +177,7 @@ static void start(u32 entries, u32 room) {                       // a new start 
     u.rests_in = 0x8c04fea2u;
     u.rests_for = 0x8d4eadfeu;
     u.largest = 14u << 20;
+    u.ready = 1u << 2 | 1u;                                       // the display thread itself, and the idle one
 }
 static void frames(int n) {
     for (int i = 0; i < n; ++i) {
@@ -187,6 +201,10 @@ static void one_leaves_one_joins() { leave(); --joined; join(); }
 static void three_join() { join(); join(); join(); }              // the list of 92 of 94 moves by itself
 static void worker_wakes() { save_begins(); }
 static void disk_opens() { u.disk = 1; }
+enum { KEYS = 5, NEXT_ABOVE = 3 };                               // the key thread's priority; the first above the display thread's
+static void keys_begin_a_join() { join_begins(); u.ready |= 1u << KEYS; }   // it waited for the heap's lock, which is given now
+static void keys_go_on() { join_ends(); u.ready &= ~(1u << KEYS); }
+static void one_is_ready() { u.ready |= 1u << NEXT_ABOVE; }
 
 int main() {
     start(92, 94);
@@ -244,11 +262,11 @@ int main() {
     check(untouched(92, 94) && u.taken == 0 && said == 0, "a worker that rests twenty-nine frames at a time: nothing yet");
     start(92, 94);
     save_begins();
-    frames(3700);
-    int gave_up = untouched(92, 94) && line_is("save list: no quiet moment in 3600 frames: left as it is, 92 of 94");
+    frames(37000);
+    int gave_up = untouched(92, 94) && line_is("save list: no quiet moment in 36000 frames: left as it is, 92 of 94");
     save_ends();
     frames(5000);
-    check(gave_up && untouched(92, 94) && u.taken == 0 && said == 1, "a worker that never rests: given up after 3600 frames with one line, and nothing later");
+    check(gave_up && untouched(92, 94) && u.taken == 0 && said == 1, "a worker that never rests: given up after 36000 frames with one line, and nothing later");
 
     start(92, 94);
     u.disk = 1;
@@ -295,10 +313,37 @@ int main() {
     u.disk = 0;
     frames(31);
     check(away && moved(92, 140) && said == 1, "the disk mode opens while the block is asked for: that block is given back, done once it is closed");
+    start(94, 94);
+    u.meanwhile = keys_begin_a_join;
+    frames(31);
+    int half = untouched(94, 94) && u.taken == 1 && said == 0;
+    keys_go_on();
+    half = half && !u.stopped && entries_now() == 95 && places_now() == 141 && in_order();
+    frames(31);
+    check(half && entries_now() == 95 && places_now() == 141 && in_order() && u.taken == 1 && !u.stopped && said == 1,
+          "a joining half done by a thread above while the block is asked for: that block is given back, and the joining ends well");
+    start(94, 94);
+    u.blind = 1;
+    u.meanwhile = keys_begin_a_join;
+    frames(31);
+    keys_go_on();
+#ifdef OP1F_BEFORE
+    check(1, "the same, and the part does not see that thread: the unit stops");
+#else
+    check(u.stopped, "the same, and the part does not see that thread: the unit stops");
+#endif
     start(92, 94);
-    for (int i = 0; i < 3700; ++i) { u.meanwhile = entries_now() > 92 ? one_leaves : one_joins; frames(1); }
-    check(u.first == (u32)BLOCKS && in_order() && u.taken == 116 && u.given == 116 && line_is("save list: no quiet moment in 3600 frames: left as it is, 92 of 94"),
-          "a list that changes every time: every block given back, and given up after 3600 frames");
+    u.meanwhile = one_is_ready;
+    frames(200);
+    int stays = untouched(92, 94) && u.taken > 1 && said == 0;
+    u.ready &= ~(1u << NEXT_ABOVE);
+    frames(31);
+    check(stays && moved(92, 140) && said == 1, "a thread above ready at each look: every block given back, done once none is");
+
+    start(92, 94);
+    for (int i = 0; i < 37000; ++i) { u.meanwhile = entries_now() > 92 ? one_leaves : one_joins; frames(1); }
+    check(u.first == (u32)BLOCKS && in_order() && u.taken == 1161 && u.given == 1161 && line_is("save list: no quiet moment in 36000 frames: left as it is, 92 of 94"),
+          "a list that changes every time: every block given back, and given up after 36000 frames");
 
     start(92, 94);
     u.largest = 1u << 20;
@@ -332,7 +377,7 @@ int main() {
         if (which == 2) u.rests_for = 0x8d4eae00u;
         if (which == 3) u.kept = 0x11802ff4u;
         if (which == 4) u.kept = 0;
-        frames(4000);
+        frames(37000);
         none = none && untouched(92, 94) && u.taken == 0 && said == 1;
     }
     check(none, "a firmware whose worker is not the one known (its name, where it rests, where its registers are kept): nothing is touched");
