@@ -537,13 +537,13 @@
    "name": "new",
    "group": "memory",
    "what": "A block of `bytes` from the firmware's heap: the C++ `new` of the firmware. As `alloc`, it never gives back 0: with no room the firmware writes an error into the log and stops. Give the block back with `free` at `0x8d4e63cc`.",
-   "thread": "Not the audio thread. Ours: the main thread at the start, the disk mode's thread, the display thread (the tables of a pack picture's named parts, only while the heap keeps 1 MiB beyond the block)."
+   "thread": "Not the audio thread. Ours: the main thread at the start, the disk mode's thread, the display thread (the tables of a pack picture's named parts, and once a start the longer block for the list of what the unit saves in the background; both only while the heap keeps 1 MiB beyond the block)."
   },
   "0x8d4e63cc": {
    "name": "free",
    "group": "memory",
    "what": "Gives back a block of the firmware's heap: one from `new`, or the text of a firmware text object that holds sixteen characters or more.",
-   "thread": "Ours: the disk mode's thread, the display thread (a table of a pack picture's named parts made larger or refused)."
+   "thread": "Ours: the disk mode's thread, the display thread (a table of a pack picture's named parts made larger or refused; once a start, the block the list of what the unit saves in the background was in)."
   },
   "0x8fc261fc": {
    "name": "screens",
@@ -893,6 +893,12 @@
    "what": "The matcher of the notice \"sequencer off\": the function in the word at `0x848d8668`, its table's. `overlay` is the notice's object and `screen` a screen's number. Our code answers in its place for the packs' page and hands it every other call with the arguments as they came.",
    "thread": "Ours: in place of the firmware's own call."
   },
+  "0x8d4f1a60": {
+   "name": "seq_row",
+   "group": "notes",
+   "what": "The row the list of sequencers opens on: `type` is a sequencer's type, and what comes back is the number (`id`) of the row in the synth's list that shows that sequencer's name, or 0 for none. Our code answers in its place for the packs' sequencers, whose rows it knows by their number, and hands it every other call.",
+   "thread": "Ours: in place of the firmware's own call, on the key thread."
+  },
   "0x8d4f2b80": {
    "name": "tape_root",
    "group": "tape",
@@ -1216,6 +1222,24 @@
    "group": "files",
    "what": "The disk's own open, under both families: the folder the path is counted from, the path, the flags and the rights, the fourth argument on the stack. A handle, from 0 on, or -1. Our code stands where the firmware calls it for a tape's map and hands the four arguments on as they came. The handle 0 is a good one, though some callers in the firmware take it for a failure.",
    "thread": "Ours: the threads that load and write a tape's map."
+  },
+  "0x8d4fc298": {
+   "name": "labels_copy",
+   "group": "tapes",
+   "what": "Makes a list of the labels of the unit's places for tapes, in their order, a place with no tape as `(empty)`. The list object is 16 bytes: a word, then the first entry, the end of them and the end of their room. An entry is 32 bytes: a text object of 28 (`string_ctor`), then a byte that is 1 for the selected tape. It is a copy of ours to give back with `labels_end`.",
+   "thread": "Ours: the disk mode's thread."
+  },
+  "0x8c0d7068": {
+   "name": "labels_end",
+   "group": "tapes",
+   "what": "Gives back a list made by `labels_copy`, its texts included.",
+   "thread": "Ours: the disk mode's thread."
+  },
+  "0x8fcbbbae": {
+   "name": "folder_name_short",
+   "group": "disk",
+   "what": "Makes a text object in `out` from the one at `name`: its first 12 letters, in lower case, a letter being one byte or more in UTF-8. It shortens the text at `name` as well: copy the whole name before the call when it is needed after. Our code hands on to it the name of a folder no tape on the unit has whole, and a folder's new name. Give the memory of a text of more than fifteen bytes back with `free`.",
+   "thread": "Ours: the disk mode's thread."
   }
  }
 }

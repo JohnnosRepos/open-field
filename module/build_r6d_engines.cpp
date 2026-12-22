@@ -2436,7 +2436,8 @@ extern "C" unsigned op1f_engines_ride(unsigned slot, unsigned* card, unsigned* a
 // The store user/pf/.engines: for each engine whose sounds the base has written, a line "VERSION MADE NAME": the pack's
 // version (in hexadecimal) whose sounds are all in the folder, and 1 when the base made the folder. Read at the first
 // frame; written whole through the folders unit (never while the disk mode is open). Lines of engines that are away
-// are kept as they were.
+// are kept as they were. Base 86 (#307): a line that cannot be read is passed over and the ones after it count; the
+// store written next holds every line that read.
 struct Kept { u32 version, made; char name[NAME]; };
 static Kept kept[STORE_LINES];
 static u32 kept_count;
@@ -2452,39 +2453,74 @@ static int hex_digit(char c, u32* d) {
     return 0;
 }
 
+// Base 86 (#307): one line of the store, its `n` characters without the newline: 1 when it reads, its engine then held;
+// 0 for a line the base did not write. A name's first line counts. More lines than the store holds: the line of an
+// engine registered at this start takes the place of the last one of an engine that is not, so that no engine of this
+// start begins anew for the store's length (it holds two lines for each of the most a start registers).
+static int store_line(const char* text, u32 n) {
+    Kept k;
+    u32 at = 0, d = 0;
+    k.version = 0;
+    while (at < n && at < 8u && hex_digit(text[at], &d)) k.version = (k.version << 4) | d, ++at;
+    if (at == 0 || at + 3u >= n || text[at] != ' ' || (text[at + 1] != '0' && text[at + 1] != '1') || text[at + 2] != ' ') return 0;
+    k.made = text[at + 1] == '1' ? 1u : 0u;
+    at += 3u;
+    u32 len = n - at;
+    if (len >= (u32)NAME) return 0;
+    for (u32 c = 0; c < (u32)NAME; ++c) {
+        if (c < len && text[at + c] == 0) return 0;                                 // a zero inside would end the name early
+        k.name[c] = c < len ? text[at + c] : 0;
+    }
+    if (!plain_name(k.name, NAME)) return 0;
+    for (u32 i = 0; i < kept_count; ++i)
+        if (same_text(kept[i].name, k.name, NAME)) return 1;
+    if (kept_count < (u32)STORE_LINES) {
+        kept[kept_count++] = k;
+        return 1;
+    }
+    if (!registered_named(k.name)) return 1;
+    for (u32 i = kept_count; i-- != 0u;)
+        if (!registered_named(kept[i].name)) {
+            kept[i] = k;
+            break;
+        }
+    return 1;
+}
+
+// The store read in pieces, line by line, so that its length and a line's do not matter: a line too long is passed over
+// to its end, and a last line with no newline is one cut short, its name not to be trusted. At most
+// OP1F_STORE_READ_MOST bytes, far more than the base writes.
 static void store_read() {
     kept_count = 0;
     int size = STOCK_FILE_SIZE(STORE_PATH);
-    if (size <= 0 || size > (int)STORE_MOST) return;
+    if (size <= 0) return;
     int handle = STOCK_OPEN(STORE_PATH, READ_MODE);
     if (handle < 0) return;
-    int got = STOCK_READ(file_text, 1, (u32)size, handle);
-    STOCK_CLOSE(handle);
-    if (got != size) return;
-    file_text[size] = 0;
-    u32 at = 0;
-    while (file_text[at] && kept_count < (u32)STORE_LINES) {
-        Kept k;
-        u32 d = 0, digits = 0;
-        k.version = 0;
-        while (hex_digit(file_text[at], &d) && digits < 8u) k.version = (k.version << 4) | d, ++at, ++digits;
-        int fine = digits != 0 && file_text[at] == ' ' && (file_text[at + 1] == '0' || file_text[at + 1] == '1') && file_text[at + 2] == ' ';
-        u32 len = 0;
-        if (fine) {
-            k.made = file_text[at + 1] == '1' ? 1u : 0u;
-            at += 3;
-            while (file_text[at + len] && file_text[at + len] != '\n' && len < (u32)NAME) ++len;
-            fine = len != 0 && len < (u32)NAME && file_text[at + len] == '\n';
+    char line[LINE_MOST];
+    u32 left = (u32)size < (u32)OP1F_STORE_READ_MOST ? (u32)size : (u32)OP1F_STORE_READ_MOST;
+    u32 cut = (u32)size > left ? 1u : 0u, n = 0, over = 0, passed = 0;
+    while (left != 0) {
+        u32 ask = left < (u32)STORE_MOST ? left : (u32)STORE_MOST;
+        int got = STOCK_READ(file_text, 1, ask, handle);
+        if (got <= 0 || (u32)got > ask) { cut = 1; break; }
+        left -= (u32)got;
+        for (u32 i = 0; i < (u32)got; ++i) {
+            char c = file_text[i];
+            if (c != '\n') {
+                if (n < (u32)LINE_MOST - 1u) line[n++] = c;
+                else over = 1;
+                continue;
+            }
+            if (over || !store_line(line, n)) ++passed;
+            n = 0;
+            over = 0;
         }
-        if (!fine) {                                                                // a line the base did not write: the rest is not read
-            op1f_log(2, LOG_FILE, 16, "engine: %s holds a line the base cannot read: its sounds are written again where they are missing", STORE_PATH);
-            return;
-        }
-        for (u32 c = 0; c < (u32)NAME; ++c) k.name[c] = c < len ? file_text[at + c] : 0;
-        at += len + 1u;
-        if (!plain_name(k.name, NAME)) continue;
-        kept[kept_count++] = k;
     }
+    STOCK_CLOSE(handle);
+    if (n != 0 || cut) ++passed;                                                    // the end missing
+    if (passed)
+        op1f_log(2, LOG_FILE, 16, "engine: %s holds %u line(s) the base cannot read, passed over: the sounds of an engine named there are written once more where they are missing",
+                 STORE_PATH, passed);
 }
 
 static Kept* kept_of(const char* name) {
@@ -2498,7 +2534,7 @@ static Kept* kept_of(const char* name) {
     return k;
 }
 
-// The store written whole: answers 1 when it landed.
+// The store written whole: answers the write's answer, below 0 when it did not land.
 static int store_write() {
     u32 at = 0;
     for (u32 i = 0; i < kept_count; ++i) {
@@ -2515,9 +2551,8 @@ static int store_write() {
         at = put(file_text, at, STORE_MOST + 1u, "\n");
     }
     int answer = op1f_folders_write_base(STORE_PATH, file_text, at);
-    if (answer < 0) return 0;
-    store_dirty = 0;
-    return 1;
+    if (answer >= 0) store_dirty = 0;
+    return answer;
 }
 
 // A sound's text held to what the unit's own synth sounds hold (module/build_r6_card.h, Op1fSound): 0 when it is one the
@@ -3068,6 +3103,19 @@ static void adopt_list(const Engine* e) {
     STOCK_DIR_CLOSE(dir);
 }
 
+// Base 86 (#307): 1 when the folder (no ending slash) lists nothing but "." and "..". One it cannot open is not empty.
+static int folder_empty(const char* path) {
+    void* dir = STOCK_DIR_OPEN(path);
+    if (dir == 0) return 0;
+    int empty = 1;
+    for (const char* entry; empty && (entry = (const char*)STOCK_DIR_NEXT(dir)) != 0;) {
+        const char* name = entry + DIR_NAME_AT;
+        if (!(name[0] == '.' && (name[1] == 0 || (name[1] == '.' && name[2] == 0)))) empty = 0;
+    }
+    STOCK_DIR_CLOSE(dir);
+    return empty;
+}
+
 // 1 when the `n` bytes of `text` hold `"op1f_engine": "<the engine's name>"` anywhere.
 static int names_engine(const Engine* e, const char* text, u32 n) {
     char member[MEMBER_TEXT];
@@ -3207,14 +3255,72 @@ static void record_step() {
     record_end(k);
 }
 
+// Base 86 (#307): the store's write tried three times, then no more this start, with a line, so that it holds up no other
+// engine; the next start tries again. What the store could not say is not acted on:
+//   - a folder the base has not made (none there, an empty one, the owner's) gets nothing before a write of the store
+//     has landed in this start, its mark in it (store_first). When none lands the mark is taken back, its room given
+//     back, and the engine waits for the next start: no folder of the base's without its mark, and no sound written
+//     that a store which never lands would bring back at each start
+//   - a folder the base made goes on without the store: its record holds the version once its sounds are there, and the
+//     next start takes the version from it (version_from_record), so that a sound deleted since does not come back
+enum { STORE_TRIES = 3 };
+static u32 store_failures;                             // the failed tries of the write at hand; STORE_TRIES: given up for this start
+static u32 store_waits, store_room;                    // the engine's number + 1 that waits for the write, 0 for none, and its room
+
+static void store_leave(u32 k, u32 taken) {
+    room_taken -= taken;
+    settled[k] = 1;
+}
+
+static void store_step() {
+    int answer = store_write();
+    if (answer >= 0) {
+        store_failures = 0;
+        store_waits = 0;
+        return;
+    }
+    if (answer == OP1F_NOT_NOW || ++store_failures < (u32)STORE_TRIES) return;      // the disk mode came: no try
+    if (store_waits) {
+        Kept* st = kept_of(engines[store_waits - 1u].name);
+        if (st) st->made = 0;
+        store_leave(store_waits - 1u, store_room);
+        store_waits = 0;
+    }
+    op1f_log(2, LOG_FILE, 29, "engine: %s could not be written (%d): tried again at the next start, and an engine whose folder the base has not made writes no sounds until then",
+             STORE_PATH, answer);
+}
+
+// Engine `k`, whose folder the base has not made and which was given the room of `taken` sounds, waits for the store.
+static void store_first(u32 k, Kept* st, int ours, u32 taken) {
+    if (store_failures >= (u32)STORE_TRIES) {
+        store_leave(k, taken);
+        return;
+    }
+    if (ours) st->made = 1;
+    store_waits = k + 1u;
+    store_room = taken;
+    store_dirty = 1;
+}
+
+// A folder the base made, the store at another version and the record at the pack's: this version's sounds were all
+// there once and the store could not be written then. Looked at once a start, one file read.
+static void version_from_record(const Engine* e, Kept* st) {
+    u32 version = 0, first = 0;
+    if (!st->made || st->version == e->version || !record_read(e, &version, &first) || version != e->version) return;
+    st->version = version;
+    store_dirty = 1;
+}
+
 // At most one file a frame, after the first frame, never while the disk mode is open: for the next engine whose pack's
 // version has not all its sounds in its folder, the folder made, or one missing sound written; R36: once they are all
-// there and the base made the folder, a step of its record, the record's steps alone until it ends.
+// there and the base made the folder, a step of its record, the record's steps alone until it ends. The version is in the
+// store once they are all there, whoever made the folder: a sound the owner deletes after that is written again only
+// when the pack's version changes, never at the next start.
 static void sounds_frame() {
     u32 n = op1f_engines_registered;
     if (n == 0 || RD32(DISK_OPEN) != 0) return;
-    if (store_dirty) {
-        store_write();
+    if (store_dirty && store_failures < (u32)STORE_TRIES) {
+        store_step();
         return;
     }
     if (record.engine) {                                                            // R36: a record being made goes on, a step a frame
@@ -3232,7 +3338,9 @@ static void sounds_frame() {
         if (e->table->sounds == 0 || sound_failures[k] >= 3u || room[k] == (u32)ROOM_REFUSED) { settled[k] = 1; continue; }
         if (e->sounds_checked == 0) {                                               // base 46: one engine's sounds checked a frame
             check_sounds(e);
-            if (e->sounds_checked != 1u) settled[k] = 1;
+            Kept* line = e->sounds_checked == 1u ? kept_of(e->name) : 0;
+            if (line == 0) settled[k] = 1;
+            else version_from_record(e, line);
             return;
         }
         if (e->sounds_checked != 1u) { settled[k] = 1; continue; }
@@ -3247,22 +3355,18 @@ static void sounds_frame() {
         char folder[PATH];
         folder_path(folder, e, 0);
         int there = STOCK_IS_FOLDER(folder);
-        if (there && !st->made) {                                                   // a folder of the owner's: never touched
-            settled[k] = 1;                                                         // base 46: said once, then passed by for the start
-            op1f_log(2, LOG_FILE, 17, "engine: '%s' writes no sounds: the folder synth_presets/%s is not one the base made", e->name, e->name);
-            continue;
-        }
+        // Base 86 (#307): a folder the base did not make (an older pack's, the owner's) stays unmarked, so never hidden
+        // from the sound list, and gets only the sounds it is missing, the room weighed for those alone. One with nothing
+        // in it counts as gone, the base's: looked at once, in the frame that gives the room, before the first sound. The
+        // store says so before the folder is made or a sound is written.
         if (room[k] == 0) {                                                         // R6d: the room weighed first, once a start, a frame of its own
-            weigh_room(k, there);
+            u32 before = room_taken;
+            if (weigh_room(k, there) && room[k] == (u32)ROOM_GIVEN && !st->made) store_first(k, st, !there || folder_empty(folder), room_taken - before);
             return;
         }
         if (room[k] != (u32)ROOM_GIVEN) continue;                                   // no room: nothing of this engine's this start
         if (!there) {
-            if (!st->made) {                                                        // the store says the folder is the base's before it is made
-                st->made = 1;
-                store_dirty = 1;
-                return;
-            }
+            if (!st->made) { settled[k] = 1; continue; }                            // taken away since the room was given: the next start's
             char made[PATH];
             folder_path(made, e, 1);
             if (!STOCK_MAKE_FOLDERS(made) || !STOCK_IS_FOLDER(folder)) {

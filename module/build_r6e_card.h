@@ -591,7 +591,7 @@ enum { OP1F_SHOWN_UP = 1, OP1F_SHOWN_OFF = 2, OP1F_SHOWN_COVERED = 4 };
 struct Op1fKindHead { unsigned bytes; char name[OP1F_KIND_NAME]; unsigned flags; void (*shown)(unsigned where, unsigned how); };   // 28 bytes
 
 // A sequencer's flags.
-//   OP1F_SEQ_SYNTH_ONLY  not in the drum's list
+//   OP1F_SEQ_SYNTH_ONLY  not in the drum's list. One for the drum only says so in a word of its own, not here (base 86)
 //   OP1F_SEQ_ALL_MIDI    MIDI notes beyond the keyboard's two octaves come to `key` too. Without it such a note is
 //                        dropped while this sequencer is on, as with those of the firmware's own that do not take them
 enum { OP1F_SEQ_SYNTH_ONLY = 1, OP1F_SEQ_ALL_MIDI = 2 };
@@ -3820,7 +3820,7 @@ extern "C" const Op1fSequencer* op1f_seq_other(const Op1fCard* card, unsigned wh
 // host plays the key on itself and no up comes to the guest, as with a chosen sequencer), 0 for the other two and for
 // a guest without that function; or less than 0, and the guest is not called:
 //   OP1F_BAD_NAME  `guest` is no table op1f_seq_other answers this card; no sink; a host above 1, or the drum for a
-//                  sequencer for the synth only; no `now` or `event`
+//                  sequencer for the synth only, or the synth for one for the drum only (base 86); no `now` or `event`
 //   OP1F_NOT_NOW   not from inside this card's own tick, key, run, octave or input function
 //   OP1F_BUSY      the guest is the chosen sequencer of the synth or the drum, or in another hosted call now; or two hosted
 //                  calls are running already (a host whose sink hosts another guest, a train of hosted cars: at most two levels
@@ -4013,8 +4013,30 @@ extern "C" int op1f_tape_undo_part(const Op1fCard* card, const Op1fTapeUndoPart*
 // own file is the pack's. A pack that also runs on an older base takes the name as an optional (weak) one.
 extern "C" void op1f_tape_unsaved(const Op1fCard* card, int place, int unsaved) OP1F_NAMED("op1f_tape_unsaved");
 
+// Base 86: a sequencer for the drum only (module/build_r6_seq.cpp). Up to here every word is the earlier bases' (base
+// 84's a tape not saved last); this part only adds behind it. No new level, kind of ask or mark.
+//
+// A sequencer is for the synth and the drum, unless it says otherwise: for the synth only by its head's flag
+// OP1F_SEQ_SYNTH_ONLY (level 5), or for the drum only by the flag OP1F_SEQ_DRUM_ONLY in the word `more` behind its label.
+//
+// The rules:
+//   1. One for the drum only is in the drum's list of sequencers and not in the synth's, and the synth never plays it: a
+//      synth that was set to it before starts with the unit's own `endless`, with a line. The drum's choice stays.
+//   2. The word stands behind the label (base 82): a table that carries it carries the label's sixteen bytes too, 0 for
+//      none, and its head's `bytes` is OP1F_SEQUENCER_MORE_BYTES or more. It is not one of the head's flags, for a base
+//      leaves aside a sequencer with a flag it does not know: a base before 86 never reads the word, and shows the
+//      sequencer in both lists. A bit of `more` a base does not know changes nothing.
+//   3. A table that says both, the synth only and the drum only, is for the synth only.
+//   4. A host pack may play one for the drum only on the drum and not on the synth (op1f_guest_tick, _key and _run answer
+//      OP1F_BAD_NAME there), as it may play one for the synth only on the synth alone.
+enum { OP1F_SEQUENCER_MORE_AT = 64, OP1F_SEQUENCER_MORE_BYTES = 68 };
+enum { OP1F_SEQ_DRUM_ONLY = 1 };                                                               // a flag of the word `more`
+struct Op1fSequencerMore { Op1fSequencerLabelled labelled; unsigned more; };                   // 68 bytes
+static_assert(sizeof(Op1fSequencerMore) == OP1F_SEQUENCER_MORE_BYTES && OP1F_PLACE_IN(Op1fSequencerMore, more) == OP1F_SEQUENCER_MORE_AT,
+              "the word stands behind the label");
+
 // Base 87: the tape's controls for a pack (module/build_b87_tape_controls.cpp). Up to here every word is the earlier
-// bases' (a tape not saved last); this part only adds behind it. No new level or kind of ask.
+// bases' (base 86's a sequencer for the drum only last); this part only adds behind it. No new level or kind of ask.
 //
 // A pack works the tape as the owner's hands do: it sends the tape to a place, sets the loop's ends and switches the loop
 // on or off, ends a recording while the tape plays on, and stops the tape. It may do so with whatever the owner or another
@@ -4046,9 +4068,9 @@ extern "C" void op1f_tape_unsaved(const Op1fCard* card, int place, int unsaved) 
 //      recording runs on and ends when the tape comes there, forward or backwards, over the loop's return too. The unit
 //      records in blocks of 64 frames, 1.5 ms: the end lies mostly less than one block before the place, now and then
 //      between one and two, and not past it (a faster tape has longer blocks: 128 frames at double speed). The state tells
-//      the exact frame. Take it a tenth of a second ahead or more: one taken in the
-//      last three blocks, or run while the unit is at other work, ends late, and in a running loop a place that has just
-//      gone by is the next pass's. OP1F_TAPE_HERE: a few milliseconds after the ask.
+//      the exact frame. Take it a tenth of a second ahead or more: one taken in the last three blocks, or run while the
+//      unit is at other work, ends late, and in a running loop a place that has just gone by is the next pass's.
+//      OP1F_TAPE_HERE: a few milliseconds after the ask.
 //      The tape's sound goes on without a gap. A recording that counts in has not begun: OP1F_TAPE_CONTROL_NOT_RECORDING
 //      for OP1F_TAPE_HERE, while one with a place waits.
 //   6. OP1F_TAPE_STOP: the tape stops as with the STOP key, playing, recording or counting in, a recording ended with it.
