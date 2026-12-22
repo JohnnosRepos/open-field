@@ -24,6 +24,8 @@ import {
   NAMES, PACK_FOLDER, makePlan, checkAfter, compareListings, normalRows, padBytes, padName, packOrder, packNameProblem,
   prepare, readHelper, packNames, checkFolder, sha256,
 } from "./install.mjs";
+import { paperPacks, paperPart, withoutPictures, paperWords, inTurns, paperDay } from "./paper.mjs";
+import { readRows } from "./packs-live.mjs";
 import { analyzeListing, fileTnodes, placement, recommendPad, mountEndFor, plainBuffer, bootloaderVersion, SEEN_RESTS, PLACES, nextPlace } from "./placement.mjs";
 import { RAW, NOTICE, readListing, listingNote, LISTING_READING, LISTING_MISSING, rawLink, fileName, withNeeds, neededBy, download, knownVersions, packFacts, checkFollowed, resolveFollowed, pictureOf, pictureLink, downloadPicture, checkPickedFile,
   CHANGES_MOST, CHANGE_ITEMS_MOST, CHANGE_ITEM_LONGEST, CHANGES_LARGEST, readChanges, changesOf, changesPath, changesLink, downloadChanges, changesSince, changeDate,
@@ -793,6 +795,57 @@ async function selfChecks() {
     ["a unit's manual that is not UTF-8 is refused", answer(Uint8Array.from([0x23, 0xff, 0x0a])), /the manual is not UTF-8 text/],
     ["a unit's manual the host does not give is refused", answer(json("# x"), 404), /the manual the download answered 404/],
   ]) await downloadUnitManual(unitManualed, get).then(() => check(what, false), (err) => check(what, words.test(err.message) && err.message.startsWith("veff: "), err.message));
+
+  // the manuals of the packs on the unit as one document for paper (paper.mjs), on a made-up listing and unit
+  {
+    const SHA = (c) => c.repeat(64), on173 = 0x1AEB34D1;
+    const listedPack = (id, category, digit, more = {}) => ({ id, author: "someone", status: "listed", categories: [category], description: "made up: " + id, repository: "https://github.com/someone/" + id.replace(/ /g, "-").toLowerCase(),
+      commit: SHA(digit).slice(0, 40), path: id + ".pack", sha256: SHA(digit), bytes: 1000, version: 2, firmware: "1.7.3", places: 0, needs: [], folders: [], ...more });
+    const manual = { manual: { path: "manual.md" } };
+    const list = readListing({ categories: { tape: "tape", effects: "effects", looks: "screens and looks", tools: "tools" }, packs: [
+      { id: "base", author: "open-field", status: "bundled" },
+      listedPack("zebra", "tape", "1", manual), listedPack("wool", "effects", "2"), listedPack("Apple", "tape", "3", manual), listedPack("mist", "tape", "4"),
+      listedPack("absent", "tape", "5", manual), listedPack("bell", "tools", "6", { ...manual, categories: ["tools", "tape"] }), listedPack("cloth", "effects", "7", manual),
+    ] }, "1.7.3");
+    const file = (name, digit, version = 2, isPack = true) => ({ name, size: 1000, sha256: digit && SHA(digit), isPack, headerVersion: version, headerName: name.replace(/\.pack$/, ""), headerOsId: on173 });
+    const unitWith = (...files) => readRows({ listing: list, base: { sha256: SHA("b"), size: 1000, version: 85, release: "0.56" },
+      unit: { hello: { baseVersion: 85, release: "0.56", osId: on173 }, files: [file("base.pack", "b", 85), ...files] } });
+    const doc = paperPacks(list, unitWith(file("wool.pack", "2"), file("zebra.pack", "1"), file("my own.pack", "a", 4), file("Apple.pack", "9", 1), file("bell.pack", "6"), file("cloth.pack", "7"), file("Another.pack", null, null),
+      file("mist.pack", "4"), file("too long a name for the loader.pack", null, null, false)));
+    check("paper: the packs on the unit alone, by category as the listing has them, then a to z, numbered through",
+      J(doc.groups.map((g) => [g.label, g.packs.map((x) => x.n + " " + x.entry.id)])) === J([["tape", ["1 Apple", "2 mist", "3 zebra"]], ["effects", ["4 cloth", "5 wool"]], ["tools", ["6 bell"]]]), J(doc.groups.map((g) => g.packs.map((x) => x.entry.id))));
+    const flat = doc.groups.flatMap((g) => g.packs), at = (id) => flat.find((x) => x.entry.id === id);
+    check("paper: base.pack is in no part of it, nor a file the loader leaves out", !flat.some((x) => x.entry.id === "base") && doc.others.every((o) => !/^base|too long/.test(o.name)));
+    check("paper: the packs not in the listing are named after the others, a to z, with the version their file says", J(doc.others) === J([{ name: "Another", words: "" }, { name: "my own", words: "v4" }]), J(doc.others));
+    check("paper: a pack's version on the unit, and the newest when it is older", at("zebra").version === "v2" && at("Apple").version === "v1, v2 is out", at("Apple").version);
+    check("paper: which packs name a manual", flat.filter((x) => x.manual).map((x) => x.entry.id).join() === "Apple,zebra,cloth,bell");
+    check("paper: a unit with no pack but the base has nothing in it", J(paperPacks(list, unitWith())) === J({ groups: [], others: [] }));
+
+    // each pack's part: its manual, or a short entry
+    const said = readManual("lead\n\n![a](a.png)\n\n## One\n\ntext\n\n![b](b.png)\n\n## Two\n\n![the page](c.png)\n", "manual.md");
+    check("paper: a pack with a manual has its tree as it was read", paperPart(at("zebra"), said, false).tree === said);
+    check("paper: a pack with no manual has a short entry, with nothing to say of it", J(paperPart(at("wool"), undefined, false)) === J({ short: "" }));
+    check("paper: a manual that could not be read is a short entry that says so", /couldn't be read/.test(paperPart(at("zebra"), new Error("made up"), false).short) && /couldn't be read/.test(paperPart(at("zebra"), undefined, true).short));
+    check("paper: a manual with nothing in it is a short entry", J(paperPart(at("zebra"), readManual("# only a title"), false)) === J({ short: "" }));
+    const bare = paperPart(at("zebra"), said, true).tree;
+    check("paper: text only leaves every picture out, and a card of pictures alone keeps their words", J(bare) === J(withoutPictures(said)) && !J(bare).includes('"pic"') && bare.pictures.length === 0 && bare.lead.length === 1 &&
+      J(bare.cards) === J([{ title: "One", blocks: [{ kind: "p", runs: [T("text")] }] }, { title: "Two", blocks: [{ kind: "p", runs: [{ t: "i", text: "the page" }] }] }]) && said.pictures.length === 3, J(bare));
+
+    check("paper: what is ready, in words", paperWords(32, 11, []) === "Ready: 32 manuals, and a short entry for 11 other packs." && paperWords(1, 0, []) === "Ready: 1 manual." && paperWords(2, 1, []) === "Ready: 2 manuals, and a short entry for 1 other pack.");
+    check("paper: the manuals not read are named, the first few of many", paperWords(3, 2, ["a", "b"]) === "Ready: 3 manuals, and a short entry for 2 other packs. These manuals couldn't be read just now: a, b." &&
+      paperWords(3, 9, [..."abcdefgh"]).endsWith("just now: a, b, c, d, e, f and 2 more.") && /^None of the manuals could be read/.test(paperWords(0, 5, ["a"])));
+
+    // the downloads: a few at a time, one that fails stopping nothing, none begun once the panel is closed
+    const trees = new Map(), steps = [];
+    let running = 0, most = 0;
+    await inTurns([1, 2, 3, 4, 5], async (n) => { most = Math.max(most, ++running); await null; running--; if (n === 2) throw new Error("made up: no answer"); trees.set(n, "read"); }, { atOnce: 2, onStep: (n) => steps.push(n) });
+    check("paper: a manual that fails stops no other, and each is counted once it has ended", [...trees.keys()].sort().join() === "1,3,4,5" && steps.join() === "1,2,3,4,5" && most === 2, steps.join() + " " + most);
+    let begun = 0, open = true;
+    await inTurns([1, 2, 3, 4], async () => { begun++; open = false; }, { atOnce: 1, alive: () => open });
+    await inTurns([], () => { begun = 9; });
+    check("paper: nothing more is asked for once it is closed", begun === 1, String(begun));
+    check("paper: the day, in words and in the PDF's name", J(paperDay(new Date(2026, 0, 5))) === J({ words: "5 jan 2026", file: "open-field manuals 2026-01-05" }));
+  }
 
   // the page shows a pack's picture: its image is loaded at once (Chromium never loads a lazy image outside the page),
   // and a pack with none shows the one parcel, no drawing per category
