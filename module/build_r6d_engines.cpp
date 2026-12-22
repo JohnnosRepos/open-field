@@ -2436,7 +2436,8 @@ extern "C" unsigned op1f_engines_ride(unsigned slot, unsigned* card, unsigned* a
 // The store user/pf/.engines: for each engine whose sounds the base has written, a line "VERSION MADE NAME": the pack's
 // version (in hexadecimal) whose sounds are all in the folder, and 1 when the base made the folder. Read at the first
 // frame; written whole through the folders unit (never while the disk mode is open). Lines of engines that are away
-// are kept as they were.
+// are kept as they were. Base 86 (#307): a line that cannot be read is passed over and the ones after it count; the
+// store written next holds every line that read.
 struct Kept { u32 version, made; char name[NAME]; };
 static Kept kept[STORE_LINES];
 static u32 kept_count;
@@ -2452,39 +2453,74 @@ static int hex_digit(char c, u32* d) {
     return 0;
 }
 
+// Base 86 (#307): one line of the store, its `n` characters without the newline: 1 when it reads, its engine then held;
+// 0 for a line the base did not write. A name's first line counts. More lines than the store holds: the line of an
+// engine registered at this start takes the place of the last one of an engine that is not, so that no engine of this
+// start begins anew for the store's length (it holds two lines for each of the most a start registers).
+static int store_line(const char* text, u32 n) {
+    Kept k;
+    u32 at = 0, d = 0;
+    k.version = 0;
+    while (at < n && at < 8u && hex_digit(text[at], &d)) k.version = (k.version << 4) | d, ++at;
+    if (at == 0 || at + 3u >= n || text[at] != ' ' || (text[at + 1] != '0' && text[at + 1] != '1') || text[at + 2] != ' ') return 0;
+    k.made = text[at + 1] == '1' ? 1u : 0u;
+    at += 3u;
+    u32 len = n - at;
+    if (len >= (u32)NAME) return 0;
+    for (u32 c = 0; c < (u32)NAME; ++c) {
+        if (c < len && text[at + c] == 0) return 0;                                 // a zero inside would end the name early
+        k.name[c] = c < len ? text[at + c] : 0;
+    }
+    if (!plain_name(k.name, NAME)) return 0;
+    for (u32 i = 0; i < kept_count; ++i)
+        if (same_text(kept[i].name, k.name, NAME)) return 1;
+    if (kept_count < (u32)STORE_LINES) {
+        kept[kept_count++] = k;
+        return 1;
+    }
+    if (!registered_named(k.name)) return 1;
+    for (u32 i = kept_count; i-- != 0u;)
+        if (!registered_named(kept[i].name)) {
+            kept[i] = k;
+            break;
+        }
+    return 1;
+}
+
+// The store read in pieces, line by line, so that its length and a line's do not matter: a line too long is passed over
+// to its end, and a last line with no newline is one cut short, its name not to be trusted. At most
+// OP1F_STORE_READ_MOST bytes, far more than the base writes.
 static void store_read() {
     kept_count = 0;
     int size = STOCK_FILE_SIZE(STORE_PATH);
-    if (size <= 0 || size > (int)STORE_MOST) return;
+    if (size <= 0) return;
     int handle = STOCK_OPEN(STORE_PATH, READ_MODE);
     if (handle < 0) return;
-    int got = STOCK_READ(file_text, 1, (u32)size, handle);
-    STOCK_CLOSE(handle);
-    if (got != size) return;
-    file_text[size] = 0;
-    u32 at = 0;
-    while (file_text[at] && kept_count < (u32)STORE_LINES) {
-        Kept k;
-        u32 d = 0, digits = 0;
-        k.version = 0;
-        while (hex_digit(file_text[at], &d) && digits < 8u) k.version = (k.version << 4) | d, ++at, ++digits;
-        int fine = digits != 0 && file_text[at] == ' ' && (file_text[at + 1] == '0' || file_text[at + 1] == '1') && file_text[at + 2] == ' ';
-        u32 len = 0;
-        if (fine) {
-            k.made = file_text[at + 1] == '1' ? 1u : 0u;
-            at += 3;
-            while (file_text[at + len] && file_text[at + len] != '\n' && len < (u32)NAME) ++len;
-            fine = len != 0 && len < (u32)NAME && file_text[at + len] == '\n';
+    char line[LINE_MOST];
+    u32 left = (u32)size < (u32)OP1F_STORE_READ_MOST ? (u32)size : (u32)OP1F_STORE_READ_MOST;
+    u32 cut = (u32)size > left ? 1u : 0u, n = 0, over = 0, passed = 0;
+    while (left != 0) {
+        u32 ask = left < (u32)STORE_MOST ? left : (u32)STORE_MOST;
+        int got = STOCK_READ(file_text, 1, ask, handle);
+        if (got <= 0 || (u32)got > ask) { cut = 1; break; }
+        left -= (u32)got;
+        for (u32 i = 0; i < (u32)got; ++i) {
+            char c = file_text[i];
+            if (c != '\n') {
+                if (n < (u32)LINE_MOST - 1u) line[n++] = c;
+                else over = 1;
+                continue;
+            }
+            if (over || !store_line(line, n)) ++passed;
+            n = 0;
+            over = 0;
         }
-        if (!fine) {                                                                // a line the base did not write: the rest is not read
-            op1f_log(2, LOG_FILE, 16, "engine: %s holds a line the base cannot read: its sounds are written again where they are missing", STORE_PATH);
-            return;
-        }
-        for (u32 c = 0; c < (u32)NAME; ++c) k.name[c] = c < len ? file_text[at + c] : 0;
-        at += len + 1u;
-        if (!plain_name(k.name, NAME)) continue;
-        kept[kept_count++] = k;
     }
+    STOCK_CLOSE(handle);
+    if (n != 0 || cut) ++passed;                                                    // the end missing
+    if (passed)
+        op1f_log(2, LOG_FILE, 16, "engine: %s holds %u line(s) the base cannot read, passed over: the sounds of an engine named there are written once more where they are missing",
+                 STORE_PATH, passed);
 }
 
 static Kept* kept_of(const char* name) {
@@ -3068,7 +3104,7 @@ static void adopt_list(const Engine* e) {
     STOCK_DIR_CLOSE(dir);
 }
 
-// Base 76h (#307): 1 when the folder (no ending slash) lists nothing but "." and "..". One it cannot open is not empty.
+// Base 86 (#307): 1 when the folder (no ending slash) lists nothing but "." and "..". One it cannot open is not empty.
 static int folder_empty(const char* path) {
     void* dir = STOCK_DIR_OPEN(path);
     if (dir == 0) return 0;
@@ -3222,7 +3258,9 @@ static void record_step() {
 
 // At most one file a frame, after the first frame, never while the disk mode is open: for the next engine whose pack's
 // version has not all its sounds in its folder, the folder made, or one missing sound written; R36: once they are all
-// there and the base made the folder, a step of its record, the record's steps alone until it ends.
+// there and the base made the folder, a step of its record, the record's steps alone until it ends. The version is in the
+// store once they are all there, whoever made the folder: a sound the owner deletes after that is written again only
+// when the pack's version changes, never at the next start.
 static void sounds_frame() {
     u32 n = op1f_engines_registered;
     if (n == 0 || RD32(DISK_OPEN) != 0) return;
@@ -3260,15 +3298,14 @@ static void sounds_frame() {
         char folder[PATH];
         folder_path(folder, e, 0);
         int there = STOCK_IS_FOLDER(folder);
-        // Base 76h (#307): a folder the base did not make (an older pack's, the owner's) stays unmarked, so never hidden
-        // from the sound list, and gets only the sounds it is missing. One with nothing in it counts as gone: the base's.
-        if (there && !st->made && room[k] == 0 && folder_empty(folder)) {
-            st->made = 1;
-            store_dirty = 1;
-            return;
-        }
+        // Base 86 (#307): a folder the base did not make (an older pack's, the owner's) stays unmarked, so never hidden
+        // from the sound list, and gets only the sounds it is missing, the room weighed for those alone. One with nothing
+        // in it counts as gone, the base's: looked at once, in the frame that gives the room, before the first sound.
         if (room[k] == 0) {                                                         // R6d: the room weighed first, once a start, a frame of its own
-            weigh_room(k, there);
+            if (weigh_room(k, there) && room[k] == (u32)ROOM_GIVEN && there && !st->made && folder_empty(folder)) {
+                st->made = 1;
+                store_dirty = 1;
+            }
             return;
         }
         if (room[k] != (u32)ROOM_GIVEN) continue;                                   // no room: nothing of this engine's this start
