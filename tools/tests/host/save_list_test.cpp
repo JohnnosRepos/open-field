@@ -197,6 +197,7 @@ static int line_is(const char* words) { return said == 1 && strcmp(lines[0], wor
 
 static void one_joins() { join(); }
 static void one_leaves() { leave(); }
+static void the_last_leaves() { leave(); --joined; }              // and the next to join has its number
 static void one_leaves_one_joins() { leave(); --joined; join(); }
 static void three_join() { join(); join(); join(); }              // the list of 92 of 94 moves by itself
 static void worker_wakes() { save_begins(); }
@@ -341,8 +342,8 @@ int main() {
     check(stays && moved(92, 140) && said == 1, "a thread above ready at each look: every block given back, done once none is");
 
     start(92, 94);
-    for (int i = 0; i < 37000; ++i) { u.meanwhile = entries_now() > 92 ? one_leaves : one_joins; frames(1); }
-    check(u.first == (u32)BLOCKS && in_order() && u.taken == 1161 && u.given == 1161 && line_is("save list: no quiet moment in 36000 frames: left as it is, 92 of 94"),
+    for (int i = 0; i < 37000; ++i) { u.meanwhile = entries_now() > 92 ? the_last_leaves : one_joins; frames(1); }
+    check(u.first == (u32)BLOCKS && in_order() && u.taken == 1161 && u.given == 1161 && line_is("save list: no quiet moment in 36000 frames: left as it is, 93 of 94"),
           "a list that changes every time: every block given back, and given up after 36000 frames");
 
     start(92, 94);
