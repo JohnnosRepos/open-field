@@ -86,6 +86,9 @@ CHECKS = [
     "line: one when a walk's result changes",
     "line: a frame during a walk says nothing, the next after it says the walk's",
     "line: the widest under 260 with the logger's prefix",
+    # an owner's folder (#307)
+    "empty folder: an owner's folder with nothing in it gets every sound",
+    "empty folder: an owner's folder with a file in it stays untouched, line 17 said",
 ]
 
 

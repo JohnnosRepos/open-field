@@ -3068,6 +3068,19 @@ static void adopt_list(const Engine* e) {
     STOCK_DIR_CLOSE(dir);
 }
 
+// Base 76h (#307): 1 when the folder (no ending slash) lists nothing but "." and "..". One it cannot open is not empty.
+static int folder_empty(const char* path) {
+    void* dir = STOCK_DIR_OPEN(path);
+    if (dir == 0) return 0;
+    int empty = 1;
+    for (const char* entry; empty && (entry = (const char*)STOCK_DIR_NEXT(dir)) != 0;) {
+        const char* name = entry + DIR_NAME_AT;
+        if (!(name[0] == '.' && (name[1] == 0 || (name[1] == '.' && name[2] == 0)))) empty = 0;
+    }
+    STOCK_DIR_CLOSE(dir);
+    return empty;
+}
+
 // 1 when the `n` bytes of `text` hold `"op1f_engine": "<the engine's name>"` anywhere.
 static int names_engine(const Engine* e, const char* text, u32 n) {
     char member[MEMBER_TEXT];
@@ -3248,9 +3261,14 @@ static void sounds_frame() {
         folder_path(folder, e, 0);
         int there = STOCK_IS_FOLDER(folder);
         if (there && !st->made) {                                                   // a folder of the owner's: never touched
+            if (folder_empty(folder)) {                                             // base 76h (#307): one with nothing in it counts as gone
+                st->made = 1;
+                store_dirty = 1;
+                return;
+            }
             settled[k] = 1;                                                         // base 46: said once, then passed by for the start
             op1f_log(2, LOG_FILE, 17, "engine: '%s' writes no sounds: the folder synth_presets/%s is not one the base made", e->name, e->name);
-            continue;
+            return;                                                                 // the folder listed: this frame's one
         }
         if (room[k] == 0) {                                                         // R6d: the room weighed first, once a start, a frame of its own
             weigh_room(k, there);

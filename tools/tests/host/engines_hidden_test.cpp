@@ -1173,6 +1173,32 @@ static void the_widest_line() {
     check("walk: every folder and file closed", listings_open == 0 && files_open.empty());
 }
 
+// Base 76h (#307): an owner's folder with nothing in it counts as gone, its sounds written; one with a file stays untouched.
+static void the_emptied_folder() {
+    set_sound(0, "soft pad", "{\"type\": \"dsynth\", \"knobs\": [1, 2, 3, 4, 5, 6, 7, 8]}");
+    set_sound(1, "with-member", "{\"op1f_engine\": \"bows\", \"type\": \"dsynth\", \"knobs\": [8, 7, 6, 5, 4, 3, 2, 1]}");
+    set_sound(2, "spaced_one", "{\"type\": \"dsynth\", \"knobs\": [0, 0, 0, 0, 32767, 32767, 32767, 32767]}");
+    now_case = "an owner's emptied folder";
+    fresh_disk();
+    make_folder("user/synth_presets/bows");
+    engines_start("bows", 0x2a, 3, 1);
+    frames(40);
+    bool all = true;
+    for (unsigned i = 0; i < 3; ++i) all = all && disk.count(sound_path_of("bows", pack_sounds[i].name));
+    check("empty folder: an owner's folder with nothing in it gets every sound", all);
+
+    now_case = "an owner's folder with one file";
+    fresh_disk();
+    put_file("user/synth_presets/bows/mine.json", "{}");
+    engine_lines.clear();
+    engines_start("bows", 0x2a, 3, 1);
+    frames(40);
+    bool none = true, said = false;
+    for (unsigned i = 0; i < 3; ++i) none = none && !disk.count(sound_path_of("bows", pack_sounds[i].name));
+    for (const auto& l : engine_lines) said = said || l.find("is not one the base made") != std::string::npos;
+    check("empty folder: an owner's folder with a file in it stays untouched, line 17 said", none && said);
+}
+
 int main() {
     check("the harness's CRC-32 is zlib's", zlib_crc("123456789") == 0xcbf43926u);
     check("one counter word for both units: 0x08023a84",
@@ -1182,6 +1208,7 @@ int main() {
     the_walk();
     the_walk_with_no_candidate();
     the_widest_line();
+    the_emptied_folder();
 
     unsigned failed = 0;
     for (const auto& n : named_order) {
