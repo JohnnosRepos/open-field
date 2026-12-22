@@ -59,7 +59,7 @@ static std::string shortened(const std::string& name) {
     for (int letters = 0; letters < 12 && at < name.size(); ++letters) {
         unsigned char c = (unsigned char)name[at];
         size_t n = c < 0x80 ? 1 : (c & 0xe0) == 0xc0 ? 2 : (c & 0xf0) == 0xe0 ? 3 : (c & 0xf8) == 0xf0 ? 4 : 1;
-        if (n == 1 && c >= 0x80) { s += '?'; ++at; continue; }
+        if (n == 1 && (c >= 0x80 || c < 0x20)) { s += '?'; ++at; continue; }
         for (size_t i = 0; i < n && at < name.size(); ++i, ++at) s += name[at] >= 'A' && name[at] <= 'Z' ? (char)(name[at] + 32) : name[at];
     }
     return s;
@@ -266,7 +266,7 @@ int main() {
     done("a folder made with a name a tape has: a number behind it, and with no place free no folder");
 
     fresh({ "tape1", "abc?" });
-    { Folder f = folder("tape1"); renamed(f, "abc\xff"); HOLD(labels[0] == "tape1"); renamed(f, "\xc3\xa9T\xc3\xa9 \xc3\xa9T\xc3\xa9 \xc3\xa9T\xc3\xa9 \xc3\xa9T\xc3\xa9"); HOLD(labels[0] == "\xc3\xa9t\xc3\xa9 \xc3\xa9t\xc3\xa9 \xc3\xa9t\xc3\xa9 ");
+    { Folder f = folder("tape1"); renamed(f, "abc\xff"); HOLD(labels[0] == "tape1"); renamed(f, "abc\x01"); HOLD(labels[0] == "tape1"); renamed(f, "\xc3\xa9T\xc3\xa9 \xc3\xa9T\xc3\xa9 \xc3\xa9T\xc3\xa9 \xc3\xa9T\xc3\xa9"); HOLD(labels[0] == "\xc3\xa9t\xc3\xa9 \xc3\xa9t\xc3\xa9 \xc3\xa9t\xc3\xa9 ");
       labels[1] = labels[0]; labels[0] = f.holds = "tape1"; renamed(f, "\xc3\xa9T\xc3\xa9 \xc3\xa9T\xc3\xa9 \xc3\xa9T\xc3\xa9 \xc3\xa9T\xc3\xa9"); HOLD(labels[0] == "\xc3\xa9t\xc3\xa9 \xc3\xa9t\xc3\xa9 \xc3\xa9t\xc3\xa9 \xc3\xa9t\xc3\xa9"); }
     done("new names with letters of two bytes, and a byte that is no letter's");
 

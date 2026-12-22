@@ -104,7 +104,7 @@ static u32 name_copy(char* out, const char* from, u32 letters, int* whole) {
             continue;
         }
         char c = *from++;
-        out[at++] = bytes == 0 ? '?' : c >= 'A' && c <= 'Z' ? (char)(c + ('a' - 'A')) : c;
+        out[at++] = bytes == 0 || (unsigned char)c < ' ' ? '?' : c >= 'A' && c <= 'Z' ? (char)(c + ('a' - 'A')) : c;
     }
     *whole = *from == 0;
     out[at] = 0;
