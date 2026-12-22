@@ -139,7 +139,7 @@ Tables shared across all voices (such as wavetables) do not belong in per-voice 
 
 An engine can bundle up to 32 presets, each stored as a JSON file next to the recipe and identified by `name` (1 to 23 characters using the same character set as engine names, unique within the engine). The base writes them into the device's sound library at `user/synth_presets/<engine>/<sound>.json`, and **the folder appears after the next reboot**.
 
-Each preset is a single JSON object matching the firmware's synth preset format, with `"type": "dsynth"`, `"knobs"` containing eight integers from `0` to `32767`, and only standard preset fields, at most 2,048 bytes in size. If `"op1f_engine"` is missing, the base inserts it with your engine's name at the top level. Here is `pluck`'s `nylon`:
+Each preset is a single JSON object matching the firmware's synth preset format, with `"type": "dsynth"`, `"knobs"` containing eight integers from `0` to `32767`, and only standard preset fields (from base 86 also [the base's own](#a-sound-with-an-effect-an-lfo-layer-or-more-values-base-86)), at most 2,048 bytes in size. If `"op1f_engine"` is missing, the base inserts it with your engine's name at the top level. Here is `pluck`'s `nylon`:
 
 ```json
 {"op1f_engine": "pluck", "adsr": [64, 9600, 0, 9000, 4000, 4800, 18432, 23909], "fx_active": false, "fx_params": [10000, 12000, 8000, 16000, 0, 0, 0, 0], "fx_type": "delay", "knobs": [14745, 23592, 18021, 6553, 13106, 1638, 0, 26213], "lfo_active": false, "lfo_params": [9280, 32606, 1296, 9200, 0, 0, 0, 0], "lfo_type": "value", "name": "nylon", "octave": 0, "synth_version": 3, "type": "dsynth"}
@@ -163,6 +163,25 @@ Each preset is a single JSON object matching the firmware's synth preset format,
 The firmware applies the release envelope to your engine's output after key-up, on top of whatever your engine does upon receiving `OP1F_VOICE_ENDS`. A voice remains active—and `render` continues to run—until the release completes, so a long release keeps all six voices busy long after keys are released. If your engine damps notes internally, give the preset a release only slightly longer than that decay time.
 
 Use `volume` to match your engine's loudness to built-in patches: `pluck`'s presets use `23909`, while the louder `fold` engine uses `4000`.
+
+### A sound with an effect, an LFO layer or more values (base 86)
+
+A sound the owner saves keeps the pack effect, the LFO layer and the [more values](more-values.md) it plays with, in members of the base's own. From base 86, a bundled preset may hold the same three members. Here is a preset that opens with a pack's effect `smear` on, in an engine `bloom` with two more values:
+
+```json
+{"op1f_engine": "bloom", "type": "dsynth", "name": "glass pad", "knobs": [16384, 20000, 9000, 16384, 16384, 16384, 16384, 16384], "adsr": [64, 8192, 32767, 9000, 4000, 4800, 18432, 23909], "fx_type": "delay", "fx_active": false, "fx_params": [6553, 9830, 13107, 16384, 0, 0, 0, 0], "lfo_type": "value", "lfo_active": false, "lfo_params": [9280, 32606, 1296, 9200, 0, 0, 0, 0], "octave": 0, "synth_version": 3, "op1f_effect": {"name": "smear", "on": 1}, "op1f_more": {"engine": {"name": "bloom", "values": [50, 0]}, "effect": {"name": "smear", "values": [12]}}}
+```
+
+| Member | Holds |
+| --- | --- |
+| `op1f_effect` | `{"name": "<effect>", "on": 1}`: a pack's effect, on (`1`) or off (`0`). `fx_type` names the stock effect it stands on (its `rides`), `fx_params` holds its four knob values, and `fx_active` is `false`. For an [effect layer](layers.md), leave `"on"` out; `fx_type`, `fx_params` and `fx_active` are then the stock effect's under it |
+| `op1f_lfo` | `{"name": "<layer>"}`: an LFO layer. `lfo_type`, `lfo_params` and `lfo_active` are the stock LFO's under it |
+| `op1f_more` | `{"engine": {"name", "values"}, "effect": {"name", "values"}}`, one part or both: the more values in your own units, in the order of the table. One part may also hold `"lfo"`, the number of the more value the sound's own LFO moves |
+
+- **The effect may be another pack's.** The base does not look the name up when it writes the preset. While that pack is away the sound plays dry, and the effect is back when the pack is, as with a sound the owner saved.
+- **What the pack tool checks.** The shape of the three members, and that `fx_active` is off under an effect with a switch. When the effect is in the same card, also that `fx_type` is the effect it stands on; and for the engine's own more values and those of an effect in the card, that there are no more of them than the table has and that each is in its range.
+- **On an older base.** A base before 86 refuses the three members. It then writes none of that engine's presets, with a line in the log, and the engine and the rest of the pack work as before. The presets are written at the first start with base 86. The pack tool adds no mark for this.
+- **Presets already on a unit are never written over.** To give an existing preset an effect, ship it under a new name.
 
 **Installation rules:**
 

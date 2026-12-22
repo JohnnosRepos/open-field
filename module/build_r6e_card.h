@@ -1111,7 +1111,8 @@ struct Op1fVoiceBlock { unsigned bytes, slot, voice, frames, rate; int* out; con
 //          one engine alike
 //   text   the sound's file, `bytes` long: one JSON object as the unit writes a synth sound, with "type": "dsynth",
 //          "knobs" eight whole numbers from 0 to 32767 (the knob words as the unit keeps them: value 1 to 8 of the
-//          engine at the top of each knob's travel is 32767), and only the members the unit's own sounds hold; the
+//          engine at the top of each knob's travel is 32767), and only the members the unit's own sounds hold (from base
+//          86 the base's op1f_effect, op1f_lfo and op1f_more too: see "Base 86" at the end); the
 //          base adds "op1f_engine" with the engine's name at the top when it is missing. At most OP1F_ENGINE_SOUND_MOST
 //          bytes. A text the base cannot hold to this is not written, with a line, and the engine runs
 struct Op1fSound { char name[24]; const char* text; unsigned bytes; };   // 32 bytes
@@ -4012,5 +4013,19 @@ extern "C" int op1f_tape_undo_part(const Op1fCard* card, const Op1fTapeUndoPart*
 // The map itself is the base's own part: a pack that does not write the map says nothing of it. The log line of the pack's
 // own file is the pack's. A pack that also runs on an older base takes the name as an optional (weak) one.
 extern "C" void op1f_tape_unsaved(const Op1fCard* card, int place, int unsaved) OP1F_NAMED("op1f_tape_unsaved");
+
+// Base 86: an engine's own sounds with an effect, an LFO layer and more values (module/build_r6d_engines.cpp). Up to here
+// every word is the earlier bases'; this part adds no name, no level, no kind of ask and no mark.
+//
+// The text of an Op1fSound may hold three more members, each as the base writes it into a sound the owner saves:
+//   op1f_effect  {"name": "<effect>", "on": 0 or 1}: a pack's effect. `fx_type` names the unit's effect it stands on,
+//                `fx_params` holds its knob words, and `fx_active` is false. A layer of the effects has no "on".
+//   op1f_lfo     {"name": "<layer>"}: an LFO layer.
+//   op1f_more    {"engine": {"name": "<the engine>", "values": [...], "lfo": n}, "effect": {"name": "<effect>", "values":
+//                [...]}}: the more values, whole numbers in the pack's own units; one part or both; "lfo", the more value
+//                the sound's own LFO moves, left out or in one part.
+// A member of another shape refuses the sound, as any member does. The names are not looked up when the sounds are
+// written: a sound whose effect's or layer's pack is away loads as a saved one does. A base before 86 refuses the
+// members, so there the engine writes none of its sounds, with a line, and the pack runs.
 
 #endif

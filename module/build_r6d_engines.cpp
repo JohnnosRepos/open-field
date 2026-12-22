@@ -355,11 +355,12 @@ static const char REFUSED_NAMES[][16] = {"cluster", "digital", "drwave", "dr.wav
 // The members an engine's sound may hold: those the unit's own synth sounds hold, and the base's own; and the effects
 // and LFOs the unit's sounds name.
 static const char SOUND_MEMBERS[][16] = {"adsr", "fx_active", "fx_params", "fx_type", "knobs", "lfo_active", "lfo_params", "lfo_type",
-                                         "mtime", "name", "octave", "original_folder", "synth_version", "type", "op1f_engine", ""};
+                                         "mtime", "name", "octave", "original_folder", "synth_version", "type", "op1f_engine",
+                                         "op1f_effect", "op1f_lfo", "op1f_more", ""};
 // Each member by its place in the table above: the check tells them by their place, never by a name written again (a
 // row of literals the compiler lays out one after the other is a row of the firmware's own bytes).
 enum { M_ADSR, M_FX_ACTIVE, M_FX_PARAMS, M_FX_TYPE, M_KNOBS, M_LFO_ACTIVE, M_LFO_PARAMS, M_LFO_TYPE, M_MTIME, M_NAME, M_OCTAVE, M_ORIGINAL_FOLDER,
-       M_SYNTH_VERSION, M_TYPE, M_ENGINE, M_COUNT };
+       M_SYNTH_VERSION, M_TYPE, M_ENGINE, M_EFFECT, M_LFO, M_MORE, M_COUNT };
 static_assert(sizeof SOUND_MEMBERS / sizeof SOUND_MEMBERS[0] == (unsigned)M_COUNT + 1u, "a place in the table for each member, and the end");
 static const char SOUND_EFFECTS[][16] = {"delay", "grid", "punch", "phone", "spring", "mother", "nitro", "cwo", "terminal", ""};
 static const char SOUND_LFOS[][16] = {"tremolo", "value", "random", "element", "midi", "velocity", "crank", ""};
@@ -2664,6 +2665,119 @@ static const char* sound_reason(u32 why) {
     }
 }
 
+// Base 86: the base's own members in an engine's sound, in the shapes the base itself writes them (issue 365). Strict: a
+// member of another shape refuses the sound, as any member's does. No name of an effect or a layer is looked up: packs
+// register in any order, and one that is away is met at the sound's load, as with a sound the owner saved.
+
+enum { RIDE_TEXT_MOST = 63 };                                                       // what the LFO unit's room for the member's text holds
+
+// The next key of an object into `key`, its ':' read through.
+static int scan_key(Scan* s, char* key, u32 room) {
+    if (!scan_text(s, key, room)) return 0;
+    scan_space(s);
+    if (s->at >= s->end || *s->at != ':') return 0;
+    ++s->at;
+    return 1;
+}
+
+// Behind a value of an object: 1 at a ',', 2 at its end, 0 at anything else.
+static int scan_next(Scan* s) {
+    scan_space(s);
+    if (s->at >= s->end) return 0;
+    char c = *s->at;
+    if (c != ',' && c != '}') return 0;
+    ++s->at;
+    return c == ',' ? 1 : 2;
+}
+
+static int scan_open(Scan* s) {
+    scan_space(s);
+    if (s->at >= s->end || *s->at != '{') return 0;
+    ++s->at;
+    return 1;
+}
+
+// A name of one to fifteen characters into `name` (24 bytes).
+static int scan_name(Scan* s, char* name) {
+    if (!scan_text(s, name, 24)) return 0;
+    u32 n = 0;
+    while (name[n]) ++n;
+    return n >= 1u && n < (u32)NAME;
+}
+
+// op1f_effect, {"name": "...", "on": 0 or 1}, and op1f_lfo, {"name": "..."} (`with_on` 0). A layer of the effects has no "on".
+static int scan_ride(Scan* s, int with_on) {
+    scan_space(s);
+    const char* start = s->at;
+    u32 named = 0, switched = 0;
+    if (!scan_open(s)) return 0;
+    for (;;) {
+        char key[8], name[24];
+        if (!scan_key(s, key, 8)) return 0;
+        if (!named && same_text(key, "name", 8)) {
+            if (!scan_name(s, name)) return 0;
+            named = 1;
+        } else if (with_on && !switched && same_text(key, "on", 8)) {
+            int whole = 0, value = 0;
+            if (!scan_word(s, "true") && !scan_word(s, "false") && (!scan_number(s, &whole, &value) || !whole || value < 0 || value > 1)) return 0;
+            switched = 1;
+        } else {
+            return 0;
+        }
+        int next = scan_next(s);
+        if (next == 0) return 0;
+        if (next == 2) return named != 0 && s->at - start <= (int)RIDE_TEXT_MOST;
+    }
+}
+
+// A part of op1f_more, {"name": "...", "values": [whole numbers], "lfo": n}, "lfo" or not. Its name into `name`.
+static int scan_more_part(Scan* s, char* name, u32* has_lfo) {
+    u32 named = 0, valued = 0;
+    *has_lfo = 0;
+    if (!scan_open(s)) return 0;
+    for (;;) {
+        char key[8];
+        int ints = 0, lows = 0, highs = 0, whole = 0, value = 0;
+        if (!scan_key(s, key, 8)) return 0;
+        if (!named && same_text(key, "name", 8)) {
+            if (!scan_name(s, name)) return 0;
+            named = 1;
+        } else if (!valued && same_text(key, "values", 8)) {
+            if (!scan_array(s, &ints, &lows, &highs, -0x7fffffff, 0x7fffffff, (u32)OP1F_MORE_MOST)) return 0;
+            valued = 1;
+        } else if (!*has_lfo && same_text(key, "lfo", 8)) {
+            if (!scan_number(s, &whole, &value) || !whole || value < 0 || value >= (int)OP1F_MORE_MOST) return 0;
+            *has_lfo = 1;
+        } else {
+            return 0;
+        }
+        int next = scan_next(s);
+        if (next == 0) return 0;
+        if (next == 2) return named != 0 && valued != 0;
+    }
+}
+
+// op1f_more, {"engine": a part, "effect": a part}, one of them or both, "lfo" in one at most: SOUND_FINE, SOUND_VALUE, or
+// SOUND_OTHER_ENGINE when its engine part names another engine than the sound's.
+static u32 scan_more(Scan* s, const Engine* e) {
+    u32 had = 0, lfos = 0;
+    if (!scan_open(s)) return SOUND_VALUE;
+    for (;;) {
+        char key[8], name[24];
+        u32 has_lfo = 0;
+        if (!scan_key(s, key, 8)) return SOUND_VALUE;
+        u32 part = same_text(key, "engine", 8) ? 1u : same_text(key, "effect", 8) ? 2u : 0u;
+        if (part == 0 || (had & part) != 0) return SOUND_VALUE;
+        had |= part;
+        if (!scan_more_part(s, name, &has_lfo)) return SOUND_VALUE;
+        if (part == 1u && !same_text(name, e->name, NAME)) return SOUND_OTHER_ENGINE;
+        lfos += has_lfo;
+        int next = scan_next(s);
+        if (next == 0 || lfos > 1u) return SOUND_VALUE;
+        if (next == 2) return SOUND_FINE;
+    }
+}
+
 static u32 sound_check(const Engine* e, const Op1fSound* sound, u32* has_member) {
     Scan s;
     s.at = sound->text;
@@ -2713,6 +2827,11 @@ static u32 sound_check(const Engine* e, const Op1fSound* sound, u32* has_member)
             if (!scan_text(&s, text, 16) || !in_list(text, which == (u32)M_FX_TYPE ? SOUND_EFFECTS : SOUND_LFOS)) return SOUND_VALUE;
         } else if (which == (u32)M_NAME || which == (u32)M_ORIGINAL_FOLDER) {
             if (!scan_text(&s, text, 24)) return SOUND_VALUE;
+        } else if (which == (u32)M_EFFECT || which == (u32)M_LFO) {                 // base 86
+            if (!scan_ride(&s, which == (u32)M_EFFECT)) return SOUND_VALUE;
+        } else if (which == (u32)M_MORE) {
+            u32 why = scan_more(&s, e);
+            if (why != SOUND_FINE) return why;
         } else if (which == (u32)M_FX_ACTIVE || which == (u32)M_LFO_ACTIVE) {   // true or false, or 0 or 1 as some of the unit's own sounds hold
             if (!scan_word(&s, "true") && !scan_word(&s, "false") && (!scan_number(&s, &whole, &value) || !whole || value < 0 || value > 1)) return SOUND_VALUE;
         } else if (which == (u32)M_OCTAVE) {

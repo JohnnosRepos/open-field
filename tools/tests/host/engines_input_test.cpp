@@ -375,6 +375,52 @@ int main() {
         expect(sound_check(&engines[1], &s2, &has) == 0 && sound_check(&engines[1], &s1, &has) == (u32)SOUND_TYPE, "and the other way for a keyed one");
     }
 
+    begin("the sounds: the base's own members (base 86)");
+    {
+        struct { const char* members; u32 answer; const char* what; } const rows[] = {
+            {"\"op1f_effect\": {\"name\": \"smear\", \"on\": 1}", SOUND_FINE, "an effect, on"},
+            {"\"op1f_effect\": { \"on\" : false , \"name\" : \"smear\" }", SOUND_FINE, "the other order, spaces, a word"},
+            {"\"op1f_effect\": {\"name\": \"veil\"}", SOUND_FINE, "an effect layer: no switch"},
+            {"\"op1f_effect\": {\"on\": 1}", SOUND_VALUE, "no name"},
+            {"\"op1f_effect\": {\"name\": \"\", \"on\": 1}", SOUND_VALUE, "an empty name"},
+            {"\"op1f_effect\": {\"name\": \"sixteen letters.\", \"on\": 1}", SOUND_VALUE, "a name of sixteen"},
+            {"\"op1f_effect\": {\"name\": \"smear\", \"on\": 2}", SOUND_VALUE, "a switch of 2"},
+            {"\"op1f_effect\": {\"name\": \"smear\", \"on\": 1, \"mix\": 3}", SOUND_VALUE, "another key"},
+            {"\"op1f_effect\": {\"name\": \"smear\", \"name\": \"smear\"}", SOUND_VALUE, "a name twice"},
+            {"\"op1f_effect\": {}", SOUND_VALUE, "an empty object"},
+            {"\"op1f_effect\": \"smear\"", SOUND_VALUE, "a text"},
+            {"\"op1f_effect\": {\"name\": \"smear\",                                               \"on\": 1}", SOUND_VALUE, "longer than the base's room"},
+            {"\"op1f_effect\": {\"name\": \"a\"}, \"op1f_effect\": {\"name\": \"a\"}", SOUND_TWICE, "the member twice"},
+            {"\"op1f_lfo\": {\"name\": \"wob\"}", SOUND_FINE, "an LFO layer"},
+            {"\"op1f_lfo\": {\"name\": \"wob\", \"on\": 1}", SOUND_VALUE, "an LFO layer has no switch"},
+            {"\"op1f_more\": {\"engine\": {\"name\": \"@\", \"values\": [50, -3], \"lfo\": 1}, \"effect\": {\"name\": \"smear\", \"values\": []}}", SOUND_FINE, "more values, both parts"},
+            {"\"op1f_more\": {\"effect\": {\"values\": [1], \"name\": \"smear\"}}", SOUND_FINE, "more values, the effect's alone"},
+            {"\"op1f_more\": {\"engine\": {\"name\": \"other\", \"values\": [1]}}", SOUND_OTHER_ENGINE, "more values of another engine"},
+            {"\"op1f_more\": {\"engine\": {\"name\": \"@\"}}", SOUND_VALUE, "a part with no values"},
+            {"\"op1f_more\": {\"engine\": {\"name\": \"@\", \"values\": [1.5]}}", SOUND_VALUE, "a value not whole"},
+            {"\"op1f_more\": {\"engine\": {\"name\": \"@\", \"values\": [1], \"lfo\": 64}}", SOUND_VALUE, "an lfo past the most"},
+            {"\"op1f_more\": {\"engine\": {\"name\": \"@\", \"values\": [1], \"lfo\": 0}, \"effect\": {\"name\": \"a\", \"values\": [1], \"lfo\": 0}}", SOUND_VALUE, "an lfo in both"},
+            {"\"op1f_more\": {\"drum\": {\"name\": \"a\", \"values\": [1]}}", SOUND_VALUE, "another part"},
+            {"\"op1f_more\": {}", SOUND_VALUE, "no part"},
+            {"\"op1f_other\": 1", SOUND_MEMBER, "a member the base does not know"},
+        };
+        for (unsigned r = 0; r < sizeof rows / sizeof rows[0]; ++r) {
+            char text[512];
+            unsigned at = (unsigned)snprintf(text, sizeof text, "{\"knobs\": [16384, 0, 0, 0, 0, 0, 0, 0], \"type\": \"dsynth\", ");
+            for (const char* m = rows[r].members; *m; ++m)                          // '@': the engine's own name
+                if (*m == '@') at += (unsigned)snprintf(text + at, sizeof text - at, "%s", engines[1].name);
+                else text[at++] = *m;
+            text[at++] = '}';
+            Op1fSound s = {"a", text, at};
+            u32 has = 0;
+            expect(sound_check(&engines[1], &s, &has) == rows[r].answer, rows[r].what);
+            for (unsigned cut = 1; cut < at; ++cut) {                               // a text that ends early is never taken
+                Op1fSound c = {"a", text, cut};
+                if (sound_check(&engines[1], &c, &has) == (u32)SOUND_FINE) { expect(0, "a text cut short"); break; }
+            }
+        }
+    }
+
     begin("no extra sound plays an input engine");
     rides[2] = 1;
     expect(op1f_engines_extra_may(2, 0) == 2u, "refused");
