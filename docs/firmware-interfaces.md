@@ -17,7 +17,7 @@ typedef int (*FileSizeFn)(const char* path);
 
 **The threads.** *The main thread* runs the start-up. *The display thread* draws a frame some sixty times a second; the shared part calls our frame functions from it. *The key thread* hands key presses and knob turns to the mode that is shown. *The audio thread* makes the sound, a block of 64 samples at a time, and must never wait: no log line, no file, no memory asked for there. Where the last column says "ours", it names the threads our code calls the function on today; that it is safe on another thread has not been shown.
 
-There are 202 functions bound in the sources. 184 are described below, by subject. The other 18 are listed at the end with their type and the files that bind them: their words are still to be written.
+There are 205 functions bound in the sources. 187 are described below, by subject. The other 18 are listed at the end with their type and the files that bind them: their words are still to be written.
 
 ## The log
 
@@ -82,6 +82,7 @@ The firmware keeps its settings as JSON, and so does our code. A JSON value is a
 | `0x8c05286c` | `int file_text(const char* path, void* text)` | Reads a whole file's bytes into a text object of the firmware (`text`), which the caller made empty and frees afterwards. Not 0 when the file was read. The plain reader (`json_read_file`) calls it first. | A sound set's save, its first step, on the display thread (a pack's frame function). |
 | `0x8c081268` | `void json_reader_make(void* reader)` | Makes the firmware's JSON reader in `reader`, room of at most 180 bytes, for `json_read_raw`; `json_reader_end` ends it. | A sound set's save, one element a frame, on the display thread (a pack's frame function). |
 | `0x8c053460` | `void json_reader_end(void* reader)` | Ends a reader made by `json_reader_make` (what it holds is freed). | A sound set's save, one element a frame, on the display thread (a pack's frame function). |
+| `0x8d4f1b64` | `int settings_read(int file, const char* group, const char* name, void* value)` | A section of one of the firmware's own settings files, as it holds it in memory: `file` 0 is `user/op1.json`; `group` and `name` are the names of the member and of the member in it; the section is copied into `value`, a null the caller made. It gives back 0 when the section is not there. | The display thread, once a start (base 86). |
 
 ## Texts and memory
 
@@ -215,6 +216,8 @@ These play on the instrument the unit is on: the synth or the drum, by the firmw
 | `0x8fc9e868` | `void restart(void)` | Sets the sequencers' count back to its start. It takes nothing and gives nothing back. Ask `restart_allowed` first. | As `note_on`. |
 | `0x8fc681a0` | `int overlay_match(void* overlay, u32 screen)` | The matcher of the notice "sequencer off": the function in the word at `0x848d8668`, its table's. `overlay` is the notice's object and `screen` a screen's number. Our code answers in its place for the packs' page and hands it every other call with the arguments as they came. | Ours: in place of the firmware's own call. |
 | `0x8d4f1a60` | `u32 seq_row(u32 type)` | The row the list of sequencers opens on: `type` is a sequencer's type, and what comes back is the number (`id`) of the row in the synth's list that shows that sequencer's name, or 0 for none. Our code answers in its place for the packs' sequencers, whose rows it knows by their number, and hands it every other call. | Ours: in place of the firmware's own call, on the key thread. |
+| `0x8fc9bed8` | `void* finger_data(void)` | The finger sequencer's data, made ready at the first call: a reference. Our code calls it only when the settings hold both its sections, `ok_synth` and `ok_drum` in `sequencers`: the unit stops at the first call when one is missing. | The display thread, once a start (base 86). |
+| `0x8fc9d988` | `void* pattern_data(void)` | The pattern sequencer's data, as `finger_data`; its sections are `drumseq_synth` and `drumseq_drum`. | The display thread, once a start (base 86). |
 
 ## The tape's document and its save
 

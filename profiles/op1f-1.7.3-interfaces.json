@@ -1174,6 +1174,24 @@
    "group": "disk",
    "what": "Makes a text object in `out` from the one at `name`: its first 12 letters, in lower case, a letter being one byte or more in UTF-8. Our code hands a folder's name on to it when no tape on the unit has the whole name. Give the memory of a text of more than fifteen bytes back with `free`.",
    "thread": "Ours: the disk mode's thread."
+  },
+  "0x8d4f1b64": {
+   "name": "settings_read",
+   "group": "json",
+   "what": "A section of one of the firmware's own settings files, as it holds it in memory: `file` 0 is `user/op1.json`; `group` and `name` are the names of the member and of the member in it; the section is copied into `value`, a null the caller made. It gives back 0 when the section is not there.",
+   "thread": "The display thread, once a start (base 86)."
+  },
+  "0x8fc9bed8": {
+   "name": "finger_data",
+   "group": "notes",
+   "what": "The finger sequencer's data, made ready at the first call: a reference. Our code calls it only when the settings hold both its sections, `ok_synth` and `ok_drum` in `sequencers`: the unit stops at the first call when one is missing.",
+   "thread": "The display thread, once a start (base 86)."
+  },
+  "0x8fc9d988": {
+   "name": "pattern_data",
+   "group": "notes",
+   "what": "The pattern sequencer's data, as `finger_data`; its sections are `drumseq_synth` and `drumseq_drum`.",
+   "thread": "The display thread, once a start (base 86)."
   }
  }
 }
