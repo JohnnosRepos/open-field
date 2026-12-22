@@ -1157,16 +1157,22 @@
    "what": "The disk's own open, under both families: the folder the path is counted from, the path, the flags and the rights, the fourth argument on the stack. A handle, from 0 on, or -1. Our code stands where the firmware calls it for a tape's map and hands the four arguments on as they came. The handle 0 is a good one, though some callers in the firmware take it for a failure.",
    "thread": "Ours: the threads that load and write a tape's map."
   },
-  "0x8d4fcd5c": {
-   "name": "label_known",
+  "0x8d4fc298": {
+   "name": "labels_copy",
    "group": "tapes",
-   "what": "Answers not 0 when a place of the unit's tapes has that very name as its label. Takes a text object (`string_ctor`), and leaves it as it is.",
+   "what": "Makes a list of the labels of the unit's places for tapes, in their order, a place with no tape as `(empty)`. The list object is 16 bytes: a word, then the first entry, the end of them and the end of their room. An entry is 32 bytes: a text object of 28 (`string_ctor`), then a byte that is 1 for the selected tape. It is a copy of ours to give back with `labels_end`.",
+   "thread": "Ours: the disk mode's thread."
+  },
+  "0x8c0d7068": {
+   "name": "labels_end",
+   "group": "tapes",
+   "what": "Gives back a list made by `labels_copy`, its texts included.",
    "thread": "Ours: the disk mode's thread."
   },
   "0x8fcbbbae": {
    "name": "folder_name_short",
    "group": "disk",
-   "what": "Makes a text object in `out` from the one at `name`: its first 12 letters, in lower case, a letter being one byte or more in UTF-8. Our code hands a folder's name on to it when no tape on the unit has the whole name. Give the memory of a text of more than fifteen bytes back with `free`.",
+   "what": "Makes a text object in `out` from the one at `name`: its first 12 letters, in lower case, a letter being one byte or more in UTF-8. It shortens the text at `name` as well: copy the whole name before the call when it is needed after. Our code hands on to it the name of a folder no tape on the unit has whole, and a folder's new name. Give the memory of a text of more than fifteen bytes back with `free`.",
    "thread": "Ours: the disk mode's thread."
   }
  }

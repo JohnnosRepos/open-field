@@ -818,6 +818,13 @@
    "sum": "0x59645f6a",
    "group": "base",
    "name": "In the disk mode, where the tape of a folder is looked for by the folder's name: the call that shortens the name to 12 letters, in lower case, with the hand-over of its first argument and the step behind it."
+  },
+  {
+   "address": "0x8fcbbcde",
+   "length": 8,
+   "sum": "0xc939e9a2",
+   "group": "base",
+   "name": "In the disk mode, where a tape's folder is given a new name on the computer: the call that shortens the name to 12 letters, in lower case, with the hand-over of its two arguments."
   }
  ],
  "image": [
@@ -1607,7 +1614,13 @@
      "address": "0x8fcbbe16",
      "form": "call",
      "target": "op1f_tape_folder_stub",
-     "does": "A call to our stub, which hands the name on whole when a tape on the unit has that very name, so that the folder of a tape with a long name, or one with capitals, opens that tape and no new one is made; every other name is shortened by the firmware's call as before. Then the step behind it."
+     "does": "A call to our stub, which hands the name on whole when a tape on the unit has that very name, so that the folder of a tape with a long name, or one with capitals, opens that tape and no new one is made; every other name is shortened by the firmware's call as before. A folder made on the computer never gets a name another tape has: the whole name, or a number behind it, instead of the shortened one. Then the step behind it."
+    },
+    {
+     "address": "0x8fcbbcde",
+     "form": "call",
+     "target": "op1f_tape_rename_stub",
+     "does": "A call to our stub, which shortens the new name by the firmware's call as before, unless another tape has that name: then the whole new name is used, and when a tape has that too or it is over 36 letters, the tape keeps the name it has. So two tapes never get one name, by which the computer would delete the wrong one."
     }
    ]
   }
