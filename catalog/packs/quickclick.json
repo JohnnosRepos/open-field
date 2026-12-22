@@ -13,6 +13,9 @@
   "firmware": "1.7.3",
   "needs": [],
   "folders": [],
+  "picture": {
+    "path": "quickclick/picture.png"
+  },
   "changes": {
     "path": "quickclick/changes.json"
   },

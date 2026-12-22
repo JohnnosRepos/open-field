@@ -14,6 +14,9 @@
   "firmware": "1.7.3",
   "needs": [],
   "folders": [],
+  "picture": {
+    "path": "copypaste/picture.png"
+  },
   "changes": {
     "path": "copypaste/changes.json"
   },
