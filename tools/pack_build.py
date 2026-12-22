@@ -522,6 +522,15 @@ LABEL_LISTS = {1: "the list of sequencers", 7: "the lists of effects", 8: "the e
 ASK_KEYS[1] = ASK_KEYS[1] + ("label",)
 for _kind in (7, 8, LFO, DRUM_PAGE):
     ASK_KEYS_6[_kind] = ASK_KEYS_6[_kind] + ("label",)
+# since base 86 (module/build_r6e_card.h, "Base 86: a sequencer for the drum only"): a sequencer may say which instrument it
+# is for ({..., "for": "synth", "drum" or "both"}, both when it is not said): it is in the lists of sequencers of those only.
+# "synth" is `synth_only` true, the flag every base knows, and "both" the table as it always was. "drum" is a word of
+# flags behind the label (zeros where it has none): 68 bytes, 1 at +64. Not a flag of the head: a base before 86 would
+# leave the sequencer aside for it; as it is, it never reads the word and shows the sequencer in both lists.
+SEQ_FOR = ("synth", "drum", "both")
+SEQ_MORE_AT, SEQ_MORE_BYTES = 64, 68            # OP1F_SEQUENCER_MORE_AT, _BYTES
+SEQ_DRUM_ONLY = 1                               # OP1F_SEQ_DRUM_ONLY, a flag of the word behind the label
+ASK_KEYS[1] = ASK_KEYS[1] + ("for",)
 STOCK_ENGINES = ("cluster", "digital", "drwave", "dr.wave", "fm", "phase", "pulse", "dna", "string", "dsynth", "voltage", "dimension", "amp",
                  "vocoder", "sampler", "fazer")                 # the names no engine of a pack's may take, as the base refuses them
 SOUND = struct.Struct("<24sII")                                  # a sound of an engine's list: its name, its text, its bytes
@@ -1428,6 +1437,14 @@ def ask_of_card(number, ask, earlier):
             if not isinstance(ask.get(key, False), bool):
                 raise ValueError("Ask %d of the card, a sequencer %r: its %s is true or false, not %r" % (number, name, key, ask[key]))
             flags |= bit if ask.get(key, False) else 0
+        if "for" in ask:                                     # since base 86
+            if ask["for"] not in SEQ_FOR:
+                raise ValueError("Ask %d of the card, a sequencer %r: its `for` is \"synth\", \"drum\" or \"both\", the instruments whose list it is in, not %r"
+                                 % (number, name, ask["for"]))
+            if "synth_only" in ask and ask["synth_only"] != (ask["for"] == "synth"):
+                raise ValueError("Ask %d of the card, a sequencer %r: `for` says \"%s\" and `synth_only` says %s, which are not the same: keep `for` and "
+                                 "take `synth_only` out" % (number, name, ask["for"], "true" if ask["synth_only"] else "false"))
+            flags |= SEQ_SYNTH_ONLY if ask["for"] == "synth" else 0
     functions = {}
     for key in ASK_FUNCTIONS[what] + (("shown",) if what == 1 else ()):
         symbol = ask.get(key)
@@ -1438,6 +1455,8 @@ def ask_of_card(number, ask, earlier):
         raise ValueError("Ask %d of the card, a sequencer %r, has neither tick nor key: its table is not in order, and the base leaves it aside" % (number, name))
     if what == 2 and functions["note"] is None:
         raise ValueError("Ask %d of the card, the notes heard %r, has no note: its table is not in order, and the base leaves it aside" % (number, name))
+    if what == 1 and ask.get("for") == "drum":              # since base 86
+        return what, name, flags, functions, {"drum_only": True}
     return what, name, flags, functions
 
 
@@ -2297,7 +2316,7 @@ def ask_level_words(what, name, flags, functions, extra=None):
         return said + (", changed" if functions.get("changed") else "")
     if what == 2:
         return "notes '%s'" % name
-    said = "sequencer '%s', %s" % (name, "synth only" if flags & SEQ_SYNTH_ONLY else "synth and drum")
+    said = "sequencer '%s', %s" % (name, "synth only" if flags & SEQ_SYNTH_ONLY else "drum only" if extra and extra.get("drum_only") else "synth and drum")
     if flags & SEQ_ALL_MIDI:
         said += ", every MIDI note"
     present = [key for key in ASK_FUNCTIONS[1] + ("shown",) if functions.get(key)]
@@ -2348,6 +2367,8 @@ def ask_table_source(label, number, ask):
     words += ["    .long %s" % (functions[key] or "0") for key in ASK_FUNCTIONS[what]]
     if len(ask) > 4 and ask[4].get("label"):                # since base 82: a sequencer's label behind its 48 bytes
         words.append(padded_text(ask[4]["label"], LABEL_BYTES))
+    if len(ask) > 4 and ask[4].get("drum_only"):            # since base 86: the word behind the label, or behind a label's zeros
+        words += ([] if ask[4].get("label") else ["    .fill %d, 1, 0" % LABEL_BYTES]) + ["    .long %d" % SEQ_DRUM_ONLY]
     return DATA_OBJECT.format("%s_ask_%d" % (label, number), "\n".join(words) + "\n", "OBJECT")
 
 
@@ -2473,6 +2494,8 @@ def ascii_lines(text):
 def table_bytes_of(ask):
     """Since R3, R4: a table's bytes at its kind's level. Since R8's design: an options ask that names `open`, 712. An
     effect that names a wagon's picture (hasis), 184."""
+    if ask[0] == 1 and len(ask) > 4 and ask[4].get("drum_only"):         # since base 86: a sequencer for the drum only
+        return SEQ_MORE_BYTES
     if ask[0] in LABEL_AT and len(ask) > 4 and ask[4].get("label"):     # since base 82: the kind's latest form, then the label
         return LABELLED_BYTES[ask[0]]
     if ask[0] == OPTIONS and ask[3].get("open"):
@@ -2753,7 +2776,8 @@ def read_label(fields, body, item):
 def ask_table_5(fields, body, kind, size, what):
     """Since R3: one table of a sequencer or of the notes heard, as ask_tables answers it."""
     at = what - linked_at(fields, 0)
-    sizes = (ASK_TABLE_BYTES[kind], LABELLED_BYTES[kind]) if kind in LABEL_AT else (ASK_TABLE_BYTES[kind],)     # since base 82: a label behind
+    # since base 82: a label behind; since base 86: a word of flags behind that
+    sizes = (ASK_TABLE_BYTES[kind], LABELLED_BYTES[kind], SEQ_MORE_BYTES) if kind in LABEL_AT else (ASK_TABLE_BYTES[kind],)
     if size not in sizes or not what or at < 0 or at + size > len(body):
         return (kind, size, what, None, "its table is not of its kind's %s bytes in the pack" % " or ".join("%d" % n for n in sizes))
     head_bytes, name, flags, shown = KIND_HEAD.unpack_from(body, at)
@@ -2771,6 +2795,8 @@ def ask_table_5(fields, body, kind, size, what):
         wrong = "neither tick nor key"
     elif kind == 2 and (shown or not functions["note"]):
         wrong = "the notes heard with a shown or with no note"
+    if kind == 1 and size >= SEQ_MORE_BYTES and not flags & SEQ_SYNTH_ONLY and struct.unpack_from("<I", body, at + SEQ_MORE_AT)[0] & SEQ_DRUM_ONLY:
+        return (kind, size, what, (kind, text, flags, functions, {"drum_only": True}), wrong)     # since base 86, as the base reads it
     return (kind, size, what, (kind, text, flags, functions), wrong)
 
 
@@ -3388,6 +3414,8 @@ def linked_asks(asks, label, has, values, body, origin, code_end, places):
         expected = KIND_HEAD.pack(size, name.encode("ascii"), flags, words[0]) + struct.pack("<%dI" % (len(words) - 1), *words[1:])
         if len(ask) > 4 and ask[4].get("label"):            # since base 82
             expected += ask[4]["label"].encode("ascii").ljust(LABEL_BYTES, b"\0")
+        if len(ask) > 4 and ask[4].get("drum_only"):        # since base 86
+            expected = expected.ljust(SEQ_MORE_AT, b"\0") + struct.pack("<I", SEQ_DRUM_ONLY)
         if len(expected) != size or bytes(body[at - origin:at - origin + size]) != expected:
             raise ValueError(stale)
         for place, address in enumerate(words):

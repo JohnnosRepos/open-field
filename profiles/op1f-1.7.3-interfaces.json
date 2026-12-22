@@ -893,6 +893,12 @@
    "what": "The matcher of the notice \"sequencer off\": the function in the word at `0x848d8668`, its table's. `overlay` is the notice's object and `screen` a screen's number. Our code answers in its place for the packs' page and hands it every other call with the arguments as they came.",
    "thread": "Ours: in place of the firmware's own call."
   },
+  "0x8d4f1a60": {
+   "name": "seq_row",
+   "group": "notes",
+   "what": "The row the list of sequencers opens on: `type` is a sequencer's type, and what comes back is the number (`id`) of the row in the synth's list that shows that sequencer's name, or 0 for none. Our code answers in its place for the packs' sequencers, whose rows it knows by their number, and hands it every other call.",
+   "thread": "Ours: in place of the firmware's own call, on the key thread."
+  },
   "0x8d4f2b80": {
    "name": "tape_root",
    "group": "tape",

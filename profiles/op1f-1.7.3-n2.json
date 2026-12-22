@@ -207,6 +207,13 @@
    "name": "The call that writes the unit's catalog of sequencers, effects and engines back to its file."
   },
   {
+   "address": "0x8c0c106e",
+   "length": 8,
+   "sum": "0x0331ba4e",
+   "group": "base",
+   "name": "In the opening of the list of sequencers, the synth's and the drum's: the call that finds the row of the sequencer in use, where the list opens."
+  },
+  {
    "address": "0x848d8668",
    "length": 4,
    "sum": "0x6c7f59d7",
@@ -1033,6 +1040,12 @@
      "does": "A call to ours, which leaves out what the packs added and then makes the firmware's call, so that the file holds the unit's own entries only."
     },
     {
+     "address": "0x8c0c106e",
+     "form": "call",
+     "target": "op1f_seq_list_row",
+     "does": "A call to ours, which answers the row of a sequencer a pack added by its number, so that the list opens on it where its row shows a label or is only in the drum's list; for any other sequencer the firmware's call as it was (base 86)."
+    },
+    {
      "address": "0x848d8668",
      "form": "word",
      "target": "op1f_seq_overlay_is",
@@ -1449,7 +1462,7 @@
      "address": "0x8d4f135a",
      "form": "call",
      "target": "op1f_effect_hide_stub",
-     "does": "A call to our stub, which in the unit's effect list hands the walk's comparison the name of an effect a pack's joined function hides, so that the walk passes that row by as it does a locked fazer (the effects hidden, base 60); every other row, and every row while no function has joined, goes on with the two loads as the firmware made them."
+     "does": "A call to our stub, which in the unit's effect list hands the walk's comparison the name of an effect a pack's joined function hides, so that the walk passes that row by as it does a locked fazer (the effects hidden, base 60), and in the synth's list of sequencers the text of the row of a sequencer for the drum only (base 86); every other row goes on with the two loads as the firmware made them."
     },
     {
      "address": "0x8f01150c",
