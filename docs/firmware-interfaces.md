@@ -17,7 +17,7 @@ typedef int (*FileSizeFn)(const char* path);
 
 **The threads.** *The main thread* runs the start-up. *The display thread* draws a frame some sixty times a second; the shared part calls our frame functions from it. *The key thread* hands key presses and knob turns to the mode that is shown. *The audio thread* makes the sound, a block of 64 samples at a time, and must never wait: no log line, no file, no memory asked for there. Where the last column says "ours", it names the threads our code calls the function on today; that it is safe on another thread has not been shown.
 
-There are 199 functions bound in the sources. 181 are described below, by subject. The other 18 are listed at the end with their type and the files that bind them: their words are still to be written.
+There are 200 functions bound in the sources. 182 are described below, by subject. The other 18 are listed at the end with their type and the files that bind them: their words are still to be written.
 
 ## The log
 
@@ -214,6 +214,7 @@ These play on the instrument the unit is on: the synth or the drum, by the firmw
 | `0x8fc9e818` | `int restart_allowed(void)` | Not 0 when the unit's clock settings let the sequencers' count be set back now, as the firmware's own sequencers ask before they set it back at a first key. | As `note_on`. |
 | `0x8fc9e868` | `void restart(void)` | Sets the sequencers' count back to its start. It takes nothing and gives nothing back. Ask `restart_allowed` first. | As `note_on`. |
 | `0x8fc681a0` | `int overlay_match(void* overlay, u32 screen)` | The matcher of the notice "sequencer off": the function in the word at `0x848d8668`, its table's. `overlay` is the notice's object and `screen` a screen's number. Our code answers in its place for the packs' page and hands it every other call with the arguments as they came. | Ours: in place of the firmware's own call. |
+| `0x8d4f1a60` | `u32 seq_row(u32 type)` | The row the list of sequencers opens on: `type` is a sequencer's type, and what comes back is the number (`id`) of the row in the synth's list that shows that sequencer's name, or 0 for none. Our code answers in its place for the packs' sequencers, whose rows it knows by their number, and hands it every other call. | Ours: in place of the firmware's own call, on the key thread. |
 
 ## The tape's document and its save
 

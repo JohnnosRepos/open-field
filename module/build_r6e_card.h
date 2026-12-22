@@ -591,7 +591,7 @@ enum { OP1F_SHOWN_UP = 1, OP1F_SHOWN_OFF = 2, OP1F_SHOWN_COVERED = 4 };
 struct Op1fKindHead { unsigned bytes; char name[OP1F_KIND_NAME]; unsigned flags; void (*shown)(unsigned where, unsigned how); };   // 28 bytes
 
 // A sequencer's flags.
-//   OP1F_SEQ_SYNTH_ONLY  not in the drum's list
+//   OP1F_SEQ_SYNTH_ONLY  not in the drum's list. One for the drum only says so in a word of its own, not here (base 86)
 //   OP1F_SEQ_ALL_MIDI    MIDI notes beyond the keyboard's two octaves come to `key` too. Without it such a note is
 //                        dropped while this sequencer is on, as with those of the firmware's own that do not take them
 enum { OP1F_SEQ_SYNTH_ONLY = 1, OP1F_SEQ_ALL_MIDI = 2 };
@@ -3820,7 +3820,7 @@ extern "C" const Op1fSequencer* op1f_seq_other(const Op1fCard* card, unsigned wh
 // host plays the key on itself and no up comes to the guest, as with a chosen sequencer), 0 for the other two and for
 // a guest without that function; or less than 0, and the guest is not called:
 //   OP1F_BAD_NAME  `guest` is no table op1f_seq_other answers this card; no sink; a host above 1, or the drum for a
-//                  sequencer for the synth only; no `now` or `event`
+//                  sequencer for the synth only, or the synth for one for the drum only (base 86); no `now` or `event`
 //   OP1F_NOT_NOW   not from inside this card's own tick, key, run, octave or input function
 //   OP1F_BUSY      the guest is the chosen sequencer of the synth or the drum, or in another hosted call now; or two hosted
 //                  calls are running already (a host whose sink hosts another guest, a train of hosted cars: at most two levels
@@ -4012,5 +4012,27 @@ extern "C" int op1f_tape_undo_part(const Op1fCard* card, const Op1fTapeUndoPart*
 // The map itself is the base's own part: a pack that does not write the map says nothing of it. The log line of the pack's
 // own file is the pack's. A pack that also runs on an older base takes the name as an optional (weak) one.
 extern "C" void op1f_tape_unsaved(const Op1fCard* card, int place, int unsaved) OP1F_NAMED("op1f_tape_unsaved");
+
+// Base 86: a sequencer for the drum only (module/build_r6_seq.cpp). Up to here every word is the earlier bases' (base
+// 84's a tape not saved last); this part only adds behind it. No new level, kind of ask or mark.
+//
+// A sequencer is for the synth and the drum, unless it says otherwise: for the synth only by its head's flag
+// OP1F_SEQ_SYNTH_ONLY (level 5), or for the drum only by the flag OP1F_SEQ_DRUM_ONLY in the word `more` behind its label.
+//
+// The rules:
+//   1. One for the drum only is in the drum's list of sequencers and not in the synth's, and the synth never plays it: a
+//      synth that was set to it before starts with the unit's own `endless`, with a line. The drum's choice stays.
+//   2. The word stands behind the label (base 82): a table that carries it carries the label's sixteen bytes too, 0 for
+//      none, and its head's `bytes` is OP1F_SEQUENCER_MORE_BYTES or more. It is not one of the head's flags, for a base
+//      leaves aside a sequencer with a flag it does not know: a base before 86 never reads the word, and shows the
+//      sequencer in both lists. A bit of `more` a base does not know changes nothing.
+//   3. A table that says both, the synth only and the drum only, is for the synth only.
+//   4. A host pack may play one for the drum only on the drum and not on the synth (op1f_guest_tick, _key and _run answer
+//      OP1F_BAD_NAME there), as it may play one for the synth only on the synth alone.
+enum { OP1F_SEQUENCER_MORE_AT = 64, OP1F_SEQUENCER_MORE_BYTES = 68 };
+enum { OP1F_SEQ_DRUM_ONLY = 1 };                                                               // a flag of the word `more`
+struct Op1fSequencerMore { Op1fSequencerLabelled labelled; unsigned more; };                   // 68 bytes
+static_assert(sizeof(Op1fSequencerMore) == OP1F_SEQUENCER_MORE_BYTES && OP1F_PLACE_IN(Op1fSequencerMore, more) == OP1F_SEQUENCER_MORE_AT,
+              "the word stands behind the label");
 
 #endif
