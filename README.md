@@ -137,6 +137,7 @@ Sending a change: [CONTRIBUTING.md](CONTRIBUTING.md). Coding assistants: [AGENTS
   <a href="https://github.com/jessePfammatter"><img src="https://github.com/jessePfammatter.png?size=96" width="48" height="48" alt="jessePfammatter" title="jessePfammatter"></a>
   <a href="https://github.com/JohnnosRepos"><img src="https://github.com/JohnnosRepos.png?size=96" width="48" height="48" alt="JohnnosRepos" title="JohnnosRepos"></a>
   <a href="https://github.com/kimoin"><img src="https://github.com/kimoin.png?size=96" width="48" height="48" alt="kimoin" title="kimoin"></a>
+  <a href="https://github.com/kingof9x"><img src="https://github.com/kingof9x.png?size=96" width="48" height="48" alt="kingof9x" title="kingof9x"></a>
   <a href="https://github.com/klaut"><img src="https://github.com/klaut.png?size=96" width="48" height="48" alt="klaut" title="klaut"></a>
   <a href="https://github.com/krikorparis"><img src="https://github.com/krikorparis.png?size=96" width="48" height="48" alt="krikorparis" title="krikorparis"></a>
   <a href="https://github.com/Mainmeat"><img src="https://github.com/Mainmeat.png?size=96" width="48" height="48" alt="Mainmeat" title="Mainmeat"></a>

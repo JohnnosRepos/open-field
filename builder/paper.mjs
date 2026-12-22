@@ -1,8 +1,9 @@
 // open-field: the manuals of the packs on the unit as one document for paper (the page's "print the manuals").
 //
 // Which packs it holds and in what order, what each one's part is (its manual, or a short entry for a pack that has none
-// or whose manual could not be read), and the downloads a few at a time, one that fails never stopping the rest. The page
-// draws it (index.html), a manual as in its panel, from the tree manual.mjs reads.
+// or whose manual could not be read), which cards are too long to keep whole, and the downloads a few at a time, one that
+// fails or never answers not stopping the rest. The page draws it (index.html), a manual as in its panel, from the tree
+// manual.mjs reads.
 //
 // Pure: no browser object and no Node API; it downloads nothing itself (inTurns is given what to run).
 
@@ -13,7 +14,8 @@ import { inOrder, manualPath, isStage } from "./catalog.mjs";
 // listing's order, a pack in the first category it names, a to z whatever the capitals, one still being worked on among
 // the others; empty categories are left out. A pack: { n (1 onwards through the whole document), key (its row's), entry,
 // manual (whether its entry names one), beta, version (words, "" when not known) }. others: the packs on the unit that
-// are not in the listing, a to z, { name, words (its version, and what the page knows of it) }. base.pack is in neither, nor a file the loader leaves out.
+// are not in the listing, a to z, { name, words (its version, and what the page knows of it) }. base.pack is in neither, nor
+// a file that is not in the listing and that the loader leaves out.
 // listing: catalog.mjs's readListing. rows: packs-live.mjs's readRows.
 export function paperPacks(listing, rows) {
   const on = new Map(rows.listed.filter((r) => r.unit).map((r) => [r.entry, r]));
@@ -38,36 +40,54 @@ function versionWords(r) {
   return "v" + r.unitVersion + (r.state === STATE.update ? ", v" + r.offerVersion + " is out" : "");
 }
 
-// What the document holds for a pack: { tree } to draw its manual, or { short } for { short } for a short entry, `short` the words
-// that say why, before its link ("" for a pack with no manual, or one with nothing in it). tree: readManual's, or the Error of a manual
-// that could not be had. textOnly: the manual without its pictures.
+// What the document holds for a pack: { tree } to draw its manual, or for a short entry { short, note, failed }: `short`
+// the words before its link that say why ("" for a pack with no manual, or one with nothing in it), `note` the first page's,
+// `failed` true when it has a manual that could not be read. tree: readManual's, or the Error of a manual that could not be
+// had. textOnly: the manual without its pictures.
 export function paperPart(pack, tree, textOnly) {
-  if (!pack.manual) return { short: "" };
-  if (!tree || tree instanceof Error) return { short: "Its manual couldn't be read when this was made. It's kept here: " };
-  if (!tree.lead.length && !tree.cards.length) return { short: "" };
-  return { tree: textOnly ? withoutPictures(tree) : tree };
+  const none = { short: "", note: "no manual", failed: false };
+  if (!pack.manual) return none;
+  if (!tree || tree instanceof Error) return { short: "Its manual couldn't be read when this was made. It's kept here: ", note: "manual not read", failed: true };
+  const shown = textOnly ? withoutPictures(tree) : tree;
+  return shown.lead.length || shown.cards.length ? { tree: shown } : none;
 }
 
-// A manual's tree with its pictures left out. A card that holds nothing else keeps their words, so that no card is empty.
+// A manual's tree with its pictures left out. A card or a lead that holds nothing else keeps their words, so that neither
+// is empty.
 export function withoutPictures(tree) {
-  const left = (blocks) => blocks.filter((b) => b.kind !== "pic");
-  const cards = tree.cards.map((c) => {
-    const blocks = left(c.blocks);
-    return { title: c.title, blocks: blocks.length ? blocks : c.blocks.filter((b) => b.alt).map((b) => ({ kind: "p", runs: [{ t: "i", text: b.alt }] })) };
-  });
-  return { title: tree.title, lead: left(tree.lead), cards, pictures: [] };
+  const left = (blocks) => {
+    const rest = blocks.filter((b) => b.kind !== "pic");
+    return rest.length ? rest : blocks.filter((b) => b.alt).map((b) => ({ kind: "p", runs: [{ t: "i", text: b.alt }] }));
+  };
+  return { title: tree.title, lead: left(tree.lead), cards: tree.cards.map((c) => ({ title: c.title, blocks: left(c.blocks) })), pictures: [] };
 }
 
 // The panel's words once the document is ready: how many manuals it holds, how many short entries, and the packs whose
-// manual could not be read just now (their ids: the first few, then how many more).
+// manual could not be read just now (their ids: the first few, then how many more), and how many pictures are missing.
 const FAILED_NAMED = 6;
-export function paperWords(manuals, short, failed) {
+export function paperWords(manuals, short, failed, missing = 0) {
   const more = failed.length - FAILED_NAMED;
   const names = failed.slice(0, FAILED_NAMED).join(", ") + (more > 0 ? " and " + more + " more" : "");
   const ready = (manuals === 1 ? "1 manual" : manuals + " manuals") + (short ? ", and a short entry for " + (short === 1 ? "1 other pack" : short + " other packs") : "");
-  if (!failed.length) return "Ready: " + ready + ".";
-  return manuals ? "Ready: " + ready + ". These manuals couldn't be read just now: " + names + "."
-    : "None of the manuals could be read just now, so every pack gets a short entry.";
+  if (!manuals && failed.length) return "None of the manuals could be read just now, so every pack gets a short entry.";
+  return "Ready: " + ready + "." + (failed.length ? " These manuals couldn't be read just now: " + names + "." : "")
+    + (missing ? " " + (missing === 1 ? "1 picture" : missing + " pictures") + " couldn't be loaded just now." : "");
+}
+
+// Whether a card is longer than a column of a page holds, about, from what is in it: how many characters, paragraphs (its
+// title, its rows of keys and its notes among them), items of lists and rows of tables, and its pictures' [width, height].
+// In CSS pixels as the print style draws them, a column of 1005 on A4 and 937 on US Letter: held to the real heights of the
+// 242 cards of 32 packs' manuals on 2026-12-22, where it marks all 13 that A4 can't hold and none shorter than 900.
+export function isLong({ characters, paragraphs, items, rows, pictures }) {
+  const shown = pictures.reduce((sum, [w, h]) => sum + (w ? Math.min(300 * h / w, 306) + 10 : 0), 0);
+  return 47 + 0.34 * characters + 14 * paragraphs + 10 * items + 26 * rows + shown > 900;
+}
+
+// `coming`, or an error once `ms` have passed without it.
+export function atMost(coming, ms) {
+  let timer;
+  const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error("it did not come in " + ms / 1000 + " seconds")), ms); });
+  return Promise.race([coming, late]).finally(() => clearTimeout(timer));
 }
 
 // run(item) for each item, `atOnce` at a time: resolves once all have ended, whatever failed, and never rejects.

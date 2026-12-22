@@ -250,6 +250,7 @@
      paper: while its panel is open and it is ready (body.onpaper), a print is of it and of nothing else on the page */
   #paperBox .in { padding: 14px 22px 18px; font-size: 13px; }
   #paperBox .in p { margin: 0 0 12px; line-height: 1.5; color: var(--ink2); }
+  #paperSay:focus { outline: none; }
   #paperBox .in label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
   #paperBox .in input { margin: 0; accent-color: var(--ink); }
   #paper { display: none; }
@@ -1126,11 +1127,11 @@
 
 <dialog class="sheet" id="sheet"></dialog>
 <dialog class="sheet manual" id="manual"></dialog>
-<dialog class="sheet" id="paperBox">
-  <header><h3>print the manuals</h3><button type="button" class="linkish" id="paperClose">close</button></header>
+<dialog class="sheet" id="paperBox" aria-labelledby="paperName">
+  <header><h3 id="paperName">print the manuals</h3><button type="button" class="linkish" id="paperClose">close</button></header>
   <div class="in">
     <p>The manuals of the packs on your OP-1 in one document, to print or to keep as a PDF: the list of packs first, then each pack on a page of its own.</p>
-    <p id="paperSay" role="status"></p>
+    <p id="paperSay" role="status" tabindex="-1"></p>
     <label><input type="checkbox" id="paperText">text only, no pictures</label>
   </div>
   <footer><button type="button" class="act q" id="paperPrint" disabled>print or save as PDF</button></footer>
@@ -1889,7 +1890,7 @@
     bundleHash, bundleFromHash, tryHash, tryFromHash, bundleName, nameKept, inOrder, shareWords, suggestLink, MAKE_HASH, BUNDLE_NAME_MOST, BUNDLE_PACKS_MOST } from "./catalog.mjs";
   import { notesForEntry } from "./unit-notes.mjs";
   import { UNIT_MANUAL_LAYOUT } from "./unit-manual.mjs";
-  import { paperPacks, paperPart, paperWords, paperDay, inTurns } from "./paper.mjs";
+  import { paperPacks, paperPart, paperWords, paperDay, inTurns, atMost, isLong } from "./paper.mjs";
 
   const $ = (id) => document.getElementById(id);
   const FW = window.openFieldFirmware;               // the firmware this page is for, from the install's own script
@@ -3615,7 +3616,10 @@
 
   // A pack's manual file (manualPath: its branch's head, or its default branch's for a pinned pack), downloaded once
   // when its panel opens; the panel drawn again when it has come. A download that failed is held as its Error, said
-  // once in the log.
+  // once in the log. One that has not come after MANUAL_LATE counts as failed, a manual's picture too: nothing waits for
+  // it without end.
+  const MANUAL_LATE = 40000;
+  const getManual = (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(MANUAL_LATE) });
   function wantManual(key) {
     const entry = noteEntry(key);
     if (!entry || manualPath(entry) === null) return;
@@ -3623,7 +3627,7 @@
     if (held && held.entry === entry) return;
     const asked = { entry, tree: null, coming: null };
     manualsHeld.set(key, asked);
-    asked.coming = downloadManual(entry).then((tree) => { asked.tree = tree; }, (e) => {
+    asked.coming = downloadManual(entry, getManual).then((tree) => { asked.tree = tree; }, (e) => {
       asked.tree = e instanceof Error ? e : new Error(String(e));
       say("no manual for " + entry.id + ": " + asked.tree.message, "warn");
     }).then(() => { if (manualsHeld.get(key) === asked && manualKey === key && $("manual").open) fillManual(key); });
@@ -3793,7 +3797,7 @@
   function manualPictureUrl(entry, path) {
     const key = manualPictureKey(entry, path);
     if (!manualPictures.has(key)) {
-      const coming = downloadManualPicture(entry, path).then((bytes) => URL.createObjectURL(new Blob([bytes], { type: "image/png" })));
+      const coming = downloadManualPicture(entry, path, getManual).then((bytes) => URL.createObjectURL(new Blob([bytes], { type: "image/png" })));
       coming.catch(() => { manualFailed.add(key); });   // a failed picture stays failed until a manual is opened again
       manualPictures.set(key, coming);
     }
@@ -3804,9 +3808,10 @@
 
   // ---------- the manuals of the packs on the unit, as one document for paper (paper.mjs) ----------
 
-  // The document in the making or ready, while its panel is open: { groups, others (paperPacks), packs (the
-  // groups' in one list), release, trees (key -> the manual's tree or its Error), run }. Nothing of it is asked before the button is pressed, and no message goes to the
-  // unit: the packs are those read at the connect, their manuals and pictures the panels' own, downloaded once.
+  // The document in the making or ready, while its panel is open: { groups, others (paperPacks), packs (the groups' in one
+  // list), release, trees (key -> the manual's tree or its Error), run }. Nothing of it is asked before the button is
+  // pressed, and no message goes to the unit: the packs are those read at the connect, their manuals and pictures the
+  // panels' own, downloaded once.
   let paper = null;
   function openPaper() {
     if (!liveNow() || !listing) return;
@@ -3826,12 +3831,14 @@
     await inTurns(told, async (x) => { wantManual(x.key); const held = manualsHeld.get(x.key); await held.coming; p.trees.set(x.key, held.tree); }, { alive: now, onStep: reading });
     if (!now()) return;
     const parts = new Map(p.packs.map((x) => [x, paperPart(x, p.trees.get(x.key), textOnly)]));
+    let missing = 0;
     if (!textOnly) {
       // every picture loaded before the document is drawn, so that none is still on its way when it goes to the printer
       const wanted = [];
       for (const x of p.packs) {
         const key = pictureKey(x.entry), { tree } = parts.get(x);
-        if (key && !loaded.has(key)) wanted.push({ into: loaded, key, url: () => pictureUrl(x.entry, key) });
+        // a tile's picture that has not come is let go, so that "try again" asks for it anew
+        if (key && !loaded.has(key)) wanted.push({ into: loaded, key, url: () => pictureUrl(x.entry, key), letGo: () => pictures.delete(key) });
         for (const path of tree ? tree.pictures : []) {
           const k = manualPictureKey(x.entry, path);
           if (!manualLoaded.has(k)) wanted.push({ into: manualLoaded, key: k, url: () => manualPictureUrl(x.entry, path) });
@@ -3839,16 +3846,25 @@
       }
       const coming = count("Getting the pictures…", wanted.length);
       if (wanted.length) coming(0);
-      await inTurns(wanted, async (w) => { const url = await w.url(); await Object.assign(new Image(), { src: url }).decode(); w.into.set(w.key, url); }, { alive: now, onStep: coming });
+      await inTurns(wanted, async (w) => {
+        try { const url = await atMost(w.url(), MANUAL_LATE); await Object.assign(new Image(), { src: url }).decode(); w.into.set(w.key, url); }
+        catch { missing++; if (w.letGo) w.letGo(); }
+      }, { alive: now, onStep: coming });
       if (!now()) return;
     }
     drawPaper($("paper"), p, parts, textOnly);
     await Promise.all([...$("paper").querySelectorAll("img")].map((i) => i.decode().catch(() => {})));
     if (!now()) return;
+    // a card longer than a column is cut anyway, so it begins where the one before ends and leaves no blank page
+    for (const c of $("paper").querySelectorAll(".cards > .card")) {
+      const many = (what) => c.querySelectorAll(what).length;
+      c.classList.toggle("long", isLong({ characters: c.textContent.length, paragraphs: many("p, h4, h5, .keys, .note"), items: many("li"), rows: many("tr"),
+        pictures: [...c.querySelectorAll("img")].map((i) => [i.naturalWidth, i.naturalHeight]) }));
+    }
     const manuals = told.filter((x) => parts.get(x).tree).length;
-    const failed = told.filter((x) => p.trees.get(x.key) instanceof Error).map((x) => x.entry.id);
-    $("paperSay").textContent = paperWords(manuals, p.packs.length - manuals, failed);
-    if (failed.length) $("paperSay").append(" ", linkish("try again", () => makePaper(p)));
+    const failed = told.filter((x) => parts.get(x).failed).map((x) => x.entry.id);
+    $("paperSay").textContent = paperWords(manuals, p.packs.length - manuals, failed, missing);
+    if (failed.length || missing) $("paperSay").append(" ", linkish("try again", () => { $("paperSay").focus(); makePaper(p); }));
     document.title = paperDay(new Date()).file;       // the name the browser offers for the PDF, while the panel is open
     document.body.classList.add("onpaper");
     $("paperPrint").disabled = false;
@@ -3871,7 +3887,7 @@
       el("p", "by", [packsWord(total), "open-field " + p.release, "OS " + FW, paperDay(new Date()).words].join(" · ")));
     for (const g of p.groups) {
       index.append(el("h3", "", g.label));
-      for (const x of g.packs) index.append(line(two(x.n), Object.assign(el("a", "", x.entry.id), { href: "#" + at(x) }), parts.get(x).tree ? "" : "no manual"));
+      for (const x of g.packs) index.append(line(two(x.n), Object.assign(el("a", "", x.entry.id), { href: "#" + at(x) }), parts.get(x).note || ""));
     }
     if (p.others.length) {
       index.append(el("h3", "", "not in the list"));
@@ -3890,9 +3906,6 @@
         drawManual(s, e, tree, face);
         const cards = el("div", "cards");
         cards.append(...s.querySelectorAll(":scope > .card"));
-        // about what a column of a page holds, a picture taken as 750 characters: a longer card is cut anyway, so it begins
-        // where the one before ends and leaves no blank page
-        for (const c of cards.children) c.classList.toggle("long", c.textContent.length + 750 * c.querySelectorAll("img").length > 3600);
         s.append(cards);
       } else {
         const l = el("div", "lead"), words = el("div", "words");
