@@ -74,6 +74,7 @@
     "module/build_b83_tape_asks.s",
     "module/build_b84_map_whole.cpp",
     "module/build_b84_map_whole.s",
+    "module/build_b86_save_list.cpp",
     "module/build_r6d_popups.s",
     "module/build_r6b_keeps.cpp",
     "module/build_r4_keeps.s",
