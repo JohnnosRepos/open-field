@@ -1156,6 +1156,18 @@
    "group": "files",
    "what": "The disk's own open, under both families: the folder the path is counted from, the path, the flags and the rights, the fourth argument on the stack. A handle, from 0 on, or -1. Our code stands where the firmware calls it for a tape's map and hands the four arguments on as they came. The handle 0 is a good one, though some callers in the firmware take it for a failure.",
    "thread": "Ours: the threads that load and write a tape's map."
+  },
+  "0x8d4fcd5c": {
+   "name": "label_known",
+   "group": "tapes",
+   "what": "Answers not 0 when a place of the unit's tapes has that very name as its label. Takes a text object (`string_ctor`), and leaves it as it is.",
+   "thread": "Ours: the disk mode's thread."
+  },
+  "0x8fcbbbae": {
+   "name": "folder_name_short",
+   "group": "disk",
+   "what": "Makes a text object in `out` from the one at `name`: its first 12 letters, in lower case, a letter being one byte or more in UTF-8. Our code hands a folder's name on to it when no tape on the unit has the whole name. Give the memory of a text of more than fifteen bytes back with `free`.",
+   "thread": "Ours: the disk mode's thread."
   }
  }
 }

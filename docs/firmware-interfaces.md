@@ -17,7 +17,7 @@ typedef int (*FileSizeFn)(const char* path);
 
 **The threads.** *The main thread* runs the start-up. *The display thread* draws a frame some sixty times a second; the shared part calls our frame functions from it. *The key thread* hands key presses and knob turns to the mode that is shown. *The audio thread* makes the sound, a block of 64 samples at a time, and must never wait: no log line, no file, no memory asked for there. Where the last column says "ours", it names the threads our code calls the function on today; that it is safe on another thread has not been shown.
 
-There are 199 functions bound in the sources. 181 are described below, by subject. The other 18 are listed at the end with their type and the files that bind them: their words are still to be written.
+There are 201 functions bound in the sources. 183 are described below, by subject. The other 18 are listed at the end with their type and the files that bind them: their words are still to be written.
 
 ## The log
 
@@ -266,6 +266,7 @@ The unit has eight places for tapes, 0 to 7. Our code calls these for a pack tha
 | `0x8c0d6d92` | `void list_step(void* list, int word)` | The step the tape list is at: takes the list's object and 0 for its rows, 1 for a name being typed, 2 for a delete being confirmed. | Ours: the key thread, with 0, when the tape being named or deleted there is gone. |
 | `0x8c0d8560` | `void list_pick(int place, int type)` | The tape list's pick of the tape to load once one is deleted: takes the deleted one's place and the list's tape type, and selects the tape it picks (`place_select`). | Ours: the key thread, in place of the firmware's own call. |
 | `0x8d4fc91c` | `int place_selected(void)` | The place of the selected tape, 0 to 7; -1 when none is, as after the delete of the last one. Our code asks it before a new tape in the tape list. | Ours: the key thread. |
+| `0x8d4fcd5c` | `int label_known(const void* name)` | Answers not 0 when a place of the unit's tapes has that very name as its label. Takes a text object (`string_ctor`), and leaves it as it is. | Ours: the disk mode's thread. |
 
 ## The disk mode
 
@@ -277,6 +278,7 @@ When the unit is a disk on a computer, the firmware builds a tree of folders and
 | `0x8fcaeb10` | `void* make_folder(void* parent, const char* name)` | Makes a folder of the disk mode's tree inside `parent` and gives it back. The folder's behaviour comes from the parent's behaviour, its word at +0x10. It gives back 0 with a line in the log for a name the parent already has, or when the behaviour gives none. | Ours: the disk mode's thread. |
 | `0x8fcaed68` | `void* add_file(void* folder, const char* name)` | Adds a file to a folder of the disk mode's tree and gives back its node, or 0 when the folder's behaviour gives no file object for the name (its word at +0x14). An empty name stops the unit. | Ours: the disk mode's thread. |
 | `0x8fcbabb8` | `void fs_file_ctor(void* obj, const char* path)` | Makes the firmware's file object for a file on the disk in memory the caller provides, 64 bytes from `new`: the object the disk mode reads and writes a file through. The path is copied into a text object of the firmware at the object's +4, and the file is not open yet. The object's first word is its table of twelve functions. | Ours: the disk mode's thread. |
+| `0x8fcbbbae` | `void folder_name_short(void* out, const void* name)` | Makes a text object in `out` from the one at `name`: its first 12 letters, in lower case, a letter being one byte or more in UTF-8. Our code hands a folder's name on to it when no tape on the unit has the whole name. Give the memory of a text of more than fifteen bytes back with `free`. | Ours: the disk mode's thread. |
 
 ## The keyboard controller, MIDI out and the restart
 

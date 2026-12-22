@@ -811,6 +811,13 @@
    "sum": "0x7a196008",
    "group": "base",
    "name": "The entry of the tape list's copy of a tape."
+  },
+  {
+   "address": "0x8fcbbe16",
+   "length": 8,
+   "sum": "0x59645f6a",
+   "group": "base",
+   "name": "In the disk mode, where the tape of a folder is looked for by the folder's name: the call that shortens the name to 12 letters, in lower case, with the hand-over of its first argument and the step behind it."
   }
  ],
  "image": [
@@ -1595,6 +1602,12 @@
      "room": "op1f_map_copy_room",
      "copies": 8,
      "does": "A jump to ours, which runs the firmware's function (through a trampoline) unless under 2 MiB are free on the disk: then nothing is begun and the screen says DISK FULL."
+    },
+    {
+     "address": "0x8fcbbe16",
+     "form": "call",
+     "target": "op1f_tape_folder_stub",
+     "does": "A call to our stub, which hands the name on whole when a tape on the unit has that very name, so that the folder of a tape with a long name, or one with capitals, opens that tape and no new one is made; every other name is shortened by the firmware's call as before. Then the step behind it."
     }
    ]
   }
