@@ -1,9 +1,10 @@
 // Host test of the room made early in the unit's list of what can be saved (module/build_b86_save_list.cpp, base 86).
-// The unit is a small model: the list (its entries, its room, and a move to a bigger block when a full one takes one
-// more), the background worker (at rest, or in the middle of a save, when it reads the block it began with), the disk mode, the
-// settings' sections, and the two sequencers, which join the list at their first use and stop the unit when a section of
-// theirs is missing. A list that moves while the worker is in a save is the stop the part is there against. An address the
-// part has no business with ends the test. Built with OP1F_BEFORE it is the unit without the part. For a 32-bit target:
+// The unit is a small model: its heap (blocks at the unit's own addresses, taken and given back; one given back holds
+// nothing to read), the list in one of them (what joins a full list moves it to a bigger block, as the firmware does), the
+// background worker (at rest, or in the middle of a save, when it goes on through the block it began with) and the disk
+// mode. A worker that reads a block given back is the stop the part is there against. What another thread does while the
+// part waits for the heap is a case's `meanwhile`. An address the part has no business with, a block given back twice, or
+// a call with the interrupts off ends the test. Built with OP1F_BEFORE it is the unit without the part. For a 32-bit target:
 //   em++ -std=c++17 -DOP1F_HOST -I module tools/tests/host/save_list_test.cpp -o <out>.js && node <out>.js
 // or Visual Studio's compiler for x86. tools/tests/test_save_list.py runs it.
 #include <cstdarg>
@@ -14,31 +15,79 @@
 typedef unsigned int u32;
 
 enum { AT_REST = 0, IN_A_SAVE = 1 };
-enum { KEPT = 0x84934f7c, FRAME = 0x84934fa0, BLOCK = 0x8c26b3e8 };
+enum { KEPT = 0x84934f7c, FRAME = 0x84934fa0, BLOCKS = 0x8c200000, APART = 0x10000, BLOCKS_MOST = 256, WORDS = 1024 };
 struct Unit {
-    u32 block, entries, room, made;          // the list
+    u32 first, end, top, made;               // the list's three words, and whether it is there
     int worker;                              // AT_REST, IN_A_SAVE
+    u32 walks, walks_to;                     // where the worker is in the block it began with
     u32 name, rests_in, rests_for, kept;     // what the worker's task shows
     u32 disk;                                // the disk mode
-    int section[4];                          // the settings: 1 there, 0 not, 2 there and no section
-    int used[2];                             // the two sequencers
-    int asked[2];                            // calls of each
+    unsigned largest;                        // the heap's largest free piece
+    int taken, given;                        // the part's blocks
+    int masked;                              // the interrupts are off
+    int masked_words;                        // entries copied with them off
     int stopped;                             // the unit stopped
-    int moves;
-    int values;                              // settings' values made and not given back
-    int most_pieces;                         // the most pieces of work in one frame
-    int pieces;
+    void (*meanwhile)();                     // what another thread does while the part waits for the heap
 };
 static Unit u;
+static u32 heap[BLOCKS_MOST][WORDS];         // the blocks' words
+static u32 held[BLOCKS_MOST];                // a block's words, 0 when it is given back
+static int blocks;
+static u32 joined;                           // the entries made so far: each its own number
 static char lines[8][320];
 static int said;
 
+static void wrong(const char* what, u32 a) { printf("%s 0x%08x\n", what, a); exit(3); }
+static u32 block_of(u32 a) { return (a - (u32)BLOCKS) / (u32)APART; }
+static u32* word_at(u32 a) {                                     // a word of a block that is held
+    u32 b = block_of(a), w = ((a - (u32)BLOCKS) % (u32)APART) >> 2;
+    if (a < (u32)BLOCKS || (a & 3u) || b >= (u32)blocks || w >= held[b]) return 0;
+    return &heap[b][w];
+}
+static u32 take(u32 bytes) {
+    if (blocks == BLOCKS_MOST || bytes > sizeof heap[0] || (bytes & 3u)) wrong("a block of so many bytes:", bytes);
+    held[blocks] = bytes >> 2;
+    return (u32)BLOCKS + (u32)APART * (u32)blocks++;
+}
+static void give(u32 a) {
+    u32 b = block_of(a);
+    if (a != (u32)BLOCKS + (u32)APART * b || b >= (u32)blocks || !held[b]) wrong("given back, and no block that is held:", a);
+    held[b] = 0;
+}
+
+// The firmware's side of the list.
+static u32 entries_now() { return (u.end - u.first) >> 2; }
+static u32 places_now() { return (u.top - u.first) >> 2; }
+static void join() {
+    if (u.end == u.top) {
+        u32 n = entries_now(), more = n + (n >> 1), to = take(more << 2);
+        for (u32 i = 0; i < n; ++i) *word_at(to + 4u * i) = *word_at(u.first + 4u * i);
+        give(u.first);
+        u.first = to;
+        u.end = to + 4u * n;
+        u.top = to + 4u * more;
+    }
+    *word_at(u.end) = ++joined;
+    u.end += 4u;
+}
+static void leave() { u.end -= 4u; }
+static void save_begins() { u.worker = IN_A_SAVE; u.walks = u.first; u.walks_to = u.end; }
+static void save_ends() {                                        // the rest of the worker's way through the list
+    for (; u.walks != u.walks_to; u.walks += 4u) if (!word_at(u.walks)) u.stopped = 1;
+    u.worker = AT_REST;
+}
+static int in_order() {                                          // every entry there, once, in the order they joined
+    for (u32 i = 0; i < entries_now(); ++i) { u32* w = word_at(u.first + 4u * i); if (!w || *w != i + 1u) return 0; }
+    return u.end <= u.top;
+}
+
+// The part's side.
 static u32 read_word(u32 a) {
     switch (a) {
     case 0x84d21090u: return u.made;
-    case 0x84d2109cu: return u.block;
-    case 0x84d210a0u: return u.block + 4u * u.entries;
-    case 0x84d210a4u: return u.block + 4u * u.room;
+    case 0x84d2109cu: return u.first;
+    case 0x84d210a0u: return u.end;
+    case 0x84d210a4u: return u.top;
     case 0x84d25bccu: return u.disk;
     case 0x849350d0u: return u.kept;
     case 0x849350d0u + 52u: return u.name;
@@ -46,41 +95,32 @@ static u32 read_word(u32 a) {
     case KEPT + 0x18u: return FRAME;
     case FRAME + 4u: return u.worker == AT_REST ? u.rests_for : 0x8fca1eb0u;
     }
-    printf("read of 0x%08x, where the part has no business\n", a);
-    exit(3);
+    u32* w = word_at(a);
+    if (!w) wrong("read where the part has no business:", a);
+    return *w;
 }
-static void join() {
-    if (u.entries == u.room) {
-        u.room += u.room >> 1;
-        u.block += 0x100000u;
-        ++u.moves;
-        if (u.worker == IN_A_SAVE) u.stopped = 1;               // the worker goes on through the block given back
-    }
-    ++u.entries;
+static void write_word(u32 a, u32 v) {
+    if (!u.masked) wrong("written with the interrupts on:", a);
+    if (a == 0x84d2109cu) { u.first = v; return; }
+    if (a == 0x84d210a0u) { u.end = v; return; }
+    if (a == 0x84d210a4u) { u.top = v; return; }
+    u32* w = word_at(a);
+    if (!w) wrong("written where the part has no business:", a);
+    ++u.masked_words;
+    *w = v;
 }
-static void* use(int k) {                                       // a sequencer's use, the owner's or the part's
-    if (!u.used[k]) {
-        if (u.section[2 * k] != 1 || u.section[2 * k + 1] != 1) { u.stopped = 1; return 0; }
-        join();
-        join();
-        u.used[k] = 1;
-    }
-    return &u;
+static void not_masked(const char* what) { if (u.masked) wrong(what, 0); }
+static void* part_takes(u32 bytes) {
+    not_masked("a block asked for with the interrupts off:");
+    ++u.taken;
+    u32 a = take(bytes);
+    if (u.meanwhile) { void (*now)() = u.meanwhile; u.meanwhile = 0; now(); }
+    return (void*)a;
 }
-static void* ask(int k) { ++u.asked[k]; ++u.pieces; return use(k); }
-static void* finger() { return ask(0); }
-static void* pattern() { return ask(1); }
-static void make_value(void* value, int kind) { memset(value, 0, 12); ((unsigned char*)value)[4] = (unsigned char)kind; ++u.values; }
-static void drop_value(void* value) { (void)value; --u.values; }
-static int read_settings(int file, const char* group, const char* name, void* value) {
-    static const char* const NAMES[] = { "ok_synth", "ok_drum", "drumseq_synth", "drumseq_drum" };
-    ++u.pieces;
-    if (file != 0 || strcmp(group, "sequencers") != 0) return 0;
-    for (int i = 0; i < 4; ++i)
-        if (strcmp(name, NAMES[i]) == 0 && u.section[i]) { ((unsigned char*)value)[4] = u.section[i] == 1 ? 7 : 1; return 1; }
-    return 0;
-}
+static void part_gives(void* memory) { not_masked("a block given back with the interrupts off:"); ++u.given; give((u32)memory); }
+extern "C" unsigned op1f_heap_room(unsigned* largest);
 extern "C" void op1f_log(int level, const char* file, int line, const char* format, ...) {
+    not_masked("a line with the interrupts off:");
     (void)level; (void)file; (void)line;
     va_list more;
     va_start(more, format);
@@ -90,121 +130,201 @@ extern "C" void op1f_log(int level, const char* file, int line, const char* form
 }
 
 #define RD32(a) read_word(a)
-#define STOCK_JSON_MAKE make_value
-#define STOCK_JSON_DESTROY drop_value
-#define STOCK_SETTINGS_READ read_settings
-#define STOCK_FINGER finger
-#define STOCK_PATTERN pattern
+#define WR32(a, v) write_word(a, v)
+#define MASK_OFF(mask) (mask = 1u, u.masked = 1)
+#define MASK_ON(mask) (u.masked = mask ? 0 : 1)
+#define STOCK_NEW part_takes
+#define STOCK_FREE part_gives
 #if defined(_MSC_VER)
 #define asm(name)                                                // a name for the linker: this one program needs none
 #endif
 #include "../../../module/build_b86_save_list.cpp"
+extern "C" unsigned op1f_heap_room(unsigned* largest) { not_masked("the heap's room asked with the interrupts off:"); *largest = u.largest; return u.largest; }
 
 static int failures;
-static void check(int ok, const char* name) { printf("check %s: %s\n", ok ? "ok" : "FAIL", name); if (!ok) ++failures; }
+static void check(int ok, const char* name) {
+    printf("check %s: %s\n", ok ? "ok" : "FAIL", name);
+    if (!ok) { ++failures; printf("  %u of %u, blocks %d taken %d given, %d lines, the last: %s\n", entries_now(), places_now(), u.taken, u.given, said, said ? lines[said < 8 ? said - 1 : 7] : ""); }
+}
 
 static void start(u32 entries, u32 room) {                       // a new start of the unit
     memset(&u, 0, sizeof u);
     memset(&at, 0, sizeof at);
     memset(lines, 0, sizeof lines);
+    memset(held, 0, sizeof held);
     said = 0;
-    u.block = BLOCK;
-    u.entries = entries;
-    u.room = room;
+    blocks = 0;
+    joined = 0;
+    u.first = u.end = take(room << 2);
+    u.top = u.first + (room << 2);
+    for (u32 i = 0; i < entries; ++i) join();
     u.made = 1;
     u.kept = KEPT;
     u.name = 0x6f576742u;
     u.rests_in = 0x8c04fea2u;
     u.rests_for = 0x8d4eadfeu;
-    for (int i = 0; i < 4; ++i) u.section[i] = 1;
+    u.largest = 14u << 20;
 }
 static void frames(int n) {
     for (int i = 0; i < n; ++i) {
-        u.pieces = 0;
 #ifndef OP1F_BEFORE
         op1f_save_list_frame();
 #endif
-        if (u.pieces > u.most_pieces) u.most_pieces = u.pieces;
     }
 }
-static int nothing_done() { return u.asked[0] == 0 && u.asked[1] == 0 && u.moves == 0 && !u.stopped && u.values == 0; }
+static int held_blocks() { int n = 0; for (int i = 0; i < blocks; ++i) n += held[i] != 0; return n; }
+static int untouched(u32 entries, u32 places) {                  // the list as it was, and no block of the part's kept
+    return u.first == (u32)BLOCKS && entries_now() == entries && places_now() == places && in_order() && u.taken == u.given && held_blocks() == 1 && !u.stopped;
+}
+static int moved(u32 entries, u32 places) {                      // the list in a block of the part's, the old one given back
+    return u.first != (u32)BLOCKS && entries_now() == entries && places_now() == places && in_order() && u.taken == u.given && held_blocks() == 1 && !u.stopped;
+}
 static int line_is(const char* words) { return said == 1 && strcmp(lines[0], words) == 0; }
+
+static void one_joins() { join(); }
+static void one_leaves() { leave(); }
+static void one_leaves_one_joins() { leave(); --joined; join(); }
+static void three_join() { join(); join(); join(); }              // the list of 92 of 94 moves by itself
+static void worker_wakes() { save_begins(); }
+static void disk_opens() { u.disk = 1; }
 
 int main() {
     start(92, 94);
     frames(200);
-    check(u.used[0] && u.used[1] && u.entries == 96 && u.room == 141 && u.moves == 1 && !u.stopped && u.values == 0
-          && line_is("save list: 92 of 94 before, 96 of 141 after (finger ready, pattern ready; frame 36)"),
-          "a start with 92 of 94: both sequencers ready within a second, 96 of 141, one line");
-    check(u.most_pieces == 1, "one piece of the work a frame");
+    check(moved(92, 140) && u.masked_words == 92 && line_is("save list: moved in a quiet moment, 92 of 94 before, 92 of 140 now (frame 31)"),
+          "a start with 92 of 94: 92 of 140 within a second, the same entries in the same order, the old block given back, one line");
 
     start(93, 94);
     frames(200);
-    u.worker = IN_A_SAVE;
-    use(0);
-    check(!u.stopped, "a full list, a long save, and the finger sequencer's first use: the unit goes on");
+    save_begins();
+    join();
+    join();                                                      // the finger sequencer's first use
+    save_ends();
+    check(!u.stopped && in_order(), "a full list, a long save, and the finger sequencer's first use: the unit goes on");
     start(92, 94);
     frames(200);
-    u.worker = IN_A_SAVE;
-    use(0);
-    use(1);
-    check(!u.stopped, "both sequencers' first use in one long save: the unit goes on");
+    save_begins();
+    for (int i = 0; i < 4; ++i) join();
+    save_ends();
+    check(!u.stopped && in_order(), "both sequencers' first use in one long save: the unit goes on");
+
+    int all = 1;
+    for (u32 n = 79; n <= 94; ++n) {
+        start(n, 94);
+        frames(200);
+        all = all && moved(n, n + 48u) && said == 1;
+        save_begins();
+        for (int i = 0; i < 48; ++i) join();                      // as many more as it has places for
+        all = all && held_blocks() == 1;
+        save_ends();
+        all = all && !u.stopped && in_order();
+    }
+    check(all, "79 to 94 entries of 94: each list gets 48 free places, and takes 48 more without a move");
+    all = 1;
+    for (u32 n = 60; n <= 78; ++n) { start(n, 94); frames(200); all = all && untouched(n, 94) && u.taken == 0 && said == 1; }
+    start(96, 141);
+    frames(200);
+    check(all && untouched(96, 141) && u.taken == 0 && line_is("save list: 96 of 141, room enough: left as it is (frame 31)"),
+          "16 places free or more, or a pack that made the room: left as it is");
+    start(300, 301);
+    frames(200);
+    check(untouched(300, 301) && u.taken == 0 && line_is("save list: 300 of 301, too long to move: left as it is (frame 31)"), "a list too long for a short stretch: left as it is");
 
     start(92, 94);
-    u.worker = IN_A_SAVE;
+    save_begins();
     frames(100);
-    int before = nothing_done() && said == 0;
-    u.worker = AT_REST;
+    int before = untouched(92, 94) && u.taken == 0 && said == 0;
+    save_ends();
     frames(30);
-    before = before && u.pieces == 0 && nothing_done();
-    frames(6);
-    check(before && u.asked[0] == 1 && u.asked[1] == 1 && u.room == 141 && said == 1, "a busy worker: nothing until it rested in thirty frames in a row");
-
+    before = before && u.taken == 0;
+    frames(1);
+    check(before && moved(92, 140) && said == 1, "a busy worker: nothing until it rested in thirty frames in a row");
     start(92, 94);
-    for (int i = 0; i < 40; ++i) { u.worker = AT_REST; frames(29); u.worker = IN_A_SAVE; frames(1); }
-    check(nothing_done() && said == 0, "a worker that rests twenty-nine frames at a time: nothing yet");
-
+    for (int i = 0; i < 40; ++i) { frames(29); save_begins(); frames(1); save_ends(); }
+    check(untouched(92, 94) && u.taken == 0 && said == 0, "a worker that rests twenty-nine frames at a time: nothing yet");
     start(92, 94);
-    u.worker = IN_A_SAVE;
+    save_begins();
     frames(3700);
-    int gave_up = nothing_done() && line_is("save list: the background worker did not rest in 3600 frames: nothing done, 92 of 94");
-    u.worker = AT_REST;
+    int gave_up = untouched(92, 94) && line_is("save list: no quiet moment in 3600 frames: left as it is, 92 of 94");
+    save_ends();
     frames(5000);
-    check(gave_up && nothing_done() && said == 1, "a worker that never rests: given up after 3600 frames with one line, and nothing later");
+    check(gave_up && untouched(92, 94) && u.taken == 0 && said == 1, "a worker that never rests: given up after 3600 frames with one line, and nothing later");
 
     start(92, 94);
     u.disk = 1;
     frames(9000);
-    int shut = nothing_done() && said == 0;
+    int shut = untouched(92, 94) && u.taken == 0 && said == 0;
     u.disk = 0;
     frames(30);
-    shut = shut && nothing_done();
-    frames(6);
-    check(shut && u.room == 141 && said == 1, "the disk mode open: nothing and no frame counted; closed again: done after thirty frames");
+    shut = shut && u.taken == 0;
+    frames(1);
+    check(shut && moved(92, 140) && said == 1, "the disk mode open: nothing and no frame counted; closed again: done after thirty frames");
+
+    // What another thread does between the choice of the block and the stretch with the interrupts off.
+    struct { void (*what)(); u32 entries, places; const char* name; } between[] = {
+        { one_joins, 93, 94, "an entry joins while the block is asked for: that block is given back, and the next quiet moment moves all 93" },
+        { one_leaves, 91, 94, "an entry leaves while the block is asked for: the same, with 91" },
+        { three_join, 95, 141, "the list moves by itself while the block is asked for: the block is given back, the list has its room" },
+    };
+    for (auto& b : between) {
+        start(92, 94);
+        u.meanwhile = b.what;
+        frames(31);
+        int first_time = u.taken == 1 && u.given == 1 && u.masked_words == 0 && entries_now() == b.entries && places_now() == b.places && in_order() && said == 0;
+        frames(31);
+        int then = b.places == 94 ? moved(b.entries, b.entries + 48u) && u.taken == 2 : entries_now() == b.entries && places_now() == b.places && in_order() && u.taken == 1;
+        check(first_time && then && said == 1 && held_blocks() == 1, b.name);
+    }
+    start(92, 94);
+    u.meanwhile = one_leaves_one_joins;
+    frames(31);
+    check(moved(92, 140) && said == 1, "one leaves and one joins meanwhile, the three words the same: the entries of that moment are the ones moved");
+    start(92, 94);
+    u.meanwhile = worker_wakes;
+    frames(31);
+    int kept_off = untouched(92, 94) && u.taken == 1 && said == 0;
+    frames(200);
+    kept_off = kept_off && untouched(92, 94) && u.taken == 1;
+    save_ends();
+    frames(31);
+    check(kept_off && moved(92, 140) && u.taken == 2 && said == 1, "the worker wakes while the block is asked for: that block is given back, and the save has its list to the end");
+    start(92, 94);
+    u.meanwhile = disk_opens;
+    frames(500);
+    int away = untouched(92, 94) && u.taken == 1 && said == 0;
+    u.disk = 0;
+    frames(31);
+    check(away && moved(92, 140) && said == 1, "the disk mode opens while the block is asked for: that block is given back, done once it is closed");
+    start(92, 94);
+    for (int i = 0; i < 3700; ++i) { u.meanwhile = entries_now() > 92 ? one_leaves : one_joins; frames(1); }
+    check(u.first == (u32)BLOCKS && in_order() && u.taken == 116 && u.given == 116 && line_is("save list: no quiet moment in 3600 frames: left as it is, 92 of 94"),
+          "a list that changes every time: every block given back, and given up after 3600 frames");
 
     start(92, 94);
-    frames(33);                                                   // the finger's three pieces are done
-    int half = u.used[0] && !u.used[1] && u.entries == 94 && u.moves == 0;
-    u.disk = 1;
-    frames(500);
-    half = half && !u.used[1];
-    u.disk = 0;
-    u.worker = IN_A_SAVE;
-    frames(500);
-    half = half && !u.used[1] && said == 0;
-    u.worker = AT_REST;
+    u.largest = 1u << 20;
     frames(200);
-    check(half && u.used[1] && u.room == 141 && !u.stopped && said == 1, "a disk mode opened, then a save begun between two pieces: the rest waits for both");
+    int low = untouched(92, 94) && u.taken == 0 && line_is("save list: the heap is low, its largest free piece 1024 KiB: left as it is, 92 of 94 (frame 31)");
+    u.largest = 14u << 20;
+    frames(5000);
+    int none = untouched(92, 94) && u.taken == 0 && said == 1;
+    start(92, 94);
+    u.largest = 0;
+    frames(200);
+    none = none && untouched(92, 94) && u.taken == 0 && said == 1;
+    start(92, 94);
+    u.largest = (1u << 20) + 4u * 140u;
+    frames(200);
+    check(low && none && moved(92, 140), "no room in the heap: no block is asked for, the list is left as it is, one line");
 
     start(92, 94);
     u.made = 0;
     frames(100);
-    int waits = nothing_done();
+    int waits = untouched(92, 94) && u.taken == 0 && said == 0;
     u.made = 1;
     frames(100);
-    check(waits && u.room == 141, "a list the start has not made yet: waited for");
+    check(waits && moved(92, 140), "a list the start has not made yet: waited for");
 
-    int none = 1;
+    none = 1;
     for (int which = 0; which < 5; ++which) {
         start(92, 94);
         if (which == 0) u.name = 0x6e69616du;
@@ -213,35 +333,13 @@ int main() {
         if (which == 3) u.kept = 0x11802ff4u;
         if (which == 4) u.kept = 0;
         frames(4000);
-        none = none && nothing_done() && said == 1;
+        none = none && untouched(92, 94) && u.taken == 0 && said == 1;
     }
-    check(none, "a firmware whose worker is not the one known (its name, where it rests, where its registers are kept): nothing is called");
-
-    int kept = 1;
-    for (int which = 0; which < 8; ++which) {
-        start(92, 94);
-        u.section[which & 3] = which < 4 ? 0 : 2;
-        frames(4000);
-        int k = (which & 3) >> 1;
-        kept = kept && !u.stopped && u.asked[k] == 0 && u.asked[1 - k] == 1 && u.values == 0 && said == 1 && strstr(lines[0], "not in the settings: left") != 0;
-    }
-    check(kept, "settings without one of the four sections: that sequencer is left to its first use, and the unit does not stop at the start");
-
-    start(92, 94);
-    use(0);
-    frames(200);
-    check(u.entries == 96 && u.room == 141 && u.moves == 1 && !u.stopped && line_is("save list: 94 of 94 before, 96 of 141 after (finger ready, pattern ready; frame 36)"),
-          "the finger sequencer used already: it joins nothing again");
-    start(92, 94);
-    use(0);
-    use(1);
-    frames(200);
-    check(u.entries == 96 && u.room == 141 && nothing_done() == 0 && u.asked[0] == 0 && u.asked[1] == 0 && line_is("save list: 96 of 141, room enough: left alone (frame 31)"),
-          "both used already, or a pack made the room: left alone");
+    check(none, "a firmware whose worker is not the one known (its name, where it rests, where its registers are kept): nothing is touched");
 
     start(92, 94);
     frames(20000);
-    check(u.asked[0] == 1 && u.asked[1] == 1 && said == 1, "once a start");
+    check(moved(92, 140) && u.taken == 1 && said == 1, "once a start");
 
     if (!failures) printf("save list host test: ok\n");
     return failures ? 1 : 0;
