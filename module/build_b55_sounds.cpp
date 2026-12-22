@@ -113,6 +113,7 @@ extern "C" void op1f_tape_write_turn(void) OP1F_NAMED("op1f_tape_write_turn");
 extern "C" void op1f_tape_asks_turn(void) OP1F_NAMED("op1f_tape_asks_turn");
 // Base 84: a tape whose map the disk had no room for, saved again (module/build_b84_map_whole.cpp), behind it.
 extern "C" void op1f_map_turn(void) OP1F_NAMED("op1f_map_turn");
+extern "C" void op1f_tape_controls_turn(void) OP1F_NAMED("op1f_tape_controls_turn");     // Base 87: the tape's controls for a pack (module/build_b87_tape_controls.cpp)
 
 #ifdef OP1F_HOST
 // The harness's: STOCK_LOG, STOCK_POST_SYNTH, STOCK_POST_DRUM, STOCK_STRING_CTOR, STOCK_FREE, STOCK_FILE_SIZE,
@@ -1707,6 +1708,7 @@ extern "C" void op1f_sounds_key_turn() {
     op1f_tape_write_turn();
     op1f_tape_asks_turn();
     op1f_map_turn();
+    op1f_tape_controls_turn();
 }
 
 // The knob words' read, at its entry (the display thread): the read's own vector, to be handed back as it stands,

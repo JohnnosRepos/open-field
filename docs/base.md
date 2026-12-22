@@ -118,6 +118,7 @@ Starting with base 33, new capabilities are added without incrementing the level
 | 84 | [Tapes asked for by a pack](#base-84-tapes-asked-for-by-a-pack): `op1f_tape_ask` loads, makes, deletes or names one of the unit's tapes for a pack; `op1f_tape_hide` leaves places out of the unit's tape list; `op1f_tape_aside` tells whether a pack said the loaded tape stands beside another; `op1f_tape_list` the list's highlighted row; `op1f_input_events` counts the key downs and turns, whoever took them; `op1f_tape_undo_room` lends the memory in which the undo steps of a tape are kept over such a load | `op1f_tape_asks_1` (imported weak) |
 | 84 | [A full disk and the tapes](#base-84-a-full-disk-and-the-tapes): a tape's map is replaced only by one that was written whole; `op1f_tape_unsaved` says the same of a pack's own file beside it | none: the name is imported weak |
 | 85 | [Input engines](level-9.md#an-input-engine-base-85): a synth engine whose ask says `"input": true` rides the unit's amp engine and plays the live input once a block, whatever the keys do, through the sound's effect, its LFO and the slot; its sounds are amp sounds and its page stands in on the amp page | `op1f_input_engines_1` |
+| 87 | [The tape's controls](#base-87-the-tapes-controls-for-a-pack): `op1f_tape_control` sends the tape to a place, sets the loop's ends and its switch, ends the recording that runs while the tape plays on (now, or when the tape comes to a place), and stops the tape | `op1f_tape_control_1` (imported weak) |
 
 A pack with a card does not need to list `base` in its recipe's `works_with`—the level mark handles that dependency. The four packs in [open-field-packs](https://github.com/LaP0573/open-field-packs) (`8 tracks`, `fx train`, `lfo`, and `sidechain`) only list each other in `works_with` for symbols they exchange directly (`8 tracks` with `sidechain`, and `fx train` with `lfo`).
 
@@ -678,6 +679,104 @@ extern "C" int op1f_rack_again(const Op1fCard* card, unsigned which) OP1F_NAMED(
 if (&op1f_rack_back_1 != 0) {
     if (op1f_rack_off(&my_card, which) == 1) show_wagon_off(which);     // the base switched it off
     else if (my_wagon_coupled_again(which)) op1f_rack_again(&my_card, which);   // 0 done or nothing was off
+}
+```
+
+### Base 87: the tape's controls for a pack
+
+A pack works the tape as your hands do: it sends the tape to a place, sets the loop's ends and switches the loop on or off, ends a recording while the tape plays on, and stops the tape. Up to base 86 a pack could read the tape's place ([base 71](#base-71-the-tapes-place-and-a-capture)) and write into a track ([base 72](#base-72-a-write-into-a-tape-track)), but the moves were the owner's alone. There is nothing to announce beforehand, and it works on whatever is going on: a recording the owner began too. The owner chose to install the pack, and the pack answers for what it does. No new level and no new kind of ask: this part only adds names behind the earlier bases'.
+
+- **The ask.** From its frame function, a pack calls `op1f_tape_control(card, control)` with an `Op1fTapeControl` (24 bytes): `bytes` (the record's size), `what`, `place`, `loop_in`, `loop_out` and `flags` (0). The base keeps a copy. It answers `0` when taken, and the thing is done within a few milliseconds (an end of a recording at a place: when the tape comes there). A number below 0 means nothing was done and nothing changed, and says why (the table of answers below).
+
+| `what` | What it does |
+| --- | --- |
+| `OP1F_TAPE_GO` (1) | The tape goes to frame `place` (0 to `OP1F_TAPE_FRAMES`), standing or playing. One that plays plays on from there |
+| `OP1F_TAPE_SET_LOOP` (2) | The loop's ends become `loop_in` and `loop_out`: it plays `loop_in` to `loop_out - 1`. At least `OP1F_TAPE_LOOP_LEAST` (128) frames, `loop_out` at most `OP1F_TAPE_FRAMES`. The switch stays as it was. Together with `OP1F_TAPE_LOOP_OFF` the ends may lie closer, or on one frame |
+| `OP1F_TAPE_LOOP_ON` (4), `OP1F_TAPE_LOOP_OFF` (8) | The loop's switch alone, as the loop key: switched off, the loop keeps its ends, and switched on it has them again |
+| `OP1F_TAPE_END_TAKE` (16) | The recording that runs ends and the tape plays on. `place`: `OP1F_TAPE_HERE` for now, or the frame it is to end at |
+| `OP1F_TAPE_STOP` (32) | The tape stops, as with the STOP key, and a recording ends with it |
+
+- **Together.** The loop's ends, one of its two switches and a `GO` may be one ask: `OP1F_TAPE_SET_LOOP | OP1F_TAPE_LOOP_ON | OP1F_TAPE_GO`. The loop comes first, the tape goes right behind it. `OP1F_TAPE_END_TAKE` and `OP1F_TAPE_STOP` stand alone.
+- **How a jump sounds.** It is a cut. On a tape that plays, the sound dips for about 4 ms when the unit still has the sound of the new place in memory, because it played there a moment ago. Otherwise the sound stops at once, which may click, and it is silent until the new place has been read: 35 to 65 ms where we measured it, on an emulated unit. To repeat a part in time use the loop: its return has no gap.
+- **The loop.** Neither its ends nor its switch moves the tape. A tape outside the ends stays or plays on where it is, and goes round once it comes into the loop. A jump out of a running loop is a jump out: the tape plays on from there. Ends changed while the tape plays inside the loop give no gap.
+- **The loop is the owner's.** Its ends and its switch are kept with the tape, over a restart too, and the unit's undo does not bring back the ones before. A pack that needs the loop for a while reads it first with `op1f_tape_now`, and sets it back when it is done. Many tapes hold a loop that was never set, switched off with both ends at 0: that one can be given back too.
+- **Ending a recording at a place.** The recording runs on until the tape comes to `place`, forward or backwards, over the loop's return too. The unit records in blocks of 64 frames, 1.5 ms. The recording mostly ends less than one block before the place, now and then between one and two blocks, and never past it (a faster tape has longer blocks: 128 frames at double speed). The state gives the exact frame. Ask a tenth of a second ahead or more: one asked for in the last few milliseconds before the place ends late, and in a running loop a place that has just gone by is the next pass's. What was recorded stands on the track as if the owner had ended it, and one press of the unit's undo takes the whole of it back. The tape's own sound goes on without a gap.
+- **The stop.** The tape runs out over about two seconds, as after the key; `OP1F_TAPE_MOVES` in `op1f_tape_now` says when it stands. On a tape that stands it answers `OP1F_TAPE_CONTROL_STANDS` and does nothing: the key's second press, back to the start, is never sent. An armed recording stays armed.
+- **The state.** `op1f_tape_control_state(card, &place)`, from any thread, answers one of the numbers below. Once it is done, `place` gets the frame the tape went to, the frame the recording ended at (the one after its last; for a tape that ran backwards, its first), or the frame the tape was stopped at. It is `0xffffffff` for the loop and until then. An end and a stop are `DONE` once what was recorded stands on the track (the base waits for that a second at most), so from then on the pack may read it, lift it or go elsewhere.
+
+| State or answer | Meaning |
+| --- | --- |
+| `OP1F_TAPE_CONTROL_NONE` (0) | The card asked for nothing, or ended it |
+| `OP1F_TAPE_CONTROL_WAITING` (1) | Taken |
+| `OP1F_TAPE_CONTROL_DONE` (2) | Done |
+| `OP1F_TAPE_CONTROL_REFUSED` (-1) | The ask is none the base can do: a wrong record, a place past the tape's end, a loop too short, a loop switched on that has no ends, not from the pack's own frame function, or eight other packs keep a state. The log says which. Asking again does not help |
+| `OP1F_TAPE_CONTROL_BUSY` (-2) | The pack's own ask before is just being carried out, another pack's jump or loop, capture or write is at work, a tape is being loaded, made, named or deleted, or the unit has an edit of its own to finish. Ask again in the next frame |
+| `OP1F_TAPE_CONTROL_WINDS` (-3) | The tape winds |
+| `OP1F_TAPE_CONTROL_RECORDS` (-4) | A jump or the loop, and the tape records |
+| `OP1F_TAPE_CONTROL_NOT_RECORDING` (-5) | An end, and no recording runs, or it was over before the place |
+| `OP1F_TAPE_CONTROL_STANDS` (-6) | A stop, and the tape stands |
+| `OP1F_TAPE_CONTROL_NEVER` (-7) | An end at a place the tape has passed, or its loop returns before. The recording runs on |
+| `OP1F_TAPE_CONTROL_LEFT` (-8) | No tape is loaded, another one was loaded meanwhile, or the disk mode is open |
+
+- **Several packs.** One jump or loop at a time on the unit: the second pack in the same moment gets `OP1F_TAPE_CONTROL_BUSY`. Ends of recordings do not stand in each other's way: every pack may have one, the first place the tape comes to ends the recording, and the others read `OP1F_TAPE_CONTROL_NOT_RECORDING`. A jump, a changed loop and a stop are refused while another pack's capture or any write runs, since they would break it. An end of a recording never is.
+- **Asked anew.** A pack's new ask takes the place of its own that still waits. So an end of a recording is moved by asking again with another place.
+- **The end.** `op1f_tape_control_end(card)`, from the frame function, puts the state back to `NONE` and withdraws an ask that still waits: the recording runs on. One that is just being carried out goes to its end first, and the state is `NONE` then. The base keeps the states of eight packs at most, so say it once the state is read.
+- **The log.** Every recording a pack ends and every stop writes a line with the pack's name and the frame: `tape control: '<pack>' ended the recording at 176385, asked for 176400`. A pack's first jump and first loop write one too, and a refusal writes one when it is not the pack's last again.
+
+A pack that also runs on an older base takes the names as optional (weak) ones on its own declarations, and uses them only while the mark's address is not 0. This one ends the recording that runs after four bars:
+
+```cpp
+extern "C" const char op1f_tape_control_1 OP1F_NAMED("op1f_tape_control_1") __attribute__((weak));
+extern "C" int op1f_tape_now(Op1fTapeNow* now) OP1F_NAMED("op1f_tape_now") __attribute__((weak));
+extern "C" int op1f_tape_control(const Op1fCard*, const Op1fTapeControl*) OP1F_NAMED("op1f_tape_control") __attribute__((weak));
+extern "C" int op1f_tape_control_state(const Op1fCard*, unsigned*) OP1F_NAMED("op1f_tape_control_state") __attribute__((weak));
+extern "C" void op1f_tape_control_end(const Op1fCard*) OP1F_NAMED("op1f_tape_control_end") __attribute__((weak));
+
+// in the frame function; bar: the frames of one bar at the tape's tempo; asked, was_recording: the pack's own, 0 at first
+if (&op1f_tape_control_1 != 0) {
+    Op1fTapeNow now = { sizeof now };
+    op1f_tape_now(&now);
+    unsigned records = now.flags & OP1F_TAPE_RECORDS;
+    if (records && !was_recording && !(now.flags & OP1F_TAPE_REVERSE)) {
+        unsigned start = 0;                                  // the bar line the recording began at, or the one before it
+        while (start + bar <= now.place) start += bar;
+        Op1fTapeControl c = { sizeof c, OP1F_TAPE_END_TAKE, start + 4 * bar };
+        asked = op1f_tape_control(&my_card, &c) == 0;
+    }
+    was_recording = records;
+    if (asked) {
+        unsigned ended_at;
+        int st = op1f_tape_control_state(&my_card, &ended_at);
+        if (st != OP1F_TAPE_CONTROL_WAITING) {               // done, or the owner was first: STOP before the four bars
+            op1f_tape_control_end(&my_card);
+            asked = 0;
+        }
+    }
+}
+```
+
+And this one plays eight seconds from a place round and round, then gives the loop back as it was:
+
+```cpp
+// begin: the loop as it is now kept, then ours and the tape sent to its start
+Op1fTapeNow now = { sizeof now };
+op1f_tape_now(&now);
+Op1fTapeControl mine = { sizeof mine, OP1F_TAPE_SET_LOOP | OP1F_TAPE_LOOP_ON | OP1F_TAPE_GO, from, from, from + 8 * 44100 };
+if (op1f_tape_control(&my_card, &mine) == 0) before = now;
+
+// done with it, in every later frame until `done`: the loop as it was; asked and done, both 0 at first. While something
+// is in the way (the tape records, another pack is at it), at the ask or at its turn: again in the next frame
+int st = op1f_tape_control_state(&my_card, 0);
+if (asked && st == OP1F_TAPE_CONTROL_DONE) {
+    op1f_tape_control_end(&my_card);
+    done = 1;
+} else if (st != OP1F_TAPE_CONTROL_WAITING) {
+    unsigned what = OP1F_TAPE_SET_LOOP;
+    what |= before.flags & OP1F_TAPE_LOOP ? OP1F_TAPE_LOOP_ON : OP1F_TAPE_LOOP_OFF;
+    Op1fTapeControl back = { sizeof back, what, 0, before.loop_in, before.loop_out };
+    int answer = op1f_tape_control(&my_card, &back);
+    asked = answer == 0;
+    if (answer == OP1F_TAPE_CONTROL_REFUSED) done = 1;       // the ends it had are none a running loop can have
 }
 ```
 

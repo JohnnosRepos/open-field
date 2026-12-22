@@ -74,6 +74,7 @@
     "module/build_b83_tape_asks.s",
     "module/build_b84_map_whole.cpp",
     "module/build_b84_map_whole.s",
+    "module/build_b87_tape_controls.cpp",
     "module/build_r6d_popups.s",
     "module/build_r6b_keeps.cpp",
     "module/build_r4_keeps.s",
@@ -282,7 +283,11 @@
     "op1f_input_engines_1",
     "op1f_rack_off",
     "op1f_rack_again",
-    "op1f_rack_back_1"
+    "op1f_rack_back_1",
+    "op1f_tape_control",
+    "op1f_tape_control_state",
+    "op1f_tape_control_end",
+    "op1f_tape_control_1"
   ],
   "pictures": [
     {
