@@ -185,12 +185,24 @@ int mock_rename(const char* from, const char* to) {
 
 // The folders unit's write of a base's file, whole; an answer of the case's for the next `refusals` calls.
 static int refusal_answer, refusals;
+static std::string refused_path;                      // not empty: a path whose writes fail while `path_failures` is above 0,
+static int path_lands, path_failures;                 // after `path_lands` that land
+static unsigned path_tries;
 extern "C" int op1f_folders_write_base(const char* path, const void* data, unsigned bytes) {
     ++opens_this_frame;
     ++base_writes;
     if (refusals > 0) {
         --refusals;
         return refusal_answer;
+    }
+    if (refused_path == path) {
+        ++path_tries;
+        if (path_lands > 0) {
+            --path_lands;
+        } else if (path_failures > 0) {
+            --path_failures;
+            return OP1F_FAILED;
+        }
     }
     put_file(path, std::string((const char*)data, bytes));
     landed.push_back(path);
@@ -349,6 +361,7 @@ static void engines_start(const char* name, unsigned version, unsigned sounds, i
     known = 1;
     for (unsigned i = 0; i < 8u; ++i) dsynth_low[i] = 0, dsynth_high[i] = 32767;
     store_dirty = 0;
+    store_failures = store_waits = store_room = 0;
     sounds_next = 0;
     room_taken = 0;
     temporary_made = 0;
@@ -1405,6 +1418,103 @@ static void a_bad_line() {
     check("bad line: at most one file opened a frame, every one closed", most_opens_in_a_frame <= 1 && !left_open && listings_open == 0 && files_open.empty());
 }
 
+// ---------------------------------------------------------------- base 86 (#307): a store that cannot be written
+
+// Three engines at one start: 'new' with no folder, 'mine' whose folder the owner made, 'bows' whose folder the base
+// made at an earlier version. The writes of the store alone fail: `lands` of them land first, then `fails` do not.
+static void three_engines(int lands, int fails) {
+    static const char* const NAMES[3] = {"new", "mine", "bows"};
+    for (unsigned i = 0; i < 3; ++i) set_sound(i, i == 0 ? "one" : i == 1 ? "two" : "three", "{\"type\": \"dsynth\", \"knobs\": [1, 2, 3, 4, 5, 6, 7, 8]}");
+    engines_start("new", 0x2a, 3, 1);
+    for (u32 k = 1; k < 3u; ++k) {
+        memcpy(&engines[k], &engines[0], sizeof engines[0]);
+        memset(engines[k].name, 0, sizeof engines[k].name);
+        strncpy(engines[k].name, NAMES[k], sizeof engines[k].name - 1);
+        engines[k].number = k;
+    }
+    op1f_engines_registered = 3;
+    engine_lines.clear();
+    refused_path = STORE;
+    path_lands = lands;
+    path_failures = fails;
+    path_tries = 0;
+}
+static void three_engines_disk() {
+    fresh_disk();
+    put_file(STORE, "29 1 bows\n");
+    put_file(sound_path_of("bows", "one"), elder_text("bows", "{\"type\": \"dsynth\", \"knobs\": [1, 2, 3, 4, 5, 6, 7, 8]}"));
+    put_file("user/synth_presets/mine/owners.json", "{}");
+}
+static unsigned sounds_of(const char* engine) {
+    unsigned n = 0;
+    for (const char* s : {"one", "two", "three"}) n += disk.count(sound_path_of(engine, s)) != 0;
+    return n;
+}
+static unsigned lines_with(const char* part) {
+    unsigned n = 0;
+    for (const auto& l : engine_lines) n += l.find(part) != std::string::npos && l.size() + 40u < 260u;
+    return n;
+}
+
+static void a_store_that_fails() {
+    const char* SAID = "user/pf/.engines could not be written (-6)";
+    now_case = "a store that never lands";
+    three_engines_disk();
+    three_engines(0, 1 << 30);
+    frames(300);
+    check("store fails: tried three times in a start, told once", path_tries == 3 && lines_with(SAID) == 1, std::to_string(path_tries) + " tries");
+    check("store fails: the sounds of the engine whose folder the base made go on, its record too",
+          sounds_of("bows") == 3 && disk[RECORD].compare(0, 5, "2a 1\n") == 0 && disk[STORE] == "29 1 bows\n");
+    check("store fails: no folder made or written into without its line, the room given back",
+          sounds_of("new") == 0 && !folders.count("user/synth_presets/new") && sounds_of("mine") == 0 && room_taken == 2,
+          std::to_string(room_taken) + " taken");
+    disk.erase(sound_path_of("bows", "two"));
+    three_engines(0, 1 << 30);
+    frames(300);
+    check("store fails: a deleted sound stays gone at the next start, the store failing still", !disk.count(sound_path_of("bows", "two")) && path_tries == 3);
+
+    now_case = "the store lands at the start after";
+    three_engines(0, 0);
+    frames(300);
+    std::vector<std::string> lines = lines_of(disk[STORE], 0);
+    lines.push_back(disk[STORE].substr(0, disk[STORE].find('\n') + 1));
+    std::sort(lines.begin(), lines.end());
+    check("store fails: at the next start that lands every line is right and the others get their sounds",
+          lines == std::vector<std::string>({"2a 0 mine\n", "2a 1 bows\n", "2a 1 new\n"}) && sounds_of("new") == 3 && sounds_of("mine") == 3 &&
+              !disk.count(sound_path_of("bows", "two")) && lines_with(SAID) == 0,
+          shown(disk[STORE]));
+
+    now_case = "a store that fails twice";
+    three_engines_disk();
+    three_engines(0, 2);
+    frames(300);
+    check("store fails: twice, then it lands: all as with no failure, nothing told",
+          sounds_of("new") == 3 && sounds_of("mine") == 3 && sounds_of("bows") == 3 && lines_with(SAID) == 0 && path_failures == 0 &&
+              lines_of(disk[STORE], 0).size() == 2 && disk[STORE].find("2a 1 new\n") != std::string::npos &&
+              disk[STORE].find("2a 0 mine\n") != std::string::npos && disk[STORE].find("2a 1 bows\n") != std::string::npos,
+          shown(disk[STORE]));
+
+    // The marks land, the versions do not: no mark is lost, and what the owner deletes comes back once at the most.
+    now_case = "a store that lands, then fails";
+    three_engines_disk();
+    three_engines(2, 1 << 30);
+    frames(300);
+    bool marked = disk[STORE].find("0 1 new\n") != std::string::npos && disk[STORE].find("0 0 mine\n") != std::string::npos;
+    disk.erase(sound_path_of("new", "two"));
+    disk.erase(sound_path_of("mine", "two"));
+    three_engines(0, 0);
+    frames(300);
+    disk.erase(sound_path_of("mine", "two"));
+    three_engines(0, 0);
+    frames(300);
+    check("store fails: after the marks landed, none is lost and a deleted sound comes back once at the most",
+          marked && !disk.count(sound_path_of("new", "two")) && !disk.count(sound_path_of("mine", "two")) &&
+              disk[STORE].find("2a 1 new\n") != std::string::npos && disk[STORE].find("2a 0 mine\n") != std::string::npos,
+          shown(disk[STORE]));
+    refused_path.clear();
+    check("bad line: at most one file opened a frame, every one closed", most_opens_in_a_frame <= 1 && !left_open && listings_open == 0 && files_open.empty());
+}
+
 int main() {
     check("the harness's CRC-32 is zlib's", zlib_crc("123456789") == 0xcbf43926u);
     check("one counter word for both units: 0x08023a84",
@@ -1417,6 +1527,7 @@ int main() {
     a_folder_there_before();
     a_deleted_sound();
     a_bad_line();
+    a_store_that_fails();
 
     unsigned failed = 0;
     for (const auto& n : named_order) {
