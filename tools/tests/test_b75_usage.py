@@ -18,7 +18,7 @@ HOST = os.path.join(ROOT, "tools", "tests", "host")
 MODULE = os.path.join(ROOT, "module")
 HARNESS = os.path.join(HOST, "usage_test.cpp")
 VSWHERE = os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), "Microsoft Visual Studio", "Installer", "vswhere.exe")
-FEWEST_CASES = 25                                         # base 77: the events, FREE by the second heaviest, the review, a part stopped
+FEWEST_CASES = 55                                         # base 77: the events, FREE by the second heaviest, the review, a part stopped
 
 
 def vcvarsall():
@@ -99,7 +99,7 @@ class Usage(unittest.TestCase):
 
     def test_base_77_free_for_packs_and_the_live_render_marked(self):
         recipe = load("packs", "base.json")
-        for name in ("op1f_sound_free", "op1f_sound_free_1"):
+        for name in ("op1f_sound_free", "op1f_sound_free_1", "op1f_sound_effect_new", "op1f_sound_effect_new_1"):
             self.assertEqual(recipe["exports"].count(name), 1, name)
         for name in ("op1f_usage_stack", "op1f_usage_block", "op1f_usage_live", "op1f_usage_parts"):
             self.assertNotIn(name, recipe["exports"], name)       # the page's and the units', no pack's
@@ -113,6 +113,7 @@ class Usage(unittest.TestCase):
         self.assertLess(body.index("live_render(r0, r1, r2)"), body.index("USAGE_BLOCK("))
         self.assertIn("| 77 |", load("docs", "base.md"))
         self.assertIn("`op1f_sound_free_1`", load("docs", "base.md"))
+        self.assertIn("`op1f_sound_effect_new_1`", load("docs", "base.md"))      # base 88
 
     def test_base_77_each_kind_named_by_a_unit_of_the_base(self):
         # The kind of a part comes from its unit's own source name (__BASE_FILE__): a unit renamed would give kind 0.

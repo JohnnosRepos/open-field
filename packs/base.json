@@ -251,6 +251,8 @@
     "op1f_under_join",
     "op1f_sound_free",
     "op1f_sound_free_1",
+    "op1f_sound_effect_new",
+    "op1f_sound_effect_new_1",
     "op1f_tape_place",
     "op1f_tapes_1",
     "op1f_folders",
