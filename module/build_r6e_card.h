@@ -3524,9 +3524,11 @@ extern "C" int op1f_under_join(const Op1fCard* card, Op1fUnderFn fn) OP1F_NAMED(
 //
 // op1f_sound_free(), from the display thread (a pack's frame function, or its key or page functions): per mille of a
 // sound block (580,498 cycles: 64 frames at 44.1 kHz) that the unit has free under the guard's line (900 per mille),
-// the same figure the settings' PERFS page shows as FREE. The base measures it once every four seconds: the heaviest
-// moment it saw, replayed with what runs now (each part that runs at the larger of its share in that moment and its
-// second heaviest block of the last four seconds). A pack that adds sound work while the unit plays (an effect, a
+// the same figure the settings' PERFS page shows as FREE. The base works it out every four seconds (from base
+// 88 also once another sound came into play, other effects run or a heavier moment came): the heaviest
+// moment it saw of the sound in play (up to base 87: of any sound), replayed with what runs now (each part that runs at
+// the larger of its share in that moment and its second heaviest block of the last four seconds), with the tape and the
+// master effect at their heaviest beside any sound. A pack that adds sound work while the unit plays (an effect, a
 // voice, a wave) asks it before it adds, and refuses only what the unit cannot take: the guard of the unit's whole
 // sound switches off, by measure, a part whose cost grows past what the block holds. Before the first measure it
 // answers the whole line (900).
@@ -4134,5 +4136,28 @@ extern "C" int op1f_tape_control(const Op1fCard* card, const Op1fTapeControl* co
 extern "C" int op1f_tape_control_state(const Op1fCard* card, unsigned* place) OP1F_NAMED("op1f_tape_control_state");
 // Back to OP1F_TAPE_CONTROL_NONE, a waiting ask withdrawn (rule 9). From the pack's frame function.
 extern "C" void op1f_tape_control_end(const Op1fCard* card) OP1F_NAMED("op1f_tape_control_end");
+
+// Base 88: the room the sound in play has free (module/build_b75_usage.cpp). Up to here every word is the earlier bases'
+// (base 87's tape controls last); this part only adds behind it. No new level or kind of ask.
+//
+// From base 88 op1f_sound_free() speaks of the sound in play alone: each of the unit's sixteen sounds keeps its own
+// heaviest moment, so what a heavy sound took holds nothing back on another one. The figure follows about a tenth of a
+// second after another sound came into play. When a sound gets another engine or another effect, the unit's own or a
+// pack's, the base sees it, forgets the share the old one had and measures the new one. It does not see what a pack runs
+// inside its own effect: a pack that runs others there (fx train, whose wagons carry the unit's effects and other packs')
+// says so itself.
+//
+// op1f_sound_effect_new(card, sound): what the card's pack runs as the effect of `sound` (0 to 7 the synth's sounds, 8 to
+// 15 the drum's, 16 the master) is another one from now on: an effect was put on, taken off, switched or replaced. The
+// base drops the share it holds for the effects there, the unit's and the packs', and for the card's own parts there, a
+// third of a second (20 frames) after the last such call, so the change must be in the sound by then; it measures them
+// anew for a tenth of a second, and op1f_sound_free() answers with the new share from then on, as before until then. For a
+// sound that does not play it is done when that sound plays. From the display thread (a pack's frame function). A card
+// the base does not use and another number do nothing.
+//
+// A pack that also runs on an older base takes both names as optional (weak) ones; the mark's address is not 0 on base
+// 88 on.
+extern "C" const unsigned op1f_sound_effect_new_1 OP1F_NAMED("op1f_sound_effect_new_1");
+extern "C" void op1f_sound_effect_new(const Op1fCard* card, unsigned sound) OP1F_NAMED("op1f_sound_effect_new");
 
 #endif
