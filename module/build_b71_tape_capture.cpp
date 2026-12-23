@@ -492,6 +492,13 @@ extern "C" int op1f_tape_capture_busy(void) {
     return at >= 0 && waits_or_runs(owners[at].state) ? 1 : 0;
 }
 
+// Base 87: the card whose capture waits or runs, 0 for none, for the tape's controls (module/build_b87_tape_controls.cpp). Any thread.
+extern "C" const Op1fCard* op1f_tape_capture_card(void) OP1F_NAMED("op1f_tape_capture_card");
+extern "C" const Op1fCard* op1f_tape_capture_card(void) {
+    i32 at = live;
+    return at >= 0 && waits_or_runs(owners[at].state) ? owners[at].card : 0;
+}
+
 // Once a frame, from the stages unit's frame work: another tape or the disk mode fail a capture that waits or runs
 // (the audio may not run then), unless its last frame is written: that one is done, as when the tape stops right
 // after it. A capture that is done or failed has its line, and the stages' words go back.

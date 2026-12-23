@@ -120,8 +120,10 @@ Sending a change: [CONTRIBUTING.md](CONTRIBUTING.md). Coding assistants: [AGENTS
 <p>
   <a href="https://github.com/9m6ck5g5sd-spec"><img src="https://github.com/9m6ck5g5sd-spec.png?size=96" width="48" height="48" alt="9m6ck5g5sd-spec" title="9m6ck5g5sd-spec"></a>
   <a href="https://github.com/agileadam"><img src="https://github.com/agileadam.png?size=96" width="48" height="48" alt="agileadam" title="agileadam"></a>
+  <a href="https://github.com/akadanieljoshua"><img src="https://github.com/akadanieljoshua.png?size=96" width="48" height="48" alt="akadanieljoshua" title="akadanieljoshua"></a>
   <a href="https://github.com/atticusmas"><img src="https://github.com/atticusmas.png?size=96" width="48" height="48" alt="atticusmas" title="atticusmas"></a>
   <a href="https://github.com/bengorilla"><img src="https://github.com/bengorilla.png?size=96" width="48" height="48" alt="bengorilla" title="bengorilla"></a>
+  <a href="https://github.com/BHPirkle"><img src="https://github.com/BHPirkle.png?size=96" width="48" height="48" alt="BHPirkle" title="BHPirkle"></a>
   <a href="https://github.com/booboono1"><img src="https://github.com/booboono1.png?size=96" width="48" height="48" alt="booboono1" title="booboono1"></a>
   <a href="https://github.com/dzwerg"><img src="https://github.com/dzwerg.png?size=96" width="48" height="48" alt="dzwerg" title="dzwerg"></a>
   <a href="https://github.com/erhenius"><img src="https://github.com/erhenius.png?size=96" width="48" height="48" alt="erhenius" title="erhenius"></a>
@@ -137,6 +139,7 @@ Sending a change: [CONTRIBUTING.md](CONTRIBUTING.md). Coding assistants: [AGENTS
   <a href="https://github.com/jessePfammatter"><img src="https://github.com/jessePfammatter.png?size=96" width="48" height="48" alt="jessePfammatter" title="jessePfammatter"></a>
   <a href="https://github.com/JohnnosRepos"><img src="https://github.com/JohnnosRepos.png?size=96" width="48" height="48" alt="JohnnosRepos" title="JohnnosRepos"></a>
   <a href="https://github.com/kimoin"><img src="https://github.com/kimoin.png?size=96" width="48" height="48" alt="kimoin" title="kimoin"></a>
+  <a href="https://github.com/kingof9x"><img src="https://github.com/kingof9x.png?size=96" width="48" height="48" alt="kingof9x" title="kingof9x"></a>
   <a href="https://github.com/klaut"><img src="https://github.com/klaut.png?size=96" width="48" height="48" alt="klaut" title="klaut"></a>
   <a href="https://github.com/krikorparis"><img src="https://github.com/krikorparis.png?size=96" width="48" height="48" alt="krikorparis" title="krikorparis"></a>
   <a href="https://github.com/Mainmeat"><img src="https://github.com/Mainmeat.png?size=96" width="48" height="48" alt="Mainmeat" title="Mainmeat"></a>

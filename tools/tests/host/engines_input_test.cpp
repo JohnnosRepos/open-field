@@ -375,7 +375,7 @@ int main() {
         expect(sound_check(&engines[1], &s2, &has) == 0 && sound_check(&engines[1], &s1, &has) == (u32)SOUND_TYPE, "and the other way for a keyed one");
     }
 
-    begin("the sounds: the base's own members (base 86)");
+    begin("the sounds: the base's own members (base 88)");
     {
         struct { const char* members; u32 answer; const char* what; } const rows[] = {
             {"\"op1f_effect\": {\"name\": \"smear\", \"on\": 1}", SOUND_FINE, "an effect, on"},

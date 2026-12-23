@@ -89,9 +89,11 @@ unsigned int mock_may_add() {
     return may_add_answer;
 }
 
-int mock_file_size(const char*) {
+static const char* files_there = "";                 // the ends of the paths of the files on the disk, one after the other
+int mock_file_size(const char* path) {
     if (count_begins_at_disk_read) synth_counting = 1;
-    return -1;
+    const char* name = strrchr(path, '/');
+    return name && strstr(files_there, name + 1) ? 10 : -1;
 }
 #define UNUSED(name, ret, ...) ret name(__VA_ARGS__) { fatal(#name " (not in this harness)", 0); return (ret)0; }
 #define UNUSED_VOID(name, ...) void name(__VA_ARGS__) { fatal(#name " (not in this harness)", 0); }
@@ -258,6 +260,15 @@ int main() {
     begin("stock, classic, refused", 78, 0, 0);
     classic_on = 1;
     expect(weigh_room(0, 0) == 1 && room[0] == (u32)ROOM_REFUSED, "78 of 100: refused");
+
+    // Base 86 (#307): a folder there before, two of the three sounds in it: the one missing alone is weighed.
+    files_there = "sound 1.json sound 3.json";
+    begin("stock, a folder there with two of the three", 479, 0, 0);
+    expect(weigh_room(0, 1) == 1 && room[0] == (u32)ROOM_GIVEN && room_taken == 1, "479 + 1 + 20 = 500: given, one taken");
+    expect_said("3 21 engine: 'bows' writes its 1 sound(s): the unit holds 479 user sound(s) of the 500 it takes, 20 stay free after them");
+    begin("stock, a folder there with two of the three, past the edge", 480, 0, 0);
+    expect(weigh_room(0, 1) == 1 && room[0] == (u32)ROOM_REFUSED && room_taken == 0, "480 + 1 + 20 = 501: refused");
+    files_there = "";
 
     begin("stock, two engines", 470, 0, 0);
     expect(weigh_room(0, 0) == 1 && room[0] == (u32)ROOM_GIVEN, "the first given");

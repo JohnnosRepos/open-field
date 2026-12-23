@@ -919,6 +919,8 @@ extern "C" void op1f_tape_view_tick() OP1F_NAMED("op1f_tape_view_tick") __attrib
 // Behind base 82: tapes asked for by a pack (module/build_b83_tape_asks.cpp), weak: away, nothing of it.
 extern "C" void op1f_tape_asks_hold(void) OP1F_NAMED("op1f_tape_asks_hold") __attribute__((weak));
 extern "C" void op1f_tape_asks_frame(void) OP1F_NAMED("op1f_tape_asks_frame") __attribute__((weak));
+// Base 87: the tape's controls for a pack (module/build_b87_tape_controls.cpp), weak: away, nothing of it.
+extern "C" void op1f_tape_controls_frame(void) OP1F_NAMED("op1f_tape_controls_frame") __attribute__((weak));
 // Base 59: extra sounds: the extra sounds' frame work (module/build_b59_extra.cpp), weak: away, nothing of it.
 #if defined(OP1F_HOST)
 static void (*const b59_none_extra_frame)() = 0;
@@ -4727,6 +4729,7 @@ extern "C" void op1f_cards_frame() {
     if (&op1f_tape_asks_hold != 0) op1f_tape_asks_hold();   // Behind base 82: the display thread stands here while a tape a pack asked for loads
     op1f_keeps_frame();                                     // R4b: the values' unit's, before any frame function
     if (&op1f_tape_asks_frame != 0) op1f_tape_asks_frame(); // and the ask's outcome, behind the packs' `changed`
+    if (&op1f_tape_controls_frame != 0) op1f_tape_controls_frame(); // Base 87: the key loop woken while a pack's ask of the tape's controls has something to come to
     if (&op1f_options_frame != 0) op1f_options_frame();     // R8 (base 32): the options unit's, before any frame function
     if (&op1f_effects_frame != 0) op1f_effects_frame();     // R5: the effects unit's, behind the values' unit's and the memory unit's
     if (&op1f_engines_frame != 0) op1f_engines_frame();     // R6: the engines unit's, behind the effects unit's

@@ -537,13 +537,13 @@
    "name": "new",
    "group": "memory",
    "what": "A block of `bytes` from the firmware's heap: the C++ `new` of the firmware. As `alloc`, it never gives back 0: with no room the firmware writes an error into the log and stops. Give the block back with `free` at `0x8d4e63cc`.",
-   "thread": "Not the audio thread. Ours: the main thread at the start, the disk mode's thread, the display thread (the tables of a pack picture's named parts, only while the heap keeps 1 MiB beyond the block)."
+   "thread": "Not the audio thread. Ours: the main thread at the start, the disk mode's thread, the display thread (the tables of a pack picture's named parts, and once a start the longer block for the list of what the unit saves in the background; both only while the heap keeps 1 MiB beyond the block)."
   },
   "0x8d4e63cc": {
    "name": "free",
    "group": "memory",
    "what": "Gives back a block of the firmware's heap: one from `new`, or the text of a firmware text object that holds sixteen characters or more.",
-   "thread": "Ours: the disk mode's thread, the display thread (a table of a pack picture's named parts made larger or refused)."
+   "thread": "Ours: the disk mode's thread, the display thread (a table of a pack picture's named parts made larger or refused; once a start, the block the list of what the unit saves in the background was in)."
   },
   "0x8fc261fc": {
    "name": "screens",
@@ -662,7 +662,7 @@
   "0x8f01eab8": {
    "name": "tape_before_read",
    "group": "tape",
-   "what": "Called by the tape's block driver once a block while the tape moves, just before the block of the tape is read. Takes one argument, a pointer to a word of the driver's, and nothing on the stack. The driver uses nothing the function returns, but reads the word behind the pointer again after the call, and the function may write that word. Our code makes this call first, with the pointer as it came, leaves that word alone, then lowers tracks 1 to 4 for that block (the tape gain, base 56). After the same call, while a capture of a track waits or runs (the tape's place and a capture, base 71), our code reads the words it needs to follow the tape in that block, and writes none of them: the tape's place at `0x11905a18` (in 64ths of a frame: the first frame of the block read now), its speed at `0x11905a0c` (`0x08000000` forward at normal speed, below 0 backwards) and the speed of the block read before at `0x11905a74` (both 0 once the tape stands still), the transport at `0x11905a04` (0 stopped, 1 recording, 2 playing, 3 winding), the byte at `0x848ce538` (not 0 while the tape records), the bytes at `0x11905a4d` (not 0 while the loop is on) and `0x11905a4e` (not 0 while the loop's return is armed), the loop's first frame at `0x84c62220` and the frame after its last at `0x84c62224`, the loaded tape's index at `0x848cfcec` (-1 none; a change means another tape) and the disk mode's word at `0x84d25bcc` (0 shut). The same words, and the selected track at `0x11905a08`, answer a pack's `op1f_tape_now` on any thread.",
+   "what": "Called by the tape's block driver once a block while the tape moves, just before the block of the tape is read. Takes one argument, a pointer to a word of the driver's, and nothing on the stack. The driver uses nothing the function returns, but reads the word behind the pointer again after the call, and the function may write that word. Our code makes this call first, with the pointer as it came, leaves that word alone, then lowers tracks 1 to 4 for that block (the tape gain, base 56). After the same call, while a capture of a track waits or runs (the tape's place and a capture, base 71), our code reads the words it needs to follow the tape in that block, and writes none of them: the tape's place at `0x11905a18` (in 64ths of a frame: the first frame of the block read now), its speed at `0x11905a0c` (`0x08000000` forward at normal speed, below 0 backwards) and the speed of the block read before at `0x11905a74` (both 0 once the tape stands still), the transport at `0x11905a04` (0 stopped, 1 recording, 2 playing, 3 winding), the byte at `0x848ce538` (not 0 while the tape records), the bytes at `0x11905a4d` (not 0 while the loop is on) and `0x11905a4e` (not 0 while the loop's return is armed), the loop's first frame at `0x84c62220` and the frame after its last at `0x84c62224`, the loaded tape's index at `0x848cfcec` (-1 none; a change means another tape) and the disk mode's word at `0x84d25bcc` (0 shut). The same words, and the selected track at `0x11905a08`, answer a pack's `op1f_tape_now` on any thread. A recording to be ended at a place (the tape's controls, base 87) is followed there too, with two more bytes read: `0x11905a80` (not 0 while the blocks recorded count for the recording's clip) and `0x84c680d4` (not 0 while a recording counts in).",
    "thread": "Ours: the audio thread, in place of the firmware's own call."
   },
   "0x8f011068": {
@@ -892,6 +892,12 @@
    "group": "notes",
    "what": "The matcher of the notice \"sequencer off\": the function in the word at `0x848d8668`, its table's. `overlay` is the notice's object and `screen` a screen's number. Our code answers in its place for the packs' page and hands it every other call with the arguments as they came.",
    "thread": "Ours: in place of the firmware's own call."
+  },
+  "0x8d4f1a60": {
+   "name": "seq_row",
+   "group": "notes",
+   "what": "The row the list of sequencers opens on: `type` is a sequencer's type, and what comes back is the number (`id`) of the row in the synth's list that shows that sequencer's name, or 0 for none. Our code answers in its place for the packs' sequencers, whose rows it knows by their number, and hands it every other call.",
+   "thread": "Ours: in place of the firmware's own call, on the key thread."
   },
   "0x8d4f2b80": {
    "name": "tape_root",
@@ -1151,11 +1157,89 @@
    "what": "The place of the selected tape, 0 to 7; -1 when none is, as after the delete of the last one. Our code asks it before a new tape in the tape list.",
    "thread": "Ours: the key thread."
   },
+  "0x8f01ff94": {
+   "name": "tape_go",
+   "group": "tapes",
+   "what": "Sends the tape to a frame, 0 to 15,876,000 (the unit's log takes a complaint for anything else), at the audio thread's next block, stopped or playing. Takes the frame.",
+   "thread": "Ours: the key thread."
+  },
+  "0x8f020144": {
+   "name": "loop_in_set",
+   "group": "tapes",
+   "what": "Sets the loop's first frame. Takes the frame, 0 to 15,876,000. It waits for nothing and touches neither the loop's switch nor the other end.",
+   "thread": "Ours: the key thread, with interrupts masked."
+  },
+  "0x8f0201a8": {
+   "name": "loop_out_set",
+   "group": "tapes",
+   "what": "Sets the frame after the loop's last. Takes the frame; one past the tape's end becomes the end. It waits for nothing and touches neither the loop's switch nor the other end.",
+   "thread": "Ours: the key thread, with interrupts masked."
+  },
+  "0x8c0c342c": {
+   "name": "loop_arm",
+   "group": "tapes",
+   "what": "Arms the loop's return when the loop is on and the tape stands inside its ends, and takes the arming back otherwise. Takes nothing. It waits for nothing.",
+   "thread": "Ours: the key thread, with interrupts masked."
+  },
+  "0x8fc809e8": {
+   "name": "loop_show",
+   "group": "tapes",
+   "what": "Has the tape screen draw the loop anew. Takes nothing. Called behind a change of the loop.",
+   "thread": "Ours: the key thread."
+  },
+  "0x8c0c3888": {
+   "name": "tape_follow",
+   "group": "tapes",
+   "what": "Brings the tape in line with the word at `0x848ce528`, which says what the record and play keys are at. Our code sets the word to 8, playing, and calls it to end a recording while the tape plays on. It sleeps and may wait for the unit's edits.",
+   "thread": "Ours: the key thread."
+  },
+  "0x8c0cd9e8": {
+   "name": "stop_key",
+   "group": "tapes",
+   "what": "What the STOP key does when it goes down. Takes 0. Behind it the word at `0x848ce528` is 1, \"STOP held\", until the key goes up: our code, which stands in for a key nobody holds, sets it back to 0. It sleeps and may wait for the unit's edits.",
+   "thread": "Ours: the key thread."
+  },
+  "0x8d50439c": {
+   "name": "input_off_1",
+   "group": "tapes",
+   "what": "The first of three calls that put the input's path back as letting go of REC does in a recording begun by the input's key. Takes 2.",
+   "thread": "Ours: the key thread."
+  },
+  "0x8fc613d0": {
+   "name": "input_off_2",
+   "group": "tapes",
+   "what": "The second of the three calls that put the input's path back. Takes nothing.",
+   "thread": "Ours: the key thread."
+  },
+  "0x8fc61374": {
+   "name": "input_off_3",
+   "group": "tapes",
+   "what": "The third of the three calls that put the input's path back. Takes 2.",
+   "thread": "Ours: the key thread."
+  },
   "0x8c0a57a0": {
    "name": "open_at",
    "group": "files",
    "what": "The disk's own open, under both families: the folder the path is counted from, the path, the flags and the rights, the fourth argument on the stack. A handle, from 0 on, or -1. Our code stands where the firmware calls it for a tape's map and hands the four arguments on as they came. The handle 0 is a good one, though some callers in the firmware take it for a failure.",
    "thread": "Ours: the threads that load and write a tape's map."
+  },
+  "0x8d4fc298": {
+   "name": "labels_copy",
+   "group": "tapes",
+   "what": "Makes a list of the labels of the unit's places for tapes, in their order, a place with no tape as `(empty)`. The list object is 16 bytes: a word, then the first entry, the end of them and the end of their room. An entry is 32 bytes: a text object of 28 (`string_ctor`), then a byte that is 1 for the selected tape. It is a copy of ours to give back with `labels_end`.",
+   "thread": "Ours: the disk mode's thread."
+  },
+  "0x8c0d7068": {
+   "name": "labels_end",
+   "group": "tapes",
+   "what": "Gives back a list made by `labels_copy`, its texts included.",
+   "thread": "Ours: the disk mode's thread."
+  },
+  "0x8fcbbbae": {
+   "name": "folder_name_short",
+   "group": "disk",
+   "what": "Makes a text object in `out` from the one at `name`: its first 12 letters, in lower case, a letter being one byte or more in UTF-8. It shortens the text at `name` as well: copy the whole name before the call when it is needed after. Our code hands on to it the name of a folder no tape on the unit has whole, and a folder's new name. Give the memory of a text of more than fifteen bytes back with `free`.",
+   "thread": "Ours: the disk mode's thread."
   }
  }
 }

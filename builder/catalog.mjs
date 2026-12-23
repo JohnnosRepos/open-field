@@ -595,6 +595,10 @@ export function entryForSha(listing, sha) {
 
 // The one load from another site: a file of a repository at a commit or a followed branch's head (rawLink, pictureLink).
 const fetchRaw = (url, options) => fetch(url, options);
+// The same with an end: what has not come whole after MANUAL_LATE milliseconds counts as failed. The page gives it to
+// downloadManual and downloadManualPicture for its manuals, so that nothing waits for one without end.
+export const MANUAL_LATE = 40000;
+export const fetchInTime = (url, options) => fetchRaw(url, { ...options, signal: AbortSignal.timeout(MANUAL_LATE) });
 
 // The bytes the host answers for `url`, or an error that says what went wrong (the caller names the pack). With
 // `most`, a file the host says is larger is refused before it is read.

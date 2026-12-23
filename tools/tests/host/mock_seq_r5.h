@@ -1,5 +1,6 @@
 // The PC's stand-ins for module/build_r6_seq.cpp (OP1F_HOST): the firmware's words as a map of addresses, its calls
-// (the note functions write into a list the test reads; the catalog's JSON is never called here), the mask as nothing
+// (the note functions write into a list the test reads; the catalog's JSON answers nothing, unless a test defines
+// OP1F_MOCK_JSON_OWN and gives its own before it takes the unit in: seq_lists_test.cpp), the mask as nothing
 // (one thread), and the cards unit's names the sequencer unit calls: the second list of cards, and the records of
 // the calls into packs as a stack, the nearest the last, which is what the cards unit's walk finds on one thread.
 // Included by the unit itself before its code; tools/tests/host/seq_sim_r5.h, included after it, drives it.
@@ -15,6 +16,7 @@ static std::map<u32, u32> mock_words;
 static std::map<u32, u8> mock_bytes;
 static bool mock_verbose = getenv("VERBOSE") != 0;
 static int mock_lines;
+static std::vector<std::string> mock_said;              // the base's lines, in order
 
 #define W32(a) (*(volatile u32*)&mock_words[(u32)(a)])
 #define W8(a) (*(volatile u8*)&mock_bytes[(u32)(a)])
@@ -23,8 +25,10 @@ static int mock_lines;
 
 static void mock_log(int level, const char*, int, const char* format, ...) {
     ++mock_lines;
-    if (!mock_verbose) return;
-    va_list a; va_start(a, format); fprintf(stderr, "[%d] ", level); vfprintf(stderr, format, a); fputc('\n', stderr); va_end(a);
+    char line[400];
+    va_list a; va_start(a, format); vsnprintf(line, sizeof line, format, a); va_end(a);
+    mock_said.push_back(line);
+    if (mock_verbose) fprintf(stderr, "[%d] %s\n", level, line);
 }
 
 // What reached the instrument: "+60/100" a note begun, "-60" one ended, in order.
@@ -40,6 +44,7 @@ static u32 mock_player_word;
 static u32* mock_player() { return &mock_player_word; }
 static void* mock_current_player() { return 0; }
 static int mock_overlay_match(void*, u32) { return 0; }
+#ifndef OP1F_MOCK_JSON_OWN
 static int mock_json_read(const char*, void*) { return 0; }
 static int mock_json_write(void*, void*) { return 0; }
 static const void* mock_json_member(const void*, const char*) { return 0; }
@@ -53,6 +58,9 @@ static void mock_json_destroy(void*) {}
 static void mock_json_text(void*, const char*) {}
 static void mock_json_number(void*, int) {}
 static int mock_json_int(const void*) { return 0; }
+#endif
+static u32 mock_synth_list;                             // where the synth's list of sequencers stands
+static u32 (*mock_seq_row)(u32 type);                   // the firmware's lookup of the row a list opens on
 static int mock_file_size(const char*) { return -1; }
 static int mock_file_open(const char*, const char*) { return -1; }
 static int mock_file_read(void*, int, int, int) { return 0; }
@@ -82,6 +90,8 @@ static int mock_file_close(int) { return 0; }
 #define STOCK_JSON_NUMBER mock_json_number
 #define STOCK_JSON_TRUTH mock_json_number
 #define STOCK_JSON_INT mock_json_int
+#define STOCK_SEQ_ROW mock_seq_row
+#define SYNTH_LIST ((u32)&mock_synth_list)
 #define STOCK_FILE_SIZE mock_file_size
 #define STOCK_FILE_OPEN mock_file_open
 #define STOCK_FILE_READ mock_file_read
