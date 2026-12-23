@@ -3,7 +3,7 @@
     {
       "version": 87,
       "release": "0.57",
-      "date": "2026-12-22",
+      "date": "2026-12-23",
       "items": [
         "In disk mode, the folder of a tape with a long name (over 12 letters, or with capitals) now opens that tape. Before, it opened a new, empty one.",
         "Copied such a folder to your computer before this version? That copy holds the empty tape, not your recording: copy it again, don't put it back.",
