@@ -889,6 +889,11 @@ extern "C" int op1f_drum_rides(unsigned drum, unsigned slot, unsigned ask) {
     return RD32(DRUM_TYPES + 4u * drum) == (u32)DRUM_SAMPLER ? 1 : 0;
 }
 
+// Base 88: for the measuring unit (module/build_b75_usage.cpp): the pack's drum engine drum slot `slot` rides, its number and
+// 1, or 0 for none. Any thread: two words read.
+extern "C" u32 op1f_drum_ride_of(u32 slot) OP1F_NAMED("op1f_drum_ride_of");
+extern "C" u32 op1f_drum_ride_of(u32 slot) { return slot < (u32)SLOTS && ((rides >> slot) & 1u) != 0 ? engine_of[slot] + 1u : 0u; }
+
 // For the cards unit: 1 when the ask `ask` of the card in slot `card_slot` is a drum engine registered.
 extern "C" int op1f_drum_holds(unsigned card_slot, unsigned ask) OP1F_NAMED("op1f_drum_holds");
 extern "C" int op1f_drum_holds(unsigned card_slot, unsigned ask) {

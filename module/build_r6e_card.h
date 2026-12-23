@@ -1112,7 +1112,7 @@ struct Op1fVoiceBlock { unsigned bytes, slot, voice, frames, rate; int* out; con
 //   text   the sound's file, `bytes` long: one JSON object as the unit writes a synth sound, with "type": "dsynth",
 //          "knobs" eight whole numbers from 0 to 32767 (the knob words as the unit keeps them: value 1 to 8 of the
 //          engine at the top of each knob's travel is 32767), and only the members the unit's own sounds hold (from base
-//          88 the base's op1f_effect, op1f_lfo and op1f_more too: see "Base 88" at the end); the
+//          89 the base's op1f_effect, op1f_lfo and op1f_more too: see "Base 89" at the end); the
 //          base adds "op1f_engine" with the engine's name at the top when it is missing. At most OP1F_ENGINE_SOUND_MOST
 //          bytes. A text the base cannot hold to this is not written, with a line, and the engine runs
 struct Op1fSound { char name[24]; const char* text; unsigned bytes; };   // 32 bytes
@@ -3525,9 +3525,11 @@ extern "C" int op1f_under_join(const Op1fCard* card, Op1fUnderFn fn) OP1F_NAMED(
 //
 // op1f_sound_free(), from the display thread (a pack's frame function, or its key or page functions): per mille of a
 // sound block (580,498 cycles: 64 frames at 44.1 kHz) that the unit has free under the guard's line (900 per mille),
-// the same figure the settings' PERFS page shows as FREE. The base measures it once every four seconds: the heaviest
-// moment it saw, replayed with what runs now (each part that runs at the larger of its share in that moment and its
-// second heaviest block of the last four seconds). A pack that adds sound work while the unit plays (an effect, a
+// the same figure the settings' PERFS page shows as FREE. The base works it out every four seconds (from base
+// 88 also once another sound came into play, other effects run or a heavier moment came): the heaviest
+// moment it saw of the sound in play (up to base 87: of any sound), replayed with what runs now (each part that runs at
+// the larger of its share in that moment and its second heaviest block of the last four seconds), with the tape and the
+// master effect at their heaviest beside any sound. A pack that adds sound work while the unit plays (an effect, a
 // voice, a wave) asks it before it adds, and refuses only what the unit cannot take: the guard of the unit's whole
 // sound switches off, by measure, a part whose cost grows past what the block holds. Before the first measure it
 // answers the whole line (900).
@@ -4136,8 +4138,31 @@ extern "C" int op1f_tape_control_state(const Op1fCard* card, unsigned* place) OP
 // Back to OP1F_TAPE_CONTROL_NONE, a waiting ask withdrawn (rule 9). From the pack's frame function.
 extern "C" void op1f_tape_control_end(const Op1fCard* card) OP1F_NAMED("op1f_tape_control_end");
 
-// Base 88: an engine's own sounds with an effect, an LFO layer and more values (module/build_r6d_engines.cpp). Up to here
-// every word is the earlier bases'; this part adds no name, no level, no kind of ask and no mark.
+// Base 88: the room the sound in play has free (module/build_b75_usage.cpp). Up to here every word is the earlier bases'
+// (base 87's tape controls last); this part only adds behind it. No new level or kind of ask.
+//
+// From base 88 op1f_sound_free() speaks of the sound in play alone: each of the unit's sixteen sounds keeps its own
+// heaviest moment, so what a heavy sound took holds nothing back on another one. The figure follows about a tenth of a
+// second after another sound came into play. When a sound gets another engine or another effect, the unit's own or a
+// pack's, the base sees it, forgets the share the old one had and measures the new one. It does not see what a pack runs
+// inside its own effect: a pack that runs others there (fx train, whose wagons carry the unit's effects and other packs')
+// says so itself.
+//
+// op1f_sound_effect_new(card, sound): what the card's pack runs as the effect of `sound` (0 to 7 the synth's sounds, 8 to
+// 15 the drum's, 16 the master) is another one from now on: an effect was put on, taken off, switched or replaced. The
+// base drops the share it holds for the effects there, the unit's and the packs', and for the card's own parts there, a
+// third of a second (20 frames) after the last such call, so the change must be in the sound by then; it measures them
+// anew for a tenth of a second, and op1f_sound_free() answers with the new share from then on, as before until then. For a
+// sound that does not play it is done when that sound plays. From the display thread (a pack's frame function). A card
+// the base does not use and another number do nothing.
+//
+// A pack that also runs on an older base takes both names as optional (weak) ones; the mark's address is not 0 on base
+// 88 on.
+extern "C" const unsigned op1f_sound_effect_new_1 OP1F_NAMED("op1f_sound_effect_new_1");
+extern "C" void op1f_sound_effect_new(const Op1fCard* card, unsigned sound) OP1F_NAMED("op1f_sound_effect_new");
+
+// Base 89: an engine's own sounds with an effect, an LFO layer and more values (module/build_r6d_engines.cpp). Up to here
+// every word is the earlier bases' (base 88's room last); this part adds no name, no level, no kind of ask and no mark.
 //
 // The text of an Op1fSound may hold three more members, each as the base writes it into a sound the owner saves:
 //   op1f_effect  {"name": "<effect>", "on": 0 or 1}: a pack's effect. `fx_type` names the unit's effect it stands on,
@@ -4147,7 +4172,7 @@ extern "C" void op1f_tape_control_end(const Op1fCard* card) OP1F_NAMED("op1f_tap
 //                [...]}}: the more values, whole numbers in the pack's own units; one part or both; "lfo", the more value
 //                the sound's own LFO moves, left out or in one part.
 // A member of another shape refuses the sound, as any member does. The names are not looked up when the sounds are
-// written: a sound whose effect's or layer's pack is away loads as a saved one does. A base before 88 refuses the
+// written: a sound whose effect's or layer's pack is away loads as a saved one does. A base before 89 refuses the
 // members, so there the engine writes none of its sounds, with a line, and the pack runs.
 
 #endif

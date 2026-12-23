@@ -35,6 +35,13 @@
 // NO MEMORY LEFT, the bytes the card's ask asked for, the bytes free then and the packs that held the most, in KB (its
 // stage left aside for it, ITS MEMORY, the same as its pack's own event); the rest, nothing more.
 //
+// Base 88, the moment a sound's own: FREE and PEAK were the heaviest moment since the start, whichever sound played
+// then, so a heavy synth held room back from a light drum until PERFS's red knob. Now each of the sixteen sounds keeps
+// its own heaviest moment, the tape and the master effect, which run beside every sound, count at their heaviest beside
+// any of them, and what a sound's moment held for an engine or an effect no longer on it is forgotten (setups, below).
+// FREE is one figure, made with the stack: at each period's close, and between two once another sound came into play or
+// other effects run, as soon as those are measured (op1f_usage_frame).
+//
 // Lines: one when a pack is seen off, with its reason; base 76: one when it is on again, after which a later off says
 // its line again; one a period through a quiet gate of this unit's own with the three costliest packs and the totals,
 // cut at 260 characters. Nothing is said from the sound's thread.
@@ -66,6 +73,11 @@ typedef unsigned short u16;
 enum { SLOTS = OP1F_SLOTS_MOST, NAME = 16, HISTORY = OP1F_USAGE_HISTORY, SHOWN = 3, LINE = 260, CYCLES_PER_US = 400,
        WHOLE_MOST = 0x3fffff };
 static const u32 PERIOD_CYCLES = 1600000000u;          // four seconds of the processor's 400,000,000 cycles a second
+// Base 88: a row or a part begun anew (row_anew, parts_anew) is measured for this many blocks (a tenth of a second) before
+// the stack is made, so that its new share is never read as nothing; a period's close waits for that, and for a change
+// still to be forgotten (setups), a second and a half at most.
+static const u32 ANEW_BLOCKS = 64;
+static const u32 ANEW_CYCLES = 600000000u;
 static const u32 START_PERIODS = 6u;                   // the start's first 24 seconds give no screen peak: packs read their
                                                        // files and draw their first screens well past the first period (on a
                                                        // unit of 48 packs, frames of 941 and 308 ms about 9 and 12 s in)
@@ -372,6 +384,8 @@ enum { U_ENGINE = 0, U_EFFECT = 1, U_MASTER = 2, U_TAPE = 3, UNIT_ROWS = 4, EXTR
 static const u32 RECORD_LAST = 8u;                    // the duration word's offset from the start word
 static const u32 UNIT_RECORD[UNIT_ROWS] = { 3u, 5u, 10u, 7u };
 static const u32 SOUND_LINE = 900;                    // the guard's line, per mille (module/build_b76_guard.cpp)
+static const u32 STILL_BLOCKS = 16;                   // about 23 ms: a part called each block is 0 or 1 behind
+static const u32 WINDOWS_ROUND = 0xffffffffu >> WINDOW_SHIFT;   // base 88: the windows' count goes round with the blocks'
 static const u32 START_WINDOWS = 0;                   // windows from the start that give no moment
 #ifdef OP1F_HOST
 extern "C" u32 mock_record_last[UNIT_ROWS];
@@ -380,10 +394,44 @@ extern "C" u32 mock_record_last[UNIT_ROWS];
 #define RECORD_TOOK(row) (*(volatile u32*)(OP1F_USAGE_RECORDS + UNIT_RECORD[row] * OP1F_USAGE_RECORD + RECORD_LAST))
 #endif
 
+// Base 88: what is set up on a sound, the words our code reads. A sound is numbered as an extra sound is: 0 to 7 the
+// synth's eight, 8 to 15 the drum's; the drum's eight words lie behind the synth's in both type tables.
+static const u32 DRUM_BUILT = 0x84a01528u;            // the drum slot whose sound is built
+static const u32 ENGINE_TYPES = 0x11904714u;          // a sound's engine type, a word a sound
+static const u32 EFFECT_TYPES = 0x11904794u;          // a sound's effect type, a word a sound
+static const u32 SYNTH_EFFECT_ON = 0x84a0154cu;       // a slot's effect switched on, a byte a slot, the synth's
+static const u32 DRUM_EFFECT_ON = 0x84a0155cu;        // and the drum's
+static const u32 MASTER_TYPE = 0x11902e24u;           // the master effect's type
+static const u32 MASTER_EFFECT_ON = 0x84a0156cu;
+#ifdef OP1F_HOST
+extern "C" u32 mock_drum_built, mock_engine[SOUNDS], mock_effect[SOUNDS + 1];
+static u32 drum_built() { return mock_drum_built & 7u; }
+static u32 engine_on(u32 sound) { return mock_engine[sound]; }
+static u32 effect_on(u32 sound) { return mock_effect[sound]; }
+#else
+// The pack's engine a synth sound rides, the pack's drum engine a drum sound rides, and the pack's effect a sound or the
+// master rides (their units' own numbers, 0 for none): two of them stand on one of the unit's types.
+extern "C" unsigned op1f_engines_rides(unsigned slot) OP1F_NAMED("op1f_engines_rides");
+extern "C" u32 op1f_drum_ride_of(u32 slot) OP1F_NAMED("op1f_drum_ride_of");
+extern "C" u32 op1f_effects_ride_of(u32 place) OP1F_NAMED("op1f_effects_ride_of");
+static inline u32 drum_built() { return *(volatile u32*)DRUM_BUILT & 7u; }
+static u32 engine_on(u32 sound) {
+    u32 ride = sound < 8u ? op1f_engines_rides(sound) : op1f_drum_ride_of(sound - 8u);
+    return ((volatile u32*)ENGINE_TYPES)[sound] ^ ride << 16;
+}
+// The effect's type, its on byte and its ride in one word: an effect switched off costs as little as one taken off.
+static u32 effect_on(u32 sound) {
+    u32 ride = op1f_effects_ride_of(sound) << 16;
+    if (sound >= (u32)SOUNDS) return (*(volatile u32*)MASTER_TYPE << 1 | (*(volatile unsigned char*)MASTER_EFFECT_ON != 0 ? 1u : 0u)) ^ ride;
+    u32 on = sound < 8u ? SYNTH_EFFECT_ON + sound : DRUM_EFFECT_ON + (sound - 8u);
+    return (((volatile u32*)EFFECT_TYPES)[sound] << 1 | (*(volatile unsigned char*)on != 0 ? 1u : 0u)) ^ ride;
+}
+#endif
+
 // One block's split: its whole (the audio handler's cycles for it), the live sound, the unit's rows after the packs'
 // parts were taken off, the extras that ran (their sound and cost) and the packs' parts (key and cycles).
 struct Split {
-    u32 block, whole, live;
+    u32 block, whole, live, sound;                     // sound: base 88's number, 0 to 15 (live has one for the whole drum)
     u32 unit[UNIT_ROWS];
     u32 extras, extra_sound[EXTRAS], extra[EXTRAS];
     u32 parts, key[PARTS], cycles[PARTS];
@@ -402,10 +450,22 @@ static struct {
     u32 unit_cycles[UNIT_ROWS], extra_cycles[SOUNDS];  // running totals: NOW
     u32 unit_most[UNIT_ROWS], extra_most[SOUNDS], rest_most;   // the heaviest block since the display thread's read
     u32 unit_second[UNIT_ROWS], extra_second[SOUNDS], rest_second;   // and the second heaviest (FREE's)
+    u32 unit_kept[UNIT_ROWS];                          // base 88: the heaviest of a row begun anew since that read (MOST's)
+    u32 part_kept[PARTS];                              // and of a pack's part begun anew
+    u32 rest_kept;                                     // and of THE REST
+    u32 master_last;                                   // base 88: the master effect's own time in the last block known whole
+    volatile u32 anew_left;                            // base 88: the blocks what was begun anew is still to be measured for
+    volatile u32 changing;                             // base 88: a bit a sound (MASTER_AT the master) whose effects changed and
+                                                       // are still to be forgotten: no lighter moment takes its moment's place
+    u32 refill;                                        // base 88: a bit a sound whose moment lacks the share of the effects on
+                                                       // it now, until a whole window of it is measured
+    u32 whole_from;                                    // base 88: the first window whole since that or a change of sound
     u32 window, windows, top_n, top_min;               // the moment's window (count >> 9), windows closed, blocks kept
     Split top[TOP];                                    // the window's eight heaviest blocks
-    Split peak;                                        // the heaviest moment
-    volatile u32 peak_seq;                             // moments taken: peak was written
+    Split peak[SOUNDS];                                // base 88: each sound's heaviest moment, the tape and the master
+                                                       // effect aside; whole 0: none
+    u32 master_most, tape_most;                        // base 88: theirs in any moment, whichever sound played
+    volatile u32 peak_seq;                             // moments taken: a peak was written
     volatile u32 fresh_asked, fresh_done;              // op1f_usage_new_peaks: the next window's moment is the peak
 } sa;
 
@@ -425,9 +485,67 @@ static inline void two_most(u32* most, u32* second, u32 v) {
     }
 }
 
+// Base 88: a block's cycles less the tape's and the master effect's: what the sound in play and the rest of the unit took.
+static u32 own_of(const Split* s) {
+    u32 beside = added(s->unit[U_MASTER], s->unit[U_TAPE]);
+    return s->whole > beside ? s->whole - beside : 0u;
+}
+
+// Base 88: a unit's row begun anew within the period, for FREE: another sound, engine or effect runs in it. From the
+// sound's thread, or masked.
+static void row_anew(u32 r) {
+    if (sa.unit_most[r] > sa.unit_kept[r]) sa.unit_kept[r] = sa.unit_most[r];
+    sa.unit_most[r] = sa.unit_second[r] = 0;
+    sa.anew_left = ANEW_BLOCKS;
+}
+
+// Base 88: the same for a pack's parts: those `drop` names (a bit a place of build_b75_usage_add.h), or of these places
+// only an effect's and slot `own`'s (0xff: no slot's; EVERY_KIND: every one).
+enum { EVERY_KIND = 0x100, NO_SLOT = 0xff };
+static const u32 AT_SOUND = 1u << OP1F_USAGE_AT_EFFECT;
+static const u32 AT_THE_MASTER = 1u << OP1F_USAGE_AT_MASTER | 1u << OP1F_USAGE_AT_MASTER_FX | 1u << OP1F_USAGE_AT_AFTER;
+static inline u32 part_of(u32 key, u32 places, u32 own) {
+    u32 place = (key >> 8) & 0xffu;
+    if (key == 0 || place > (u32)OP1F_USAGE_AT_AFTER || (places >> place & 1u) == 0) return 0;
+    return own == (u32)EVERY_KIND || ((key >> 16) & 0xffu) == (u32)OP1F_USAGE_KIND_EFFECT || (key & 0xffu) == own ? 1u : 0u;
+}
+static void parts_anew(u32 places, u32 own) {
+    for (u32 p = 0; p < (u32)PARTS; ++p) {
+        Op1fUsagePart* q = &op1f_usage_parts[p];
+        if (!part_of(q->key, places, own)) continue;
+        if (q->most > sa.part_kept[p]) sa.part_kept[p] = q->most;
+        q->most = q->second = 0;
+    }
+    sa.anew_left = ANEW_BLOCKS;
+}
+
+// Base 88: a moment short of the share of the effects on its sound (sa.refill, forget) takes a whole window's: the
+// effect's row and the packs' parts at the effect's and the master's places, where they are more.
+static void refilled(Split* p, const Split* from) {
+    if (from->unit[U_EFFECT] > p->unit[U_EFFECT]) {
+        p->whole = added(p->whole, from->unit[U_EFFECT] - p->unit[U_EFFECT]);
+        p->unit[U_EFFECT] = from->unit[U_EFFECT];
+    }
+    for (u32 j = 0; j < from->parts; ++j) {
+        if (!part_of(from->key[j], AT_SOUND | AT_THE_MASTER, EVERY_KIND)) continue;
+        u32 k = 0;
+        while (k < p->parts && p->key[k] != from->key[j]) ++k;
+        if (k >= (u32)PARTS) continue;
+        if (k == p->parts) {
+            p->key[k] = from->key[j];
+            p->cycles[k] = 0;
+            ++p->parts;
+        }
+        if (from->cycles[j] <= p->cycles[k]) continue;
+        p->whole = added(p->whole, from->cycles[j] - p->cycles[k]);
+        p->cycles[k] = from->cycles[j];
+    }
+}
+
 // A block's whole is known: its rest; and the moment, the guard's measure, the eighth heaviest block of a window of
-// 512 (a block once heavy by itself, a sound built in one block, makes no moment), the heaviest such since the start or
-// the last op1f_usage_new_peaks.
+// 512 (a block once heavy by itself, a sound built in one block, makes no moment). Base 88: the sound that played in it
+// keeps the heaviest such, the tape and the master effect aside, and those two keep their own heaviest, since the start,
+// the last op1f_usage_new_peaks or a change of what is set up (setups).
 static void completed(Split* s) {
     u32 parts = 0;
     for (u32 r = 0; r < (u32)UNIT_ROWS; ++r) parts = added(parts, s->unit[r]);
@@ -439,11 +557,27 @@ static void completed(Split* s) {
     if (window != sa.window) {
         if (sa.top_n == (u32)TOP && sa.windows >= START_WINDOWS) {
             const Split* eighth = &sa.top[sa.top_min];
-            if (sa.fresh_asked != sa.fresh_done || eighth->whole > sa.peak.whole) {
-                split_copy(&sa.peak, eighth);
+            if (sa.fresh_asked != sa.fresh_done) {                                  // new peaks: every sound's
+                for (u32 x = 0; x < (u32)SOUNDS; ++x) sa.peak[x].whole = 0;
+                sa.master_most = sa.tape_most = 0;
+                sa.refill = 0;
                 sa.fresh_done = sa.fresh_asked;
+            }
+            Split* p = &sa.peak[eighth->sound];                                     // one whose effects changed stays until their
+            u32 bit = 1u << eighth->sound, still = sa.changing & (bit | 1u << (u32)SOUNDS);   // new share is in it: a lighter
+            if (still == 0 && p->whole != 0 && (sa.refill & bit)) {                 // chord beside them is no heavier one
+                if (((sa.window - sa.whole_from) & WINDOWS_ROUND) < (WINDOWS_ROUND >> 1)) {   // whole
+                    refilled(p, eighth);
+                    sa.refill &= ~bit;
+                    sa.peak_seq = sa.peak_seq + 1u;
+                } else still = 1;
+            }
+            if (p->whole == 0 || (still == 0 && own_of(eighth) > own_of(p))) {
+                split_copy(p, eighth);
                 sa.peak_seq = sa.peak_seq + 1u;
             }
+            if (eighth->unit[U_MASTER] > sa.master_most) sa.master_most = eighth->unit[U_MASTER];
+            if (eighth->unit[U_TAPE] > sa.tape_most) sa.tape_most = eighth->unit[U_TAPE];
         }
         sa.window = window;
         sa.windows = sa.windows + 1u;
@@ -468,6 +602,26 @@ extern "C" void op1f_usage_live() {
     op1f_usage_phase = op1f_usage_audio[OP1F_AUDIO_COUNT] << 2 | (u32)OP1F_USAGE_PHASE_LIVE;
 }
 
+// Base 88: the master's work of a block comes after its live render, so its duration word is read at the next block's
+// split; its time holds the packs' stages before and after the master effect and their effects there, which are taken off
+// it (up to base 87 they stood in both rows, and FREE counted a new one twice). Until then the split has the block
+// before's.
+static void master_known(Split* s) {
+    u32 took = RECORD_TOOK(U_MASTER);
+    for (u32 k = 0; k < s->parts; ++k) {
+        u32 place = (s->key[k] >> 8) & 0xffu, kind = (s->key[k] >> 16) & 0xffu;
+        u32 there = place == (u32)OP1F_USAGE_AT_MASTER_FX
+                 || (place == (u32)OP1F_USAGE_AT_AFTER && (kind == (u32)OP1F_USAGE_KIND_STAGE || kind == (u32)OP1F_USAGE_KIND_EFFECT));
+        if (there) took = took > s->cycles[k] ? took - s->cycles[k] : 0u;
+    }
+    s->unit[U_MASTER] = took;
+    sa.master_last = took;
+    sa.unit_cycles[U_MASTER] += took;
+    two_most(&sa.unit_most[U_MASTER], &sa.unit_second[U_MASTER], took);
+    Op1fUsageRows* rows = &op1f_usage_rows[s->block & 1u];
+    if (rows->block == s->block) rows->row[U_MASTER] = took;
+}
+
 // Just after the live render, once a block (module/build_b59_extra.cpp): the block before's whole, when this is the
 // block right after it; then this block's split.
 extern "C" void op1f_usage_block(u32 live, u32 n, const u32* sounds, const u32* costs) {
@@ -479,19 +633,30 @@ extern "C" void op1f_usage_block(u32 live, u32 n, const u32* sounds, const u32* 
         for (u32 k = 0; k < (u32)PARTS && s->parts < (u32)PARTS; ++k) {             // the parts after the live render of
             const Op1fUsagePart* p = &op1f_usage_parts[k];                          // that block, timed once its split was
             if (p->key == 0 || p->block != s->block || ((p->key >> 8) & 0xffu) != (u32)OP1F_USAGE_AT_AFTER) continue;   // taken:
-            u32 sum = p->sum;                                                       // in it now, off the rest (no row of
-            if (sum == 0 || sum > 0x7fffffffu) continue;                            // the unit's holds them)
+            u32 sum = p->sum;                                                       // in it now
+            if (sum == 0 || sum > 0x7fffffffu) continue;
             s->key[s->parts] = p->key;
             s->cycles[s->parts] = sum;
             ++s->parts;
         }
+        master_known(s);
         s->whole = busy - sa.busy_at;
         if (op1f_usage_watch[0] == count) op1f_usage_watch[1] = s->whole;            // base 77: the block the guard watches
         completed(s);
     }
+    u32 sound = live < 8u ? live : 8u + drum_built();                               // base 88
+    if (sa.begun && s->sound != sound) {                                            // another sound in play: the rows and the
+        row_anew(U_ENGINE);                                                         // packs' parts that are its own begin anew
+        row_anew(U_EFFECT);
+        parts_anew(1u << OP1F_USAGE_AT_ENGINE | 1u << OP1F_USAGE_AT_EFFECT, EVERY_KIND);
+        if (sa.rest_most > sa.rest_kept) sa.rest_kept = sa.rest_most;               // and THE REST, another beside each sound
+        sa.rest_most = sa.rest_second = 0;
+        sa.whole_from = (count >> WINDOW_SHIFT) + 1u;
+    }
     s->block = count;
     s->live = live;
-    for (u32 r = 0; r < (u32)UNIT_ROWS; ++r) s->unit[r] = RECORD_TOOK(r);
+    s->sound = sound;
+    for (u32 r = 0; r < (u32)UNIT_ROWS; ++r) s->unit[r] = r == (u32)U_MASTER ? sa.master_last : RECORD_TOOK(r);
     if (n > (u32)EXTRAS) n = EXTRAS;
     s->extras = n;
     for (u32 x = 0; x < n; ++x) {
@@ -511,7 +676,6 @@ extern "C" void op1f_usage_block(u32 live, u32 n, const u32* sounds, const u32* 
         u32* from = 0;
         if (place == (u32)OP1F_USAGE_AT_ENGINE) from = &s->unit[U_ENGINE];
         else if (place == (u32)OP1F_USAGE_AT_EFFECT) from = &s->unit[U_EFFECT];
-        else if (place == (u32)OP1F_USAGE_AT_MASTER_FX) from = &s->unit[U_MASTER];
         else if (place >= (u32)OP1F_USAGE_AT_EXTRA)
             for (u32 x = 0; x < n; ++x)
                 if (s->extra_sound[x] == place - (u32)OP1F_USAGE_AT_EXTRA) from = &s->extra[x];
@@ -522,15 +686,17 @@ extern "C" void op1f_usage_block(u32 live, u32 n, const u32* sounds, const u32* 
     rows->block = count;
     rows->live = live;
     for (u32 r = 0; r < (u32)UNIT_ROWS; ++r) {
+        rows->row[r] = s->unit[r];
+        if (r == (u32)U_MASTER) continue;                                           // with its block's whole (master_known)
         sa.unit_cycles[r] += s->unit[r];
         two_most(&sa.unit_most[r], &sa.unit_second[r], s->unit[r]);
-        rows->row[r] = s->unit[r];
     }
     for (u32 x = 0; x < n; ++x) {
         u32 sound = s->extra_sound[x];
         sa.extra_cycles[sound] += s->extra[x];
         two_most(&sa.extra_most[sound], &sa.extra_second[sound], s->extra[x]);
     }
+    if (sa.anew_left != 0) sa.anew_left = sa.anew_left - 1u;
     sa.busy_at = busy;
     sa.begun = 1;
 }
@@ -542,8 +708,18 @@ static struct {
     u32 unit_at[UNIT_ROWS], extra_at[SOUNDS];          // the running totals at the period's start
     u32 part_key[PARTS], part_at[PARTS];               // each part's key and total at the period's start
     u32 unit_most[UNIT_ROWS], extra_most[SOUNDS], part_most[PARTS], rest_most;   // since the start or new peaks
-    u32 peak_seq;                                      // the moment read
-    Split peak;                                        // its copy
+    u32 peak_seq;                                      // the moments read
+    Split peak;                                        // the moment of the sound in play, its copy
+    u32 sound;                                         // base 88: that sound, as the stack was last made for it
+    u32 part_ran, extra_ran;                           // base 88: a bit a part, and an extra, that ran in the last period
+    u32 made_seq;                                      // base 88: the moments counted when the stack was last made
+    u32 again;                                         // base 88: the stack is to be made anew before the period's close
+    u32 known;                                         // base 88: a bit a sound whose engine and effect were seen; bit
+                                                       // MASTER_AT the master's effect
+    u32 engine[SOUNDS], effect[SOUNDS + 1];            // what was seen, the master's last
+    u32 engine_new, effect_new;                        // a bit each: changed, its share still to be forgotten
+    unsigned char told[SOUNDS + 1];                    // the card slot that said so, and 1 (0: the base saw it itself)
+    u32 wait;                                          // frames until then
     QuietGate gate;
 } sd;
 
@@ -597,6 +773,122 @@ static Op1fStackRow* row_new(u32 unit, u32 pack, u32 now, u32 peak, u32 most) {
 }
 
 static u32 held_over(u32 cycles) { return per_mille_over(cycles, BLOCK_CYCLES); }
+
+// ---------------------------------------------------------------- base 88: what is set up, on the display thread
+
+// A moment holds the engine and the effect that ran in it. Once either is another one (or the effect switched off), its
+// share there says nothing of what runs now, so it is forgotten: an engine takes its sound's whole moment with it, an
+// effect its own row and the packs' effects there, the master's effect the master's heaviest and the packs' effects there.
+// SETTLE frames after the last change (a third of a second: fx train lets a wagon's knob rest nine frames before it puts
+// another effect in the old one's place), so that the blocks still the old one's are not taken for the new; the window in
+// progress and the rows' and parts' blocks of the period begin anew then. ANEW_BLOCKS later the stack is made anew and the
+// first whole window's new share goes into the moment (refilled); from the change until then no other window takes its
+// place, so that a lighter chord beside a heavier effect does not pass for a heavier moment.
+enum { MASTER_AT = SOUNDS, SETTLE = 20 };
+
+// The packs' parts `part_of` names go out of a moment.
+static void parts_out(Split* p, u32 places, u32 own) {
+    u32 to = 0;
+    for (u32 k = 0; k < p->parts && k < (u32)PARTS; ++k) {
+        if (part_of(p->key[k], places, own)) {
+            p->whole = p->whole > p->cycles[k] ? p->whole - p->cycles[k] : 1u;       // 0 would say that there is no moment
+            continue;
+        }
+        p->key[to] = p->key[k];
+        p->cycles[to] = p->cycles[k];
+        ++to;
+    }
+    p->parts = to;
+}
+
+static u32 told_by(u32 sound) { return sd.told[sound] != 0 ? sd.told[sound] - 1u : (u32)NO_SLOT; }
+
+static void forget(u32 engines, u32 effects) {
+    u32 mask;
+    MASK_OFF(mask);                                                                 // no block runs while this thread does
+    u32 playing = 1u << sa.pending.sound, whole = effects >> (u32)MASTER_AT & 1u;
+    for (u32 x = 0; x < (u32)SOUNDS; ++x) {
+        Split* p = &sa.peak[x];
+        if (engines >> x & 1u) p->whole = 0;
+        if (p->whole == 0) continue;
+        if (effects >> x & 1u) {
+            p->whole = p->whole > p->unit[U_EFFECT] ? p->whole - p->unit[U_EFFECT] : 1u;
+            p->unit[U_EFFECT] = 0;
+            parts_out(p, AT_SOUND, told_by(x));
+        }
+        if (whole) parts_out(p, AT_THE_MASTER, told_by(MASTER_AT));                  // they ran beside every sound
+    }
+    if (engines & playing) {
+        row_anew(U_ENGINE);
+        parts_anew(1u << OP1F_USAGE_AT_ENGINE, EVERY_KIND);
+    }
+    if (effects & playing) {
+        row_anew(U_EFFECT);
+        parts_anew(AT_SOUND, told_by(sa.pending.sound));
+    }
+    sa.refill |= effects & ((1u << (u32)SOUNDS) - 1u);
+    if (whole) {
+        sa.master_most = 0;
+        row_anew(U_MASTER);
+        parts_anew(AT_THE_MASTER, told_by(MASTER_AT));
+        sa.refill = (1u << (u32)SOUNDS) - 1u;
+    }
+    sa.changing = sa.changing & ~effects;
+    sa.whole_from = (sa.pending.block >> WINDOW_SHIFT) + 1u;                        // the window in progress goes
+    sa.top_n = 0;
+    MASK_ON(mask);
+    sd.again = 1;
+}
+
+// Other effects on sound `x` (MASTER_AT: the master), seen or told.
+static void effects_changed(u32 x) {
+    u32 mask;
+    MASK_OFF(mask);
+    sa.changing = sa.changing | 1u << x;
+    MASK_ON(mask);
+    sd.effect_new |= 1u << x;
+}
+
+// Is a change of the sound in play or of the master still to be forgotten?
+static u32 changes_due() { return (sd.engine_new | sd.effect_new) & (1u << sa.pending.sound | 1u << (u32)MASTER_AT); }
+
+// Once a frame: the sound in play and the master looked at.
+static void setups() {
+    if (!sa.begun) return;
+    u32 sound = sa.pending.sound, bit = 1u << sound, master = 1u << (u32)MASTER_AT;
+    u32 engine = engine_on(sound), effect = effect_on(sound), whole = effect_on(MASTER_AT), changed = 0;
+    if ((sd.known & bit) && sd.engine[sound] != engine) { sd.engine_new |= bit; changed = 1; }
+    if ((sd.known & bit) && sd.effect[sound] != effect) { effects_changed(sound); changed = 1; }
+    if ((sd.known & master) && sd.effect[MASTER_AT] != whole) { effects_changed(MASTER_AT); changed = 1; }
+    sd.engine[sound] = engine;
+    sd.effect[sound] = effect;
+    sd.effect[MASTER_AT] = whole;
+    sd.known |= bit | master;
+    if (changed) sd.wait = SETTLE;
+    u32 due = bit | master;                                                         // another sound's waits until it plays:
+    if (changes_due() == 0) return;                                                 // only then is its new share measured
+    if (sd.wait != 0) {
+        --sd.wait;
+        return;
+    }
+    forget(sd.engine_new & due, sd.effect_new & due);
+    sd.engine_new &= ~due;
+    sd.effect_new &= ~due;
+}
+
+// For packs: what the card's pack runs as the effect of `sound` (0 to 15 as above, 16 the master) is another one now, the
+// unit's own effects it runs there and the packs' it hosts.
+extern "C" int op1f_cards_slot(const Op1fCard* card) OP1F_NAMED("op1f_cards_slot");
+extern "C" void op1f_sound_effect_new(const Op1fCard* card, unsigned sound) OP1F_NAMED("op1f_sound_effect_new");
+extern "C" void op1f_sound_effect_new(const Op1fCard* card, unsigned sound) {
+    int slot = op1f_cards_slot(card);
+    if (slot < 0 || sound > (u32)MASTER_AT) return;
+    effects_changed(sound);
+    sd.told[sound] = (unsigned char)(slot + 1);
+    sd.wait = SETTLE;
+}
+extern "C" const unsigned op1f_sound_effect_new_1 OP1F_NAMED("op1f_sound_effect_new_1");
+const unsigned op1f_sound_effect_new_1 = 1;
 
 // The unit's own rows as shown: short names (at most 9 letters, PERFS's name column), the role in `where`.
 static const char* const UNIT_NAME[UNIT_ROWS] = { "", "SOUND FX", "MASTER FX", "TAPE" };
@@ -653,10 +945,14 @@ static void say_stack(u32 moment) {
 // while it grew in the period and still runs at its close: its last block within STILL_BLOCKS of the block count
 // then), each the larger of its share in the moment and its second heaviest block of the period (base 77), so that a
 // part added after the moment counts once it ran two blocks, and an effect passed over in the period (a wagon walked
-// past) counts no more once it stopped. A part is a pack's work of one kind at one place, not one effect: an effect
+// past) counts no more once it stopped. Base 88: the moment is the sound in play's own, with the master effect and the
+// tape at their heaviest in any (PEAK's rows and total say them so, so that PEAK and FREE speak of the same). A part is a pack's work of one kind at one place, not one effect: an effect
 // walked past while another of the same pack still runs at that place weighs in that part's blocks for the period.
-static const u32 STILL_BLOCKS = 16;                   // about 23 ms: a part called each block is 0 or 1 behind
-static void stack_period(u32 elapsed, u32 fresh) {
+//
+// Base 88: `closes` 0: made between two closes, `elapsed` after the last (another sound came into play, or a share was
+// forgotten and its new one is measured): the period's words are read and stand as they are, so that its close has the
+// whole of it.
+static void stack_made(u32 elapsed, u32 fresh, u32 closes) {
     if (fresh) {
         sa.fresh_asked = sa.fresh_asked + 1u;
         for (u32 r = 0; r < (u32)UNIT_ROWS; ++r) sd.unit_most[r] = 0;
@@ -670,17 +966,18 @@ static void stack_period(u32 elapsed, u32 fresh) {
     u32 part_block[PARTS];                                                          // each part's last block, FREE's
     MASK_OFF(mask);                                                                 // the sound's thread's words, read and
     for (u32 r = 0; r < (u32)UNIT_ROWS; ++r) {                                      // cleared in one masked instant
-        unit_most[r] = sa.unit_most[r];
+        unit_most[r] = sa.unit_most[r] > sa.unit_kept[r] ? sa.unit_most[r] : sa.unit_kept[r];
         unit_second[r] = sa.unit_second[r];
-        sa.unit_most[r] = sa.unit_second[r] = 0;
+        if (closes) sa.unit_most[r] = sa.unit_second[r] = sa.unit_kept[r] = 0;
     }
     for (u32 x = 0; x < (u32)SOUNDS; ++x) {
         extra_most[x] = sa.extra_most[x];
         extra_second[x] = sa.extra_second[x];
-        sa.extra_most[x] = sa.extra_second[x] = 0;
+        if (closes) sa.extra_most[x] = sa.extra_second[x] = 0;
     }
     u32 rest_most = sa.rest_most, rest_second = sa.rest_second;
-    sa.rest_most = sa.rest_second = 0;
+    if (sa.rest_kept > rest_most) rest_most = sa.rest_kept;
+    if (closes) sa.rest_most = sa.rest_second = sa.rest_kept = 0;
     for (u32 p = 0; p < (u32)PARTS; ++p) {
         Op1fUsagePart* q = &op1f_usage_parts[p];
         part_key[p] = q->key;
@@ -689,7 +986,9 @@ static void stack_period(u32 elapsed, u32 fresh) {
         u32 sum = q->sum <= 0x7fffffffu ? q->sum : 0u;                              // its last block, not folded yet
         part_most[p] = q->most > sum ? q->most : sum;
         part_second[p] = sum > q->most ? q->most : sum > q->second ? sum : q->second;
-        q->most = q->second = 0;
+        if (sa.part_kept[p] > part_most[p]) part_most[p] = sa.part_kept[p];
+        if (!closes) continue;
+        q->most = q->second = sa.part_kept[p] = 0;
         if (q->key != 0 && sd.part_key[p] == q->key && q->cycles == sd.part_at[p]) {   // ran in no block of the period:
             q->key = 0;                                                             // its place freed, and read as free, so
             q->cycles = q->sum = q->most = q->second = q->block = 0;               // that the display thread's start of it
@@ -697,27 +996,37 @@ static void stack_period(u32 elapsed, u32 fresh) {
         }                                                                           // from 0, as its total does)
     }
     u32 moment = sa.peak_seq != sd.peak_seq;
-    if (moment) {
-        split_copy(&sd.peak, &sa.peak);
-        sd.peak_seq = sa.peak_seq;
-    }
-    u32 live = sa.pending.live;
+    if (closes) sd.peak_seq = sa.peak_seq;
+    sd.made_seq = sa.peak_seq;
+    sd.sound = sa.pending.sound;                                                    // base 88: the sound in play's moment
     u32 block_now = op1f_usage_audio[OP1F_AUDIO_COUNT];
+    if (sa.anew_left != 0) sd.again = 1;                                            // not measured yet: made again once it is
+    split_copy(&sd.peak, &sa.peak[sd.sound]);
+    u32 own = own_of(&sd.peak), master = sa.master_most, tape = sa.tape_most;
+    u32 live = sa.pending.live;
+    u32 busy = op1f_usage_audio[OP1F_AUDIO_BUSY];
     MASK_ON(mask);
 
+    if (sd.peak.whole == 0) {                                                       // no moment of this sound yet
+        for (u32 r = 0; r < (u32)UNIT_ROWS; ++r) sd.peak.unit[r] = 0;
+        sd.peak.extras = sd.peak.parts = own = 0;
+    }
+    sd.peak.unit[U_MASTER] = master;                                                // beside any sound, at their heaviest
+    sd.peak.unit[U_TAPE] = tape;
     stack.count = 0;
     stack.live = live;
-    stack.peak_live = sd.peak_seq != 0 ? sd.peak.live : live;
-    stack.total_now = all.sound_now;
-    stack.total_peak = held_over(sd.peak.whole);
+    stack.peak_live = live;
+    stack.total_now = closes ? all.sound_now : per_mille(busy - unit.busy_at, elapsed);
+    stack.total_peak = held_over(added(own, added(master, tape)));
     u32 age = block_now - sd.peak.block;
     u32 seconds = age < (1u << 21) ? (age * 1522u) >> 20 : ((age >> 12) * 1522u) >> 8;    // 689 blocks a second: x
-    stack.peak_age = sd.peak_seq != 0 ? seconds : 0u;                                    // 1522 / 2^20, held in 32 bits
+    stack.peak_age = sd.peak.whole != 0 ? seconds : 0u;                                   // 1522 / 2^20, held in 32 bits
     stack.line = SOUND_LINE;
     u32 sum_now = 0, sum_peak = 0;
     u32 replay = 0;                                                                 // the moment replayed with what runs now
     for (u32 r = 0; r < (u32)UNIT_ROWS; ++r) {
-        u32 grew = grown(sa.unit_cycles[r], &sd.unit_at[r], elapsed);
+        u32 at = sd.unit_at[r];
+        u32 grew = grown(sa.unit_cycles[r], closes ? &sd.unit_at[r] : &at, elapsed);
         if (held_over(unit_most[r]) > sd.unit_most[r]) sd.unit_most[r] = held_over(unit_most[r]);
         u32 peak = held_over(sd.peak.unit[r]);
         replay = added(replay, replayed(peak, unit_second[r]));                       // the unit's rows always run
@@ -729,12 +1038,15 @@ static void stack_period(u32 elapsed, u32 fresh) {
         sum_peak += row->peak;
     }
     for (u32 x = 0; x < (u32)SOUNDS; ++x) {
-        u32 grew = grown(sa.extra_cycles[x], &sd.extra_at[x], elapsed);
+        u32 at = sd.extra_at[x];
+        u32 grew = grown(sa.extra_cycles[x], closes ? &sd.extra_at[x] : &at, elapsed);
         if (held_over(extra_most[x]) > sd.extra_most[x]) sd.extra_most[x] = held_over(extra_most[x]);
         u32 peak = 0;
         for (u32 k = 0; k < sd.peak.extras && k < (u32)EXTRAS; ++k)
             if (sd.peak.extra_sound[k] == x) peak = held_over(sd.peak.extra[k]);
-        if (grew != 0) replay = added(replay, replayed(peak, extra_second[x]));      // an extra let go drops out
+        u32 ran = grew != 0 || (!closes && (sd.extra_ran >> x & 1u));                // as a part (below)
+        if (closes) sd.extra_ran = (sd.extra_ran & ~(1u << x)) | ran << x;
+        if (ran) replay = added(replay, replayed(peak, extra_second[x]));            // an extra let go drops out
         if (grew == 0 && peak == 0) continue;
         Op1fStackRow* row = row_new(1, 0xff, per_mille(grew, elapsed), peak, sd.extra_most[x]);
         if (row == 0) continue;
@@ -745,14 +1057,21 @@ static void stack_period(u32 elapsed, u32 fresh) {
     }
     u32 count = all.count;
     for (u32 p = 0; p < (u32)PARTS; ++p) {                                          // the packs' parts running now
-        u32 key = part_key[p];
+        u32 key = part_key[p], at = sd.part_at[p], ran = sd.part_ran >> p & 1u;
         if (key != sd.part_key[p]) {                                                // a new part in this place
-            sd.part_key[p] = key;
-            sd.part_at[p] = 0;                                                      // a place's total begins at 0
+            at = ran = 0;                                                           // a place's total begins at 0
             sd.part_most[p] = 0;
-            if (key == 0) continue;
+            if (closes) {
+                sd.part_key[p] = key;
+                sd.part_at[p] = 0;
+            }
         }
-        u32 grew = grown(part_cycles[p], &sd.part_at[p], elapsed);
+        if (closes) sd.part_ran &= ~(1u << p);
+        if (key == 0) continue;
+        u32 grew = grown(part_cycles[p], closes ? &sd.part_at[p] : &at, elapsed);
+        if (grew != 0) ran = 1;                                                     // an engine at rest since the last close: in
+        else if (closes) ran = 0;                                                   // the period before it counts between two
+        if (closes && ran) sd.part_ran |= 1u << p;
         if (held_over(part_most[p]) > sd.part_most[p]) sd.part_most[p] = held_over(part_most[p]);
         u32 slot = key & 0xffu;
         if (key == 0 || slot >= count) continue;
@@ -761,7 +1080,7 @@ static void stack_period(u32 elapsed, u32 fresh) {
             if (sd.peak.key[k] == key) peak = held_over(sd.peak.cycles[k]);
         u32 kind = (key >> 16) & 0xffu;
         u32 rests = kind == (u32)OP1F_USAGE_KIND_ENGINE || kind == (u32)OP1F_USAGE_KIND_DRUM;   // between notes
-        if (grew != 0 && (rests || block_now - part_block[p] <= STILL_BLOCKS))      // a part gone or stopped drops out
+        if (ran && (rests || block_now - part_block[p] <= STILL_BLOCKS))            // a part gone or stopped drops out
             replay = added(replay, replayed(peak, part_second[p]));
         Op1fStackRow* row = row_new(0, slot, per_mille(grew, elapsed), peak, sd.part_most[p]);
         if (row == 0) continue;
@@ -805,7 +1124,7 @@ static void stack_period(u32 elapsed, u32 fresh) {
         stack.row[j] = r;
     }
     stack.free = stack.line > replay ? stack.line - replay : 0u;
-    say_stack(moment);
+    if (closes) say_stack(moment);
 }
 
 // ---------------------------------------------------------------- the period
@@ -885,7 +1204,7 @@ static void period(u32 elapsed) {
     all.free = op1f_memory_spare_bytes();
     ++all.periods;
     all.count = count;
-    stack_period(elapsed, fresh);                                                   // base 77
+    stack_made(elapsed, fresh, 1);                                                  // base 77
     say_period(count);
 }
 
@@ -1103,7 +1422,8 @@ extern "C" const Op1fUsageEvent* op1f_usage_event(unsigned back) {
     if (back >= (u32)OP1F_EVENTS || back >= events_made) return 0;
     return &events[(events_made - 1u - back) & ((u32)OP1F_EVENTS - 1u)];
 }
-extern "C" unsigned op1f_sound_free() { return stack.line != 0 ? stack.free : SOUND_LINE; }
+
+extern "C" unsigned op1f_sound_free() { return stack.line != 0 ? stack.free : SOUND_LINE; }   // one word, whichever thread asks
 extern "C" const unsigned op1f_sound_free_1 OP1F_NAMED("op1f_sound_free_1");
 const unsigned op1f_sound_free_1 = 1;
 const unsigned op1f_usage_1 = 1;
@@ -1116,6 +1436,7 @@ const unsigned op1f_usage_1 = 1;
 // not count reads as gone back, and the low word's difference stands.)
 extern "C" void op1f_usage_frame() {
     op1f_guard_frame();                                                             // base 76: the guard's lines and the red box's measures
+    setups();                                                                       // base 88: an engine or an effect changed
     u32 high;
     u32 now = cycles_now(&high);
     if (!unit.started) {
@@ -1131,7 +1452,18 @@ extern "C" void op1f_usage_frame() {
         begin(now, high);
         return;
     }
-    if (elapsed < PERIOD_CYCLES) return;
+    u32 measured = sa.anew_left == 0 && changes_due() == 0;                         // base 88: nothing begun anew, or still to be
+    if (elapsed < PERIOD_CYCLES || (!measured && elapsed < PERIOD_CYCLES + ANEW_CYCLES)) {
+        u32 another = sd.sound != sa.pending.sound && sa.anew_left == 0;            // its own change may still be due: then its
+        u32 heavier = sd.made_seq != sa.peak_seq;                                   // old share counts until that is forgotten
+        if (stack.line != 0 && (another || (measured && (sd.again || heavier)))) {
+            if (measured) sd.again = 0;
+            stack_made(elapsed, 0, 0);                                              // (or a heavier moment came) made anew
+                                                                                    // now, not at the close
+        }
+        return;
+    }
+    sd.again = 0;
     unit.began = now;
     unit.began_high = high;
     period(elapsed);

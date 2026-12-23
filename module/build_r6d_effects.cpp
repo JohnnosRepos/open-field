@@ -681,6 +681,11 @@ static const Effect* riding(u32 place) {
     return &effects[r - 1u];
 }
 
+// Base 88: for the measuring unit (module/build_b75_usage.cpp): the number of the pack's effect a place rides (0 to 7 the synth's sounds, 8 to 15 the drum's, 16 the
+// master), 0 for none. Any thread: one word read.
+extern "C" u32 op1f_effects_ride_of(u32 place) OP1F_NAMED("op1f_effects_ride_of");
+extern "C" u32 op1f_effects_ride_of(u32 place) { return place < (u32)PLACES ? places[place].ride : 0u; }
+
 // R11: an effect that is a layer.
 static inline int is_layer(const Effect* e) {
     return e != 0 && (e->flags & (u32)OP1F_EFFECT_LAYER) != 0;

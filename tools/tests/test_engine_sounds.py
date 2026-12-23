@@ -1,4 +1,4 @@
-"""Base 88: tools/pack_build.py and the base's own members in an engine's sounds (op1f_effect, op1f_lfo, op1f_more): what
+"""Base 89: tools/pack_build.py and the base's own members in an engine's sounds (op1f_effect, op1f_lfo, op1f_more): what
 the base would refuse is refused here in its words, and a sound that names an effect, an engine or more values of the same
 card is held to that ask. The base's own check of the same texts is in tools/tests/host/engines_input_test.cpp."""
 import json

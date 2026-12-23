@@ -206,7 +206,7 @@ op1f_level_9. What a base of level 9 would leave aside is refused, in the words 
 engine list can show, a name of the unit's own engines (or sampler, or fazer) or of an earlier engine of the card, a cost
 out of range, an engine past the base's 128 (8 before base 46), and a table not in order (its memory, its alignment, its values, its sounds: a name, one
 named twice, a text of more than 2048 bytes); and a sound the base would not write (one JSON object of the unit's own
-synth sounds' members, op1f_engine and since base 88 op1f_effect, op1f_lfo and op1f_more, its type dsynth, its knobs eight whole numbers from 0 to 32767; op1f_engine, if it
+synth sounds' members, op1f_engine and since base 89 op1f_effect, op1f_lfo and op1f_more, its type dsynth, its knobs eight whole numbers from 0 to 32767; op1f_engine, if it
 is there, this engine's name), in the words of its line. No card keeps a member named op1f_engine, the base's own.
 Since base 85 an engine ask may say "input": true: an input engine (its head's flag 2), which rides amp, is rendered
 once a block on the live input, has sounds of type amp, and makes the card name the mark op1f_input_engines_1.
@@ -537,7 +537,7 @@ SOUND = struct.Struct("<24sII")                                  # a sound of an
 SOUND_NAME_FORM = re.compile(r"[a-z0-9 _-]{1,23}")               # a sound's name, as the base takes it
 SOUND_MEMBERS = ("adsr", "fx_active", "fx_params", "fx_type", "knobs", "lfo_active", "lfo_params", "lfo_type", "mtime", "name", "octave",
                  "original_folder", "synth_version", "type", "op1f_engine",       # what a sound of an engine's may hold, as the base holds it
-                 "op1f_effect", "op1f_lfo", "op1f_more")                    # since base 88: the base's own members
+                 "op1f_effect", "op1f_lfo", "op1f_more")                    # since base 89: the base's own members
 SOUND_EFFECTS = ("delay", "grid", "punch", "phone", "spring", "mother", "nitro", "cwo", "terminal")
 SOUND_LFOS = ("tremolo", "value", "random", "element", "midi", "velocity", "crank")
 ENGINE_MEMBER = "op1f_engine"                                    # the base's second own member, which no pack keeps
@@ -1539,7 +1539,7 @@ def asks_of_card_6(asks, level):
         if effect:
             raise ValueError("Ask %d of the card, an LFO layer %r: ask %d of the card registers an effect of that name; an LFO layer's name is no "
                              "pack's effect's (module/build_r6e_card.h), so give the two their own names" % (number, ask[1], effect[0]))
-    for number, ask in enumerate(out, 1):                   # since base 88: the effects and more values its engines' sounds name
+    for number, ask in enumerate(out, 1):                   # since base 89: the effects and more values its engines' sounds name
         if ask[0] == 8:
             for sound_name, text in ask[4]["sounds"]:
                 sound_rides("Ask %d of the card, an engine %r" % (number, ask[1]), out, number, sound_name, text)
@@ -2090,7 +2090,7 @@ def has_wave(asks):
 
 
 def object_of(value):
-    """Since base 88: a member's object as sound_fault reads it (a list of pairs) as a dict, or None: not an object, or a key twice."""
+    """Since base 89: a member's object as sound_fault reads it (a list of pairs) as a dict, or None: not an object, or a key twice."""
     if not isinstance(value, list) or not value or not all(isinstance(pair, tuple) for pair in value):
         return None
     held = dict(value)
@@ -2098,7 +2098,7 @@ def object_of(value):
 
 
 def ride_fits(value, with_on):
-    """Since base 88: whether a sound's op1f_effect ({"name", "on"}, "on" left out for a layer) or op1f_lfo ({"name"}) is one the
+    """Since base 89: whether a sound's op1f_effect ({"name", "on"}, "on" left out for a layer) or op1f_lfo ({"name"}) is one the
     base takes (module/build_r6d_engines.cpp, scan_ride)."""
     held = object_of(value)
     return (held is not None and "name" in held and set(held) <= ({"name", "on"} if with_on else {"name"})
@@ -2107,7 +2107,7 @@ def ride_fits(value, with_on):
 
 
 def more_parts(value):
-    """Since base 88: a sound's op1f_more as {"engine": part, "effect": part}, each {"name", "values"} and "lfo" in one at most, or
+    """Since base 89: a sound's op1f_more as {"engine": part, "effect": part}, each {"name", "values"} and "lfo" in one at most, or
     None when the base does not take it (module/build_r6d_engines.cpp, scan_more)."""
     held = object_of(value)
     if held is None or not set(held) <= {"engine", "effect"}:
@@ -2124,7 +2124,7 @@ def more_parts(value):
 
 
 def sound_rides(said, asks, number, sound_name, text):
-    """Since base 88: what a base would write and the sound would still not play as meant. A sound that names a pack effect has the
+    """Since base 89: what a base would write and the sound would still not play as meant. A sound that names a pack effect has the
     unit's own effect switched off, as a sound saved on the unit has: without the pack it plays dry. And where the effect, the
     engine or the LFO layer is one of the card's own, the member is held to its ask: the effect stands on the sound's
     fx_type, the more values are ones its table has. A name that is no ask of the card is another pack's: not looked up."""
@@ -2201,7 +2201,7 @@ def sound_fault(text, name, host="dsynth"):
         elif key in ("name", "original_folder"):
             if not isinstance(value, str):
                 return "one of its members does not hold what the unit's sounds hold there"
-        elif key in ("op1f_effect", "op1f_lfo"):            # since base 88
+        elif key in ("op1f_effect", "op1f_lfo"):            # since base 89
             if not ride_fits(value, key == "op1f_effect"):
                 return "one of its members does not hold what the unit's sounds hold there"
         elif key == "op1f_more":

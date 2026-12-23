@@ -2700,7 +2700,7 @@ static const char* sound_reason(u32 why) {
     }
 }
 
-// Base 88: the base's own members in an engine's sound, in the shapes the base itself writes them (issue 365). Strict: a
+// Base 89: the base's own members in an engine's sound, in the shapes the base itself writes them (issue 365). Strict: a
 // member of another shape refuses the sound, as any member's does. No name of an effect or a layer is looked up: packs
 // register in any order, and one that is away is met at the sound's load, as with a sound the owner saved.
 
@@ -2862,7 +2862,7 @@ static u32 sound_check(const Engine* e, const Op1fSound* sound, u32* has_member)
             if (!scan_text(&s, text, 16) || !in_list(text, which == (u32)M_FX_TYPE ? SOUND_EFFECTS : SOUND_LFOS)) return SOUND_VALUE;
         } else if (which == (u32)M_NAME || which == (u32)M_ORIGINAL_FOLDER) {
             if (!scan_text(&s, text, 24)) return SOUND_VALUE;
-        } else if (which == (u32)M_EFFECT || which == (u32)M_LFO) {                 // base 88
+        } else if (which == (u32)M_EFFECT || which == (u32)M_LFO) {                 // base 89
             if (!scan_ride(&s, which == (u32)M_EFFECT)) return SOUND_VALUE;
         } else if (which == (u32)M_MORE) {
             u32 why = scan_more(&s, e);
