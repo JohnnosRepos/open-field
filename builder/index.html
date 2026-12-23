@@ -189,61 +189,112 @@
   dialog.manual .man { padding: 4px 22px 22px; }
   dialog.manual .man > .none { margin: 0; padding: 14px 0 4px; font-size: 12px; color: var(--mid); }
   dialog.manual footer .src { margin-left: auto; }
-  dialog.manual .lead { margin-top: 14px; font-size: 15px; line-height: 1.5; color: var(--ink); }
-  dialog.manual .man .lead p { font-size: 15px; line-height: 1.5; color: var(--ink); max-width: 66ch; }
-  dialog.manual .lead.face { display: flex; align-items: center; gap: 24px; }
-  dialog.manual .lead.face .words { flex: 1; min-width: 0; }
-  dialog.manual .lead.face > .pic { flex: none; width: 150px; height: 120px; object-fit: contain; }
-  dialog.manual .lead.face > svg.pic { visibility: hidden; }
-  dialog.manual section.card { border: 1px solid var(--ink); border-radius: 10px; padding: 16px 18px 18px; margin-top: 12px; }
-  dialog.manual section.card.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 20px; align-items: start; }
-  dialog.manual section.card.two > h4 { grid-column: 1 / -1; }
-  dialog.manual section.card.one .col { max-width: 66ch; }
-  dialog.manual .card h4 { margin: 0 0 12px; font-size: 18px; font-weight: 300; letter-spacing: -.01em; text-transform: lowercase; }
-  dialog.manual .col > :last-child, dialog.manual .lead .words > :last-child { margin-bottom: 0; }
-  dialog.manual .man p { margin: 0 0 10px; font-size: 13px; line-height: 1.55; color: var(--ink2); }
-  dialog.manual .man h5 { margin: 14px 0 4px; font-size: 13px; font-weight: 500; text-transform: lowercase; }
-  dialog.manual .col > h5:first-child { margin-top: 0; }
-  dialog.manual .keys { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; }
-  dialog.manual .keys .key { display: inline-flex; align-items: center; justify-content: center; height: 26px; min-width: 26px; padding: 0 8px;
+  .manual .lead { margin-top: 14px; font-size: 15px; line-height: 1.5; color: var(--ink); }
+  .manual .lead p { font-size: 15px; line-height: 1.5; color: var(--ink); max-width: 66ch; }
+  .manual .lead.face { display: flex; align-items: center; gap: 24px; }
+  .manual .lead.face .words { flex: 1; min-width: 0; }
+  .manual .lead.face > .pic { flex: none; width: 150px; height: 120px; object-fit: contain; }
+  .manual .lead.face > svg.pic { visibility: hidden; }
+  .manual section.card { border: 1px solid var(--ink); border-radius: 10px; padding: 16px 18px 18px; margin-top: 12px; }
+  .manual section.card.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 20px; align-items: start; }
+  .manual section.card.two > h4 { grid-column: 1 / -1; }
+  .manual section.card.one .col { max-width: 66ch; }
+  .manual .card h4 { margin: 0 0 12px; font-size: 18px; font-weight: 300; letter-spacing: -.01em; text-transform: lowercase; }
+  .manual .col > :last-child, .manual .lead .words > :last-child { margin-bottom: 0; }
+  .manual p { margin: 0 0 10px; font-size: 13px; line-height: 1.55; color: var(--ink2); }
+  .manual h5 { margin: 14px 0 4px; font-size: 13px; font-weight: 500; text-transform: lowercase; }
+  .manual .col > h5:first-child { margin-top: 0; }
+  .manual .keys { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; }
+  .manual .keys .key { display: inline-flex; align-items: center; justify-content: center; height: 26px; min-width: 26px; padding: 0 8px;
     border: 1px solid var(--ink); border-radius: 6px; font: 11px var(--mono); color: var(--ink); }
-  dialog.manual .keys .j { font-size: 12px; color: var(--mid); }
-  dialog.manual .keys .knob .d { width: 14px; height: 14px; }
-  dialog.manual .k { display: inline-flex; align-items: center; height: 18px; padding: 0 5px; border: 1px solid var(--ink); border-radius: 4px;
+  .manual .keys .j { font-size: 12px; color: var(--mid); }
+  .manual .keys .knob .d { width: 14px; height: 14px; }
+  .manual .k { display: inline-flex; align-items: center; height: 18px; padding: 0 5px; border: 1px solid var(--ink); border-radius: 4px;
     font: 10.5px var(--mono); color: var(--ink); vertical-align: baseline; white-space: nowrap; }
-  dialog.manual .knob { display: inline-flex; align-items: center; gap: 5px; font: 11px var(--mono); color: var(--ink); white-space: nowrap; vertical-align: baseline; }
-  dialog.manual .knob .d { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--c, var(--grey));
+  .manual .knob { display: inline-flex; align-items: center; gap: 5px; font: 11px var(--mono); color: var(--ink); white-space: nowrap; vertical-align: baseline; }
+  .manual .knob .d { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--c, var(--grey));
     box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 35%, transparent); }
-  dialog.manual .d.blue { --c: var(--blue); } dialog.manual .d.ochre { --c: var(--ochre); }
-  dialog.manual .d.grey { --c: var(--grey); } dialog.manual .d.orange { --c: var(--red); }
-  dialog.manual ul.knobs { list-style: none; margin: 0 0 12px; padding: 0; font-size: 12.5px; color: var(--ink2); }
-  dialog.manual ul.knobs li { display: flex; align-items: baseline; gap: 8px; }
-  dialog.manual ul.knobs li + li { margin-top: 5px; }
-  dialog.manual ul.knobs li > .knob { flex: none; }
-  dialog.manual ul.list, dialog.manual ol.steps { margin: 0 0 10px; padding-left: 18px; font-size: 13px; line-height: 1.5; color: var(--ink2); }
-  dialog.manual ul.list { list-style: square; }
-  dialog.manual ol.steps { list-style: decimal; }
-  dialog.manual ul.list li::marker { color: var(--mid); }
-  dialog.manual ol.steps li::marker { font: 11px var(--mono); color: var(--mid); }
-  dialog.manual ul.list li + li, dialog.manual ol.steps li + li { margin-top: 3px; }
-  dialog.manual .note { margin: 0 0 10px; padding-left: 12px; border-left: 2px solid var(--ochre); font-size: 12.5px; line-height: 1.5; color: var(--mid); }
-  dialog.manual figure.pic { margin: 0 0 12px; min-height: 90px; border-radius: 8px; background: var(--panel); display: flex; align-items: center; justify-content: center; }
-  dialog.manual figure.pic.on { min-height: 0; background: none; display: block; }
-  dialog.manual figure.pic img { display: block; width: 100%; height: auto; border-radius: 8px; background: #f3f3f0; }
-  dialog.manual figure.pic .alt { padding: 10px 14px; font-size: 12px; color: var(--mid); text-align: center; }
-  dialog.manual table { border-collapse: collapse; margin: 0 0 12px; }
-  dialog.manual td, dialog.manual th { padding: 5px 10px 5px 0; font-size: 12.5px; text-align: left; vertical-align: top; color: var(--ink2); }
-  dialog.manual th { font: 11px var(--mono); color: var(--mid); font-weight: 400; }
-  dialog.manual td:first-child, dialog.manual th:first-child { min-width: 104px; }
-  dialog.manual tr + tr td, dialog.manual tbody tr:first-child td { border-top: 1px solid var(--line); }
-  dialog.manual pre { margin: 0 0 12px; padding: 8px 10px; border-radius: 6px; background: var(--panel); font: 11.5px var(--mono); color: var(--ink); overflow-x: auto; white-space: pre; }
-  dialog.manual a { text-underline-offset: 3px; }
-  @media (max-width: 700px) {
-    dialog.manual section.card { padding: 14px; }
-    dialog.manual section.card.two { grid-template-columns: minmax(0, 1fr); }
-    dialog.manual section.card.two .col + .col { margin-top: 12px; }
-    dialog.manual .lead.face { flex-direction: column-reverse; align-items: flex-start; gap: 4px; }
-    dialog.manual .lead.face > .pic { width: 120px; height: 96px; }
+  .manual .d.blue { --c: var(--blue); } .manual .d.ochre { --c: var(--ochre); }
+  .manual .d.grey { --c: var(--grey); } .manual .d.orange { --c: var(--red); }
+  .manual ul.knobs { list-style: none; margin: 0 0 12px; padding: 0; font-size: 12.5px; color: var(--ink2); }
+  .manual ul.knobs li { display: flex; align-items: baseline; gap: 8px; }
+  .manual ul.knobs li + li { margin-top: 5px; }
+  .manual ul.knobs li > .knob { flex: none; }
+  .manual ul.list, .manual ol.steps { margin: 0 0 10px; padding-left: 18px; font-size: 13px; line-height: 1.5; color: var(--ink2); }
+  .manual ul.list { list-style: square; }
+  .manual ol.steps { list-style: decimal; }
+  .manual ul.list li::marker { color: var(--mid); }
+  .manual ol.steps li::marker { font: 11px var(--mono); color: var(--mid); }
+  .manual ul.list li + li, .manual ol.steps li + li { margin-top: 3px; }
+  .manual .note { margin: 0 0 10px; padding-left: 12px; border-left: 2px solid var(--ochre); font-size: 12.5px; line-height: 1.5; color: var(--mid); }
+  .manual figure.pic { margin: 0 0 12px; min-height: 90px; border-radius: 8px; background: var(--panel); display: flex; align-items: center; justify-content: center; }
+  .manual figure.pic.on { min-height: 0; background: none; display: block; }
+  .manual figure.pic img { display: block; width: 100%; height: auto; border-radius: 8px; background: #f3f3f0; }
+  .manual figure.pic .alt { padding: 10px 14px; font-size: 12px; color: var(--mid); text-align: center; }
+  .manual table { border-collapse: collapse; margin: 0 0 12px; }
+  .manual td, .manual th { padding: 5px 10px 5px 0; font-size: 12.5px; text-align: left; vertical-align: top; color: var(--ink2); }
+  .manual th { font: 11px var(--mono); color: var(--mid); font-weight: 400; }
+  .manual td:first-child, .manual th:first-child { min-width: 104px; }
+  .manual tr + tr td, .manual tbody tr:first-child td { border-top: 1px solid var(--line); }
+  .manual pre { margin: 0 0 12px; padding: 8px 10px; border-radius: 6px; background: var(--panel); font: 11.5px var(--mono); color: var(--ink); overflow-x: auto; white-space: pre; }
+  .manual a { text-underline-offset: 3px; }
+  @media screen and (max-width: 700px) {
+    .manual section.card { padding: 14px; }
+    .manual section.card.two { grid-template-columns: minmax(0, 1fr); }
+    .manual section.card.two .col + .col { margin-top: 12px; }
+    .manual .lead.face { flex-direction: column-reverse; align-items: flex-start; gap: 4px; }
+    .manual .lead.face > .pic { width: 120px; height: 96px; }
+  }
+
+  /* the manuals of the packs on the unit as one document: its panel, then the document itself (#paper), there only on
+     paper: while its panel is open and it is ready (body.onpaper), a print is of it and of nothing else on the page */
+  #paperBox .in { padding: 14px 22px 18px; font-size: 13px; }
+  #paperBox .in p { margin: 0 0 12px; line-height: 1.5; color: var(--ink2); }
+  #paperSay:focus { outline: none; }
+  #paperBox .in label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+  #paperBox .in input { margin: 0; accent-color: var(--ink); }
+  #paper { display: none; }
+  @page manuals { margin: 14mm 14mm 17mm; @bottom-right { content: counter(page); font: 9pt Consolas, Menlo, monospace; color: #555555; } }
+  @media print {
+    html:has(body.onpaper) { background: #ffffff; color-scheme: light; }
+    body.onpaper { background: #ffffff; padding: 0; }
+    body.onpaper > :not(#paper) { display: none !important; }
+    /* the light page's ink in either theme, and no tint behind anything but the knobs' dots */
+    body.onpaper > #paper { display: block; page: manuals; zoom: .9; color: var(--ink); --ink: #111111; --ink2: #222222; --mid: #555555; --line: #bbbbbb; --panel: #ffffff;
+      --blue: #3C6087; --ochre: #8A653C; --grey: #A2A4A6; --red: #E52817; }
+    #paper section:not(.card) { padding: 0; border: 0; }
+    #paper h2 { margin: 0; font-size: 40px; line-height: 1.1; font-weight: 300; letter-spacing: -.035em; overflow-wrap: anywhere; }
+    #paper .by { margin: 6px 0 0; font: 11px/1.5 var(--mono); color: var(--mid); overflow-wrap: anywhere; }
+    #paper .by + .by { margin-top: 0; }
+    /* the first page: the packs by category, each with its number, which stands again at the top of its own page */
+    #paper .index { columns: 2; column-gap: 32px; margin-top: 26px; }
+    #paper .index h3 { margin: 0; padding: 12px 0 5px; font: 500 11px var(--mono); color: var(--mid); break-after: avoid; }
+    #paper .index div { display: flex; align-items: baseline; gap: 10px; padding: 4px 0; border-top: 1px solid var(--line); font-size: 13px; break-inside: avoid; }
+    #paper .index div > :nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; text-decoration: none; }
+    #paper .index .n, #paper .index .w { flex: none; font: 10.5px var(--mono); color: var(--mid); }
+    /* each pack on a page of its own, its cards in two columns; a card, a picture, a row of keys or a line of a table is
+       never cut by the end of a column or a page (a card longer than the page is, its outline closed on both) */
+    #paper .pack { break-before: page; }
+    #paper .cards { columns: 2; column-gap: 14px; margin-top: 14px; }
+    #paper section.card, #paper section.card.two { display: block; margin: 0 0 14px; padding: 13px 14px 14px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+    #paper .card .col + .col { margin-top: 12px; }
+    #paper .lead p { max-width: none; }
+    #paper .pack > header { display: flex; align-items: flex-start; gap: 20px; padding-bottom: 12px; border-bottom: 1px solid var(--ink); }
+    #paper .pack > header > div { flex: 1; min-width: 0; }
+    #paper .pack > header .n { flex: none; font: 500 12px/44px var(--mono); }
+    #paper .card, #paper .lead, #paper figure, #paper .keys, #paper li, #paper .note, #paper tr { break-inside: avoid; }
+    #paper .card.long { break-inside: auto; }
+    #paper h4, #paper h5 { break-after: avoid; }
+    #paper p, #paper li { orphans: 3; widows: 3; }
+    #paper figure.pic img { max-height: 90mm; object-fit: contain; }
+    #paper img.pic { filter: none !important; }
+    #paper pre { border: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; }
+    /* a knob's dot in its colour whatever the print dialog says of backgrounds, and in a legend its name beside it, for a
+       print in black and white; a link's address after its words */
+    #paper .d { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+    #paper ul.knobs .knob { min-width: 58px; }
+    #paper ul.knobs .knob::after { content: attr(data-knob); }
+    #paper .pack a:not(.bare)::after { content: " (" attr(href) ")"; font: 10.5px var(--mono); color: var(--mid); overflow-wrap: anywhere; }
   }
 
   /* 2 packs */
@@ -1076,6 +1127,16 @@
 
 <dialog class="sheet" id="sheet"></dialog>
 <dialog class="sheet manual" id="manual"></dialog>
+<dialog class="sheet" id="paperBox" aria-labelledby="paperName">
+  <header><h3 id="paperName">print the manuals</h3><button type="button" class="linkish" id="paperClose">close</button></header>
+  <div class="in">
+    <p>The manuals of the packs on your OP-1 in one document, to print or to keep as a PDF: the list of packs first, then each pack on a page of its own.</p>
+    <p id="paperSay" role="status" tabindex="-1"></p>
+    <label><input type="checkbox" id="paperText">text only, no pictures</label>
+  </div>
+  <footer><button type="button" class="act q" id="paperPrint" disabled>print or save as PDF</button></footer>
+</dialog>
+<div class="manual" id="paper"></div>
 
 <script type="module">
   import { Session } from "./ferret.mjs";
@@ -1823,12 +1884,13 @@
   import * as R from "./room.mjs";
   import { readListing, listingNote, LISTING_MISSING, knownVersions, fileName, download, downloadFile, filesOf, pictureOf, pictureLink, downloadPicture, checkPickedFile,
     listedWords, searchWords, matchesSearch, readSeen, seenNow, marksSince, changesOf, changesPath, downloadChanges, changesSince, changeDate,
-    manualPath, downloadManual, downloadManualPicture, unitManualPath, downloadUnitManual,
+    manualPath, downloadManual, downloadManualPicture, fetchInTime, MANUAL_LATE, unitManualPath, downloadUnitManual,
     LIKES_NOTE, likesAddress, likeCounts, sendLike, readLiked, likeAfter, likeWords, likeKey,
     isStage, betaTab, betaFrom, betaCountWords, betaMatches, betaMatchWords, betaFromHash, reportLink, entryForSha,
     bundleHash, bundleFromHash, tryHash, tryFromHash, bundleName, nameKept, inOrder, shareWords, suggestLink, MAKE_HASH, BUNDLE_NAME_MOST, BUNDLE_PACKS_MOST } from "./catalog.mjs";
   import { notesForEntry } from "./unit-notes.mjs";
   import { UNIT_MANUAL_LAYOUT } from "./unit-manual.mjs";
+  import { paperPacks, paperPart, paperWords, paperDay, inTurns, atMost, isLong } from "./paper.mjs";
 
   const $ = (id) => document.getElementById(id);
   const FW = window.openFieldFirmware;               // the firmware this page is for, from the install's own script
@@ -2730,6 +2792,7 @@
     }
     const mine = listing ? listing.stable.filter((e) => !isStage(e) && haveOf([e], live)).map((e) => e.id) : [];
     if (mine.length) line.append(act("share my set-up", "", () => startMake(mine, "my OP-1")));
+    if (listing && rowsNow.listed.some((r) => r.unit && manualPath(r.entry) !== null)) line.append(act("print the manuals", "", openPaper));
   }
   $("backAll").addEventListener("click", () => goBack());
   $("backAll2").addEventListener("click", () => { goBack(); $("sec-packs").scrollIntoView(); });
@@ -2954,10 +3017,20 @@
   const seen = "IntersectionObserver" in window ? new IntersectionObserver((all) => {
     for (const e of all) if (e.isIntersecting) { seen.unobserve(e.target); e.target._show(); }
   }, { rootMargin: "200px" }) : null;
-  function picFor(entry) {
+  function pictureKey(entry) {
     const picture = pictureOf(entry);
-    let key = null;
-    try { key = picture && (entry.follow === undefined ? picture.sha256 : pictureLink(entry)); } catch (e) { key = null; }
+    try { return (picture && (entry.follow === undefined ? picture.sha256 : pictureLink(entry))) || null; } catch (e) { return null; }
+  }
+  function pictureUrl(entry, key) {
+    if (!pictures.has(key)) {
+      const coming = downloadPicture(entry).then((bytes) => URL.createObjectURL(new Blob([bytes], { type: "image/png" })));
+      coming.catch(() => { if (pictures.get(key) === coming) pictures.delete(key); });   // failed: tried again later
+      pictures.set(key, coming);
+    }
+    return pictures.get(key);
+  }
+  function picFor(entry) {
+    const key = pictureKey(entry);
     if (!key) return parcel();
     if (loaded.has(key)) {
       const img = Object.assign(document.createElement("img"), { className: "pic", alt: entry.id });
@@ -2969,12 +3042,7 @@
     slot.replaceChildren();                                 // the parcel's frame with nothing drawn in it
     const refused = () => { if (slot.isConnected) slot.replaceWith(parcel()); };
     slot._show = () => {
-      if (!pictures.has(key)) {
-        const coming = downloadPicture(entry).then((bytes) => URL.createObjectURL(new Blob([bytes], { type: "image/png" })));
-        coming.catch(() => { if (pictures.get(key) === coming) pictures.delete(key); });   // failed: tried again later
-        pictures.set(key, coming);
-      }
-      pictures.get(key).then((url) => {
+      pictureUrl(entry, key).then((url) => {
         const img = Object.assign(document.createElement("img"), { className: "pic", alt: entry.id, decoding: "async" });
         img.onload = () => { loaded.set(key, url); if (slot.isConnected) slot.replaceWith(img); };
         img.onerror = refused;
@@ -3548,27 +3616,29 @@
 
   // A pack's manual file (manualPath: its branch's head, or its default branch's for a pinned pack), downloaded once
   // when its panel opens; the panel drawn again when it has come. A download that failed is held as its Error, said
-  // once in the log.
+  // once in the log. One that has not come in time counts as failed, a manual's picture too (fetchInTime).
   function wantManual(key) {
     const entry = noteEntry(key);
     if (!entry || manualPath(entry) === null) return;
     const held = manualsHeld.get(key);
     if (held && held.entry === entry) return;
-    const asked = { entry, tree: null };
+    const asked = { entry, tree: null, coming: null };
     manualsHeld.set(key, asked);
-    downloadManual(entry).then((tree) => { asked.tree = tree; }, (e) => {
+    asked.coming = downloadManual(entry, fetchInTime).then((tree) => { asked.tree = tree; }, (e) => {
       asked.tree = e instanceof Error ? e : new Error(String(e));
       say("no manual for " + entry.id + ": " + asked.tree.message, "warn");
     }).then(() => { if (manualsHeld.get(key) === asked && manualKey === key && $("manual").open) fillManual(key); });
+  }
+  function forgetFailed(keys) {
+    for (const key of keys) { const held = manualsHeld.get(key); if (held && held.tree instanceof Error) manualsHeld.delete(key); }
+    for (const k of manualFailed) manualPictures.delete(k);
+    manualFailed.clear();
   }
   function openManual(key) {
     const entry = noteEntry(key);
     if (!entry || manualPath(entry) === null) return;
     // a manual or a picture that could not be read is asked for again at each opening, never in between
-    const held = manualsHeld.get(key);
-    if (held && held.tree instanceof Error) manualsHeld.delete(key);
-    for (const k of manualFailed) manualPictures.delete(k);
-    manualFailed.clear();
+    forgetFailed([key]);
     wantManual(key);
     manualKey = key;
     fillManual(key);
@@ -3598,8 +3668,9 @@
     d.replaceChildren(hd, body, ft);
     d.scrollTop = top;
   }
-  // The lead above the cards; a file with no card has its lead drawn as one card with no title.
-  function drawManual(body, entry, tree) {
+  // The lead above the cards; a file with no card has its lead drawn as one card with no title. face: the pack's own
+  // picture beside the lead, the tile's, when the listing has one.
+  function drawManual(body, entry, tree, face = pictureOf(entry)) {
     const lead = Array.isArray(tree.lead) ? tree.lead : [], cards = Array.isArray(tree.cards) ? tree.cards : [];
     if (!cards.length) {
       if (lead.length) body.append(manualCard(entry, null, lead));
@@ -3610,8 +3681,7 @@
       const l = el("div", "lead"), words = el("div", "words");
       for (const b of lead) { const e = manualBlock(entry, b); if (e) words.append(e); }
       l.append(words);
-      // the pack's own picture beside the lead, the tile's, when the listing has one
-      if (pictureOf(entry)) { l.classList.add("face"); l.append(picFor(entry)); }
+      if (face) { l.classList.add("face"); l.append(picFor(entry)); }
       body.append(l);
     }
     for (const c of cards) if (c) body.append(manualCard(entry, typeof c.title === "string" ? c.title : null, Array.isArray(c.blocks) ? c.blocks : []));
@@ -3633,7 +3703,7 @@
   const KNOBS = ["blue", "ochre", "grey", "orange"];
   function manualKnob(knob, text) {
     const k = el("span", "knob"), dot = el("i", "d");
-    if (KNOBS.includes(knob)) dot.classList.add(knob);
+    if (KNOBS.includes(knob)) { dot.classList.add(knob); k.dataset.knob = knob; }
     k.append(dot);
     if (text) k.append(document.createTextNode(text));
     return k;
@@ -3707,7 +3777,7 @@
     const fig = el("figure", "pic");
     const refused = () => { if (alt) { fig.classList.remove("on"); fig.replaceChildren(el("span", "alt", alt)); } else fig.remove(); };
     if (typeof b.path !== "string" || !b.path) { if (!alt) return null; refused(); return fig; }
-    const key = entry.repository + "\n" + (entry.follow || "") + "\n" + b.path;
+    const key = manualPictureKey(entry, b.path);
     const show = (url, loadedNow) => {
       const img = Object.assign(document.createElement("img"), { alt, decoding: "async" });
       img.onerror = refused;
@@ -3716,16 +3786,146 @@
       img.src = url;
     };
     if (manualLoaded.has(key)) { show(manualLoaded.get(key), true); return fig; }
+    manualPictureUrl(entry, b.path).then((url) => show(url, false), refused);
+    return fig;
+  }
+  function manualPictureKey(entry, path) { return entry.repository + "\n" + (entry.follow || "") + "\n" + path; }
+  // the Promise of its object URL, downloaded once
+  function manualPictureUrl(entry, path) {
+    const key = manualPictureKey(entry, path);
     if (!manualPictures.has(key)) {
-      const coming = downloadManualPicture(entry, b.path).then((bytes) => URL.createObjectURL(new Blob([bytes], { type: "image/png" })));
+      const coming = downloadManualPicture(entry, path, fetchInTime).then((bytes) => URL.createObjectURL(new Blob([bytes], { type: "image/png" })));
       coming.catch(() => { manualFailed.add(key); });   // a failed picture stays failed until a manual is opened again
       manualPictures.set(key, coming);
     }
-    manualPictures.get(key).then((url) => show(url, false), refused);
-    return fig;
+    return manualPictures.get(key);
   }
   $("manual").addEventListener("close", () => { manualKey = null; });
   closeOutside($("manual"));
+
+  // ---------- the manuals of the packs on the unit, as one document for paper (paper.mjs) ----------
+
+  // The document in the making or ready, while its panel is open: { groups, others (paperPacks), packs (the groups' in one
+  // list), release, trees (key -> the manual's tree or its Error), run }. Nothing of it is asked before the button is
+  // pressed, and no message goes to the unit: the packs are those read at the connect, their manuals and pictures the
+  // panels' own, downloaded once.
+  let paper = null;
+  function openPaper() {
+    if (!liveNow() || !listing) return;
+    const { groups, others } = paperPacks(listing, rowsNow), packs = groups.flatMap((g) => g.packs);
+    paper = { groups, packs, others, release: unit.hello.release, trees: new Map(), run: 0 };
+    $("paperBox").showModal();
+    makePaper(paper);
+  }
+  async function makePaper(p) {
+    const run = ++p.run, now = () => paper === p && p.run === run;      // closed, or begun again: this one stops
+    const textOnly = $("paperText").checked, told = p.packs.filter((x) => x.manual);
+    const count = (words, of) => (n) => { if (now()) $("paperSay").textContent = words + " " + n + " of " + of; };
+    forgetPaper();
+    forgetFailed(told.map((x) => x.key));
+    const reading = count("Reading the manuals…", told.length);
+    reading(0);
+    await inTurns(told, async (x) => { wantManual(x.key); const held = manualsHeld.get(x.key); await held.coming; p.trees.set(x.key, held.tree); }, { alive: now, onStep: reading });
+    if (!now()) return;
+    const parts = new Map(p.packs.map((x) => [x, paperPart(x, p.trees.get(x.key), textOnly)]));
+    let missing = 0;
+    if (!textOnly) {
+      // every picture loaded before the document is drawn, so that none is still on its way when it goes to the printer
+      const wanted = [];
+      for (const x of p.packs) {
+        const key = pictureKey(x.entry), { tree } = parts.get(x);
+        // a tile's picture that has not come is let go, so that "try again" asks for it anew
+        if (key && !loaded.has(key)) wanted.push({ into: loaded, key, url: () => pictureUrl(x.entry, key), letGo: () => pictures.delete(key) });
+        for (const path of tree ? tree.pictures : []) {
+          const k = manualPictureKey(x.entry, path);
+          if (!manualLoaded.has(k)) wanted.push({ into: manualLoaded, key: k, url: () => manualPictureUrl(x.entry, path) });
+        }
+      }
+      const coming = count("Getting the pictures…", wanted.length);
+      if (wanted.length) coming(0);
+      await inTurns(wanted, async (w) => {
+        try { const url = await atMost(w.url(), MANUAL_LATE); await Object.assign(new Image(), { src: url }).decode(); w.into.set(w.key, url); }
+        catch { missing++; if (w.letGo) w.letGo(); }
+      }, { alive: now, onStep: coming });
+      if (!now()) return;
+    }
+    drawPaper($("paper"), p, parts, textOnly);
+    await Promise.all([...$("paper").querySelectorAll("img")].map((i) => i.decode().catch(() => {})));
+    if (!now()) return;
+    // a card longer than a column is cut anyway, so it begins where the one before ends and leaves no blank page
+    for (const c of $("paper").querySelectorAll(".cards > .card")) {
+      const many = (what) => c.querySelectorAll(what).length;
+      c.classList.toggle("long", isLong({ characters: c.textContent.length, paragraphs: many("p, h4, h5, .keys, .note"), items: many("li"), rows: many("tr"),
+        pictures: [...c.querySelectorAll("img")].map((i) => [i.naturalWidth, i.naturalHeight]) }));
+    }
+    const manuals = told.filter((x) => parts.get(x).tree).length;
+    const failed = told.filter((x) => parts.get(x).failed).map((x) => x.entry.id);
+    $("paperSay").textContent = paperWords(manuals, p.packs.length - manuals, failed, missing);
+    if (failed.length || missing) $("paperSay").append(" ", linkish("try again", () => { $("paperSay").focus(); makePaper(p); }));
+    document.title = paperDay(new Date()).file;       // the name the browser offers for the PDF, while the panel is open
+    document.body.classList.add("onpaper");
+    $("paperPrint").disabled = false;
+  }
+  const pageTitle = document.title;
+  function forgetPaper() {
+    document.title = pageTitle;
+    document.body.classList.remove("onpaper");
+    $("paper").replaceChildren();
+    $("paperPrint").disabled = true;
+  }
+  // The document: the list of its packs, then each pack's own part. As in a manual's panel, everything goes in as text or
+  // as a checked link, never as markup.
+  function drawPaper(body, p, parts, textOnly) {
+    const two = (n) => String(n).padStart(2, "0"), at = (x) => "paper-" + x.n;
+    const first = el("section"), index = el("div", "index");
+    const line = (n, name, words) => { const d = el("div"); d.append(el("span", "n", n), name, el("span", "w", words)); return d; };
+    const total = p.packs.length + p.others.length;
+    first.append(el("h2", "", "the packs on my OP-1"),
+      el("p", "by", [packsWord(total), "open-field " + p.release, "OS " + FW, paperDay(new Date()).words].join(" · ")));
+    for (const g of p.groups) {
+      index.append(el("h3", "", g.label));
+      for (const x of g.packs) index.append(line(two(x.n), Object.assign(el("a", "", x.entry.id), { href: "#" + at(x) }), parts.get(x).note || ""));
+    }
+    if (p.others.length) {
+      index.append(el("h3", "", "not in the list"));
+      for (const o of p.others) index.append(line("–", el("span", "", o.name), o.words));
+    }
+    first.append(index);
+    const packs = p.groups.flatMap((g) => g.packs.map((x) => {
+      const s = el("section", "pack"), hd = el("header"), name = el("div"), { tree, short } = parts.get(x), e = x.entry;
+      s.id = at(x);
+      name.append(el("h2", "", e.id), el("p", "by", ["by " + e.author, x.version, g.label, x.beta ? "beta" : ""].filter(Boolean).join(" · ")),
+        ...(tree ? [el("p", "by", e.repository)] : []));
+      hd.append(name, el("span", "n", two(x.n)));
+      s.append(hd);
+      const face = !textOnly && loaded.has(pictureKey(e));
+      if (tree) {
+        drawManual(s, e, tree, face);
+        const cards = el("div", "cards");
+        cards.append(...s.querySelectorAll(":scope > .card"));
+        s.append(cards);
+      } else {
+        const l = el("div", "lead"), words = el("div", "words");
+        words.append(el("p", "", e.description));
+        const at = el("p", "", short || "Docs and source: ");
+        at.append(Object.assign(el("a", "", e.repository), { href: e.repository }));
+        words.append(at);
+        l.append(words);
+        if (face) { l.classList.add("face"); l.append(picFor(e)); }
+        s.append(l);
+      }
+      // a link's address is printed after its words, but for one whose words are the address
+      for (const a of s.querySelectorAll("a")) if (a.textContent === a.getAttribute("href")) a.classList.add("bare");
+      return s;
+    }));
+    body.replaceChildren(first, ...packs);
+  }
+  $("paperText").addEventListener("change", () => { if (paper) makePaper(paper); });
+  $("paperPrint").addEventListener("click", () => window.print());
+  $("paperClose").addEventListener("click", () => $("paperBox").close());
+  $("paperBox").addEventListener("close", () => { paper = null; forgetPaper(); });
+  closeOutside($("paperBox"));
+
   $("railNew").addEventListener("click", () => openSheet(P.BASE));
   $("specNew").addEventListener("click", () => openSheet(P.BASE));
 
