@@ -105,6 +105,7 @@ typedef void (*JsonDestroyFn)(void* value);
 typedef void (*JsonTextFn)(void* value, const char* text);
 typedef void (*JsonNumberFn)(void* value, int number);
 typedef int (*JsonIntFn)(const void* value);            // Base 82: a row's number
+typedef u32 (*SeqRowFn)(u32 type);                      // Base 86: the row a list of sequencers opens on
 typedef int (*FileSizeFn)(const char* path);
 typedef int (*FileOpenFn)(const char* path, const char* mode);
 typedef int (*FileReadFn)(void* buffer, int size, int count, int descriptor);
@@ -139,6 +140,8 @@ extern "C" void op1f_log(int level, const char* file, int line, const char* form
 #define STOCK_JSON_NUMBER ((JsonNumberFn)0x8c083b1cu)
 #define STOCK_JSON_TRUTH ((JsonNumberFn)0x8c083aecu)
 #define STOCK_JSON_INT ((JsonIntFn)0x8c084840u)          // Base 82: an integer value's number, as the engines unit reads a row's id
+#define STOCK_SEQ_ROW ((SeqRowFn)0x8d4f1a60u)             // Base 86: the number of the row of a type, looked up by its name in the synth's list
+#define SYNTH_LIST 0x0802336cu                          // Base 86: the synth's list of sequencers, the vector its rows are made into
 #define STOCK_FILE_SIZE ((FileSizeFn)0x8c051f9cu)
 #define STOCK_FILE_OPEN ((FileOpenFn)0x8fc8a9d8u)
 #define STOCK_FILE_READ ((FileReadFn)0x8fc8a9a8u)
@@ -184,7 +187,8 @@ enum {
     SEMITONE_CENTS = 100, HUNDREDTH_TIMES = 5243, HUNDREDTH_SHIFT = 19, DRUM_SEMITONES_LEAST = -48, DRUM_SEMITONES_MOST = 47,
     DRUM_SLOTS = 8,
     OCTAVE_SEMITONES = 12,
-    NO_PULSE = -1, KEPT_STILL = 64, KEPT_LINES_SAID = 64
+    NO_PULSE = -1, KEPT_STILL = 64, KEPT_LINES_SAID = 64,
+    SEQ_MORE_AT = 64, SEQ_MORE_BYTES = 68, SEQ_DRUM_ONLY = 1    // Base 86: the word behind the label, as the header for packs has it (OP1F_SEQUENCER_MORE_AT, ...)
 };
 
 static const char LOG_FILE[] = "../src/main/op1f_seq.cpp";
@@ -308,6 +312,7 @@ static char kept_name[2][NAME_ROOM];
 static char kept_text[KEPT_MOST + 1];
 static u32 kept_known;                                  // kept_text holds what the file holds
 static volatile u32 put_back[2];                        // the registration + 1 put back for a host at the start
+static volatile u32 turned_away[2];                     // Base 86: the registration + 1 a host was set to at the start and is not for
 
 // The catalog's write (the database's job): what it did, for the frame's lines.
 static volatile u32 writes_without, rows_left, writes_left_out;
@@ -724,28 +729,83 @@ extern "C" int op1f_seq_catalog_write(void* path, void* document) {
 
 static volatile u32 frames_seen;                        // the display thread's frames: 0 before the first
 
-// Whether a registered sequencer serves a host: one for the synth only never serves the drum.
+// Base 86: whether a registered sequencer is for the drum only: the word behind the label, where the table holds one.
+// One that says the synth only as well is the synth's, as every base before takes it.
+static int drum_only(u32 n) {
+    const Op1fSequencer* q = reg[n].table;
+    if (q->head.bytes < (u32)SEQ_MORE_BYTES || (q->head.flags & (u32)OP1F_SEQ_SYNTH_ONLY) != 0) return 0;
+    return (*(const u32*)((const u8*)q + (u32)SEQ_MORE_AT) & (u32)SEQ_DRUM_ONLY) != 0;
+}
+
+// Whether a registered sequencer serves a host: one for the synth only never serves the drum, and (base 86) one for the
+// drum only never the synth.
 static int serves(u32 n, u32 host) {
-    return host == 0 || (reg[n].table->head.flags & (u32)OP1F_SEQ_SYNTH_ONLY) == 0;
+    return host == 0 ? !drum_only(n) : (reg[n].table->head.flags & (u32)OP1F_SEQ_SYNTH_ONLY) == 0;
+}
+
+// The text of the firmware's string object copied into sixteen bytes and ended: 0 for one no sequencer's name or label
+// can be (empty, or longer than fifteen).
+static int text_asked(const void* string, char* to) {
+    const u8* object = (const u8*)string;
+    u32 length = *(const u32*)(object + STRING_LENGTH);
+    u32 room = *(const u32*)(object + STRING_ROOM);
+    const char* text = room >= (u32)STRING_INLINE ? *(const char* const*)(object + STRING_TEXT) : (const char*)(object + STRING_TEXT);
+    if (length == 0 || length >= (u32)NAME_ROOM || text == 0) return 0;
+    for (u32 i = 0; i < length; ++i) to[i] = text[i];
+    to[length] = 0;
+    return 1;
+}
+
+// Base 86: for each row of every list the firmware makes from its catalog but the effect list's, asked through base 60's
+// place (op1f_effect_hide_row, module/build_b60_effect_hide.cpp) with the list's vector and the row's text: the text the
+// row of a sequencer for the drum only shows, in the synth's list of sequencers, and the row is passed by; 0 for every
+// other row. The rows are told by their text, which no other row of that list shows (the names and base 82's labels are
+// held apart). On the thread that makes the list; no line, no call.
+extern "C" const char* op1f_seq_hide_row(u32 rows, const void* type) OP1F_NAMED("op1f_seq_hide_row");
+extern "C" const char* op1f_seq_hide_row(u32 rows, const void* type) {
+    if (rows != (u32)SYNTH_LIST || op1f_seq_registered == 0 || type == 0) return 0;
+    char asked[NAME_ROOM];
+    if (!text_asked(type, asked)) return 0;
+    u32 count = op1f_seq_registered;
+    for (u32 n = 0; n < count; ++n) {
+        const char* shown = labels[n] ? labels[n] : reg[n].name;
+        if (drum_only(n) && same_text(asked, shown)) return shown;
+    }
+    return 0;
+}
+
+// Base 86: the number (`id`) of the row the list of sequencers opens on, the synth's list and the drum's: the row of the
+// type in use. The firmware's own lookup finds it by the sequencer's name among the rows of the synth's list, for the
+// drum's too: a row that is not there (one for the drum only), or that shows a label in place of its name, is not
+// found, and the list opens on its first row. One of ours is answered by its number; any other by the firmware.
+extern "C" u32 op1f_seq_list_row(u32 type) OP1F_NAMED("op1f_seq_list_row");
+extern "C" u32 op1f_seq_list_row(u32 type) {
+    int n = registered_of(type);
+    return n >= 0 ? (u32)ID_FIRST + (u32)n : STOCK_SEQ_ROW(type);
+}
+
+// Base 86: the type of `endless`, which the firmware answers for a name it does not know, with an error in the log.
+static int fallback_type() {
+    for (u32 i = 0; i < (u32)STOCK_TYPES; ++i)
+        if (same_text(stock_name(i), FALLBACK)) return (int)stock_type(i);
+    return -1;
 }
 
 // The name lookup: the type of one of ours, or -1 for the firmware's own answer. And at the start (before the first
 // frame) `endless` for a host whose kept choice is registered now: that one, put back. Base 82: one of ours is found by
-// its label too, the text its row shows (no other row shows it or is named so).
+// its label too, the text its row shows (no other row shows it or is named so). Base 86: one of ours that is not for the
+// host (the owner's choice from before its pack said so) is answered by `endless`.
 extern "C" int op1f_seq_type_of(const void* name) OP1F_NAMED("op1f_seq_type_of");
 extern "C" int op1f_seq_type_of(const void* name) {
-    const u8* object = (const u8*)name;
-    u32 length = *(const u32*)(object + STRING_LENGTH);
-    u32 room = *(const u32*)(object + STRING_ROOM);
-    const char* text = room >= (u32)STRING_INLINE ? *(const char* const*)(object + STRING_TEXT) : (const char*)(object + STRING_TEXT);
-    if (length == 0 || length >= (u32)NAME_ROOM || text == 0) return -1;
     char asked[NAME_ROOM];
-    for (u32 i = 0; i < length; ++i) asked[i] = text[i];
-    asked[length] = 0;
+    if (!text_asked(name, asked)) return -1;
     u32 count = op1f_seq_registered, host = host_now();
     for (u32 i = 0; i < count; ++i) {
         const char* label = labels[i];
-        if ((same_text(asked, reg[i].name) || (label != 0 && same_text(asked, label))) && serves(i, host)) return (int)(TYPE_FIRST + i);
+        if (!same_text(asked, reg[i].name) && (label == 0 || !same_text(asked, label))) continue;
+        if (serves(i, host)) return (int)(TYPE_FIRST + i);
+        if (frames_seen == 0) turned_away[host] = i + 1;                            // base 86: said at the first frame
+        return fallback_type();
     }
     if (frames_seen == 0 && kept_state == KEPT_READ && same_text(asked, FALLBACK)) {
         for (u32 i = 0; i < count; ++i)
@@ -1384,7 +1444,7 @@ static void say_start() {
         u32 count = op1f_seq_registered;
         for (u32 n = 0; n < count; ++n)
             STOCK_LOG(3, LOG_FILE, 1, "seq: '%s' of '%s' is in the list of sequencers as number %u, %s%s%s%s", reg[n].name, pack_name(reg[n].slot), (u32)(ID_FIRST + n),
-                      (reg[n].table->head.flags & (u32)OP1F_SEQ_SYNTH_ONLY) ? "for the synth only" : "for the synth and the drum",
+                      !serves(n, 1) ? "for the synth only" : !serves(n, 0) ? "for the drum only" : "for the synth and the drum",
                       labels[n] ? ", shown as '" : "", labels[n] ? labels[n] : "", labels[n] ? "'" : "");   // base 82: its label
         for (u32 n = 0; n < count; ++n) {                                           // base 82: a label that does not show, each
             if (label_why[n] == (u8)OP1F_B82_TAKEN)
@@ -1401,6 +1461,9 @@ static void say_start() {
                   kept_state == KEPT_LONG ? "the file is longer than 64 bytes" : kept_state == KEPT_UNREAD ? "the file could not be read" : "the file is not two lines of a name each");
     for (u32 host = 0; host < 2u; ++host)
         if (put_back[host]) STOCK_LOG(3, LOG_FILE, 8, "seq: '%s' put back for the %s: it was chosen before a start without it", reg[put_back[host] - 1].name, HOSTS[host]);
+    for (u32 host = 0; host < 2u; ++host)                                           // base 86: what it has instead, say_chosen's line says
+        if (turned_away[host])
+            STOCK_LOG(3, LOG_FILE, 41, "seq: the %s was set to '%s', which is for the %s only: it has another now", HOSTS[host], reg[turned_away[host] - 1].name, HOSTS[1u - host]);
 }
 
 // The sequencers the start chose, at the first frame only. A pick is said by the line of the kept choice once it
