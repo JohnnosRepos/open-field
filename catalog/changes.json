@@ -1,6 +1,19 @@
 {
   "changes": [
     {
+      "version": 88,
+      "release": "0.58",
+      "date": "2026-12-23",
+      "items": [
+        "YOUR SOUND on PERFS (shift + COM, T1, PERFS) is about the sound you're on: PEAK and FREE follow when you switch sounds, without the red knob.",
+        "A heavy synth you played earlier no longer takes room from a light drum. fx train could refuse an effect there with plenty of room left.",
+        "Change or take off a sound's effect and FREE follows within a few seconds. For the wagons of a train, get fx train 35 too.",
+        "Effects that packs run on the master, such as a train there, were counted twice. They count once now, so there's more room than PERFS used to say.",
+        "The red knob on PERFS still starts new peaks, for every sound at once.",
+        "For pack makers: a pack that runs other effects inside its own, as fx train does, says when they change: op1f_sound_effect_new (mark op1f_sound_effect_new_1)."
+      ]
+    },
+    {
       "version": 87,
       "release": "0.57",
       "date": "2026-12-23",
