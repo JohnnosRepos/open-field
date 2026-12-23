@@ -186,6 +186,8 @@ The first screen names the pack and says how many chapters its manual has. From 
 
 A manual is the one its maker wrote for the install page, laid out again for this screen. Not every pack has one.
 
+To have the manuals on paper instead, connect your OP-1 to the install page and press **print the manuals** in the packs section. It puts the manuals of the packs on your unit into one document, which your browser prints or saves as a PDF. Tick **text only** to save ink.
+
 ### The manual you were reading, from any screen
 
 Tap **shift** twice, quickly. The manual you last read comes up where you left it, over whatever you were doing. Tap **shift** twice again and you're back on the very screen you left, as you left it. Before you've read any manual, the list comes up instead.
